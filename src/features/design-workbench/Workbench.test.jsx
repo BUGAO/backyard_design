@@ -1,0 +1,97 @@
+import { render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { describe, expect, test, vi } from "vitest";
+
+import { Workbench } from "./Workbench.jsx";
+import { createDefaultState } from "./fixtures.js";
+
+function createApi(overrides = {}) {
+  const state = createDefaultState();
+  const evaluation = {
+    overallScore: 88,
+    categoryScores: {
+      lightFit: 92,
+      waterFit: 85,
+      seasonalInterest: 90,
+      maintenance: 82,
+      structureLayering: 91
+    },
+    hardWarnings: [],
+    softSuggestions: [{ code: "maintenance_load", severity: "soft", message: "Roses add maintenance; keep airflow open." }],
+    summary: "The design is broadly garden-ready."
+  };
+  return {
+    getTemplate: vi.fn().mockResolvedValue({
+      id: "south-backyard-v1",
+      name: "South-facing backyard",
+      zones: [{ id: "plum-shade", name: "Plum tree partial shade" }]
+    }),
+    getPlants: vi.fn().mockResolvedValue([
+      { id: "hydrangea", commonName: "Hydrangea", label: "Hydrangea", suitableZones: ["plum-shade"], interestMonths: [6, 7, 8], maintenance: "medium" },
+      { id: "rose", commonName: "Shrub rose", label: "Landscape rose", suitableZones: ["sunny-side-beds"], interestMonths: [5, 6, 7, 8, 9], maintenance: "high" }
+    ]),
+    listDesigns: vi.fn().mockResolvedValue([]),
+    createDesign: vi.fn().mockResolvedValue({ id: "design_1", name: "Backyard concept", state }),
+    updateDesign: vi.fn().mockResolvedValue({ id: "design_1", name: "Backyard concept", state }),
+    evaluateDesign: vi.fn().mockResolvedValue(evaluation),
+    listVersions: vi.fn().mockResolvedValue([]),
+    createVersion: vi.fn().mockResolvedValue({
+      id: "version_1",
+      name: "Balanced version",
+      prompt: "front-facing backyard landscape concept rendering",
+      evaluation,
+      snapshot: state,
+      notes: "first pass"
+    }),
+    getPrompt: vi.fn().mockResolvedValue({ prompt: "front-facing backyard landscape concept rendering" }),
+    createImageValidation: vi.fn().mockResolvedValue({ id: "image_1", provider: "manual-url", status: "saved", imageUrl: "https://example.com/garden.png" }),
+    ...overrides
+  };
+}
+
+describe("Workbench", () => {
+  test("loads the fixed backyard, plant editor, and rule score", async () => {
+    render(<Workbench api={createApi()} />);
+
+    expect(await screen.findByRole("heading", { name: /Garden Design Workbench/i })).toBeInTheDocument();
+    expect(screen.getAllByText("Hydrangea").length).toBeGreaterThan(0);
+    expect(screen.getByText(/Rule score/i)).toHaveTextContent("88");
+    expect(screen.getByText(/Roses add maintenance/i)).toBeInTheDocument();
+  });
+
+  test("edits a plant count and saves the current design through the API", async () => {
+    const api = createApi();
+    render(<Workbench api={api} />);
+
+    const slider = await screen.findByLabelText(/Hydrangea count/i);
+    await userEvent.clear(slider);
+    await userEvent.type(slider, "9");
+    await userEvent.click(screen.getByRole("button", { name: /Save design/i }));
+
+    await waitFor(() => expect(api.updateDesign).toHaveBeenCalled());
+    const payload = api.updateDesign.mock.calls.at(-1)[1];
+    expect(payload.state.plants.find((plant) => plant.plantId === "hydrangea").count).toBe(9);
+  });
+
+  test("creates a version, displays its prompt, and records manual image validation", async () => {
+    const api = createApi();
+    render(<Workbench api={api} />);
+
+    await screen.findByRole("heading", { name: /Garden Design Workbench/i });
+    await userEvent.type(screen.getByLabelText(/Version notes/i), "first pass");
+    await userEvent.click(screen.getByRole("button", { name: /Save version/i }));
+
+    expect(await screen.findByText("Balanced version")).toBeInTheDocument();
+    expect(screen.getByDisplayValue(/front-facing backyard landscape/i)).toBeInTheDocument();
+
+    await userEvent.type(screen.getByLabelText(/Validation image URL/i), "https://example.com/garden.png");
+    await userEvent.click(screen.getByRole("button", { name: /Attach validation/i }));
+
+    await waitFor(() => expect(api.createImageValidation).toHaveBeenCalledWith("version_1", {
+      provider: "manual-url",
+      status: "saved",
+      imageUrl: "https://example.com/garden.png",
+      note: "first pass"
+    }));
+  });
+});

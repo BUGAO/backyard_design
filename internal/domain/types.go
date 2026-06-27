@@ -1,0 +1,137 @@
+package domain
+
+import "time"
+
+type PlantSelection struct {
+	PlantID string `json:"plantId"`
+	ZoneID  string `json:"zoneId"`
+	Count   int    `json:"count"`
+	Color   string `json:"color"`
+	Enabled bool   `json:"enabled"`
+}
+
+type CustomPlant struct {
+	ID     string `json:"id"`
+	Name   string `json:"name"`
+	Type   string `json:"type"`
+	ZoneID string `json:"zoneId"`
+	Count  int    `json:"count"`
+	Color  string `json:"color"`
+	Light  string `json:"light"`
+	Water  string `json:"water"`
+	PH     string `json:"ph"`
+}
+
+type DesignState struct {
+	TemplateID   string           `json:"templateId"`
+	Plants       []PlantSelection `json:"plants"`
+	CustomPlants []CustomPlant    `json:"customPlants"`
+	Style        DesignStyle      `json:"style"`
+}
+
+type DesignStyle struct {
+	Mood          string `json:"mood"`
+	Palette       string `json:"palette"`
+	Maintenance   string `json:"maintenance"`
+	ImageView     string `json:"imageView"`
+	HardscapeNote string `json:"hardscapeNote"`
+}
+
+type PlantProfile struct {
+	ID             string   `json:"id"`
+	CommonName     string   `json:"commonName"`
+	Label          string   `json:"label"`
+	Light          string   `json:"light"`
+	Water          string   `json:"water"`
+	PH             string   `json:"ph"`
+	HeightClass    string   `json:"heightClass"`
+	SpreadClass    string   `json:"spreadClass"`
+	InterestMonths []int    `json:"interestMonths"`
+	Maintenance    string   `json:"maintenance"`
+	SuitableZones  []string `json:"suitableZones"`
+	Notes          string   `json:"notes"`
+}
+
+type GardenZone struct {
+	ID          string   `json:"id"`
+	Name        string   `json:"name"`
+	Light       string   `json:"light"`
+	Water       string   `json:"water"`
+	PH          string   `json:"ph"`
+	Constraints []string `json:"constraints"`
+}
+
+type GardenTemplate struct {
+	ID          string       `json:"id"`
+	Name        string       `json:"name"`
+	Description string       `json:"description"`
+	Zones       []GardenZone `json:"zones"`
+}
+
+type RuleMessage struct {
+	Code     string `json:"code"`
+	Severity string `json:"severity"`
+	Message  string `json:"message"`
+}
+
+type RuleEvaluation struct {
+	OverallScore    int            `json:"overallScore"`
+	CategoryScores  map[string]int `json:"categoryScores"`
+	HardWarnings    []RuleMessage  `json:"hardWarnings"`
+	SoftSuggestions []RuleMessage  `json:"softSuggestions"`
+	Summary         string         `json:"summary"`
+}
+
+type Design struct {
+	ID        string      `json:"id"`
+	Name      string      `json:"name"`
+	State     DesignState `json:"state"`
+	CreatedAt time.Time   `json:"createdAt"`
+	UpdatedAt time.Time   `json:"updatedAt"`
+}
+
+type DesignVersion struct {
+	ID         string         `json:"id"`
+	DesignID   string         `json:"designId"`
+	Name       string         `json:"name"`
+	Snapshot   DesignState    `json:"snapshot"`
+	Evaluation RuleEvaluation `json:"evaluation"`
+	Prompt     string         `json:"prompt"`
+	Notes      string         `json:"notes"`
+	CreatedAt  time.Time      `json:"createdAt"`
+}
+
+type ImageValidation struct {
+	ID         string    `json:"id"`
+	VersionID  string    `json:"versionId"`
+	Provider   string    `json:"provider"`
+	Status     string    `json:"status"`
+	ImageURL   string    `json:"imageUrl"`
+	Note       string    `json:"note"`
+	RawMeta    string    `json:"rawMeta"`
+	CreatedAt  time.Time `json:"createdAt"`
+}
+
+func DefaultDesignState() DesignState {
+	return DesignState{
+		TemplateID: "south-backyard-v1",
+		Plants: []PlantSelection{
+			{PlantID: "hydrangea", ZoneID: "plum-shade", Count: 7, Color: "#e8b9c8", Enabled: true},
+			{PlantID: "rose", ZoneID: "sunny-side-beds", Count: 8, Color: "#d96f85", Enabled: true},
+			{PlantID: "peony", ZoneID: "sunny-side-beds", Count: 6, Color: "#f0d7d2", Enabled: true},
+			{PlantID: "evergreen", ZoneID: "fence-evergreen", Count: 8, Color: "#31543a", Enabled: true},
+			{PlantID: "perennial", ZoneID: "retaining-wall-edge", Count: 24, Color: "#8f7bb7", Enabled: true},
+			{PlantID: "grass", ZoneID: "lower-lawn-edge", Count: 10, Color: "#c5a36b", Enabled: true},
+		},
+		CustomPlants: []CustomPlant{
+			{ID: "custom-maple", Name: "Japanese maple", Type: "small tree", ZoneID: "plum-shade", Count: 1, Color: "#b34f5c", Light: "partial shade", Water: "medium", PH: "slightly acidic"},
+		},
+		Style: DesignStyle{
+			Mood:          "warm, cozy, four-season cottage garden",
+			Palette:       "soft pink, blush, cream, lavender-purple, layered greens, warm cedar, gray stone",
+			Maintenance:   "moderate DIY maintenance",
+			ImageView:     "wide straight-on front view from the lower lawn toward the retaining wall and upper planting terrace",
+			HardscapeNote: "keep central stairs open; add tidy gravel and large-stone landing near the stairs",
+		},
+	}
+}

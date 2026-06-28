@@ -1,6 +1,7 @@
 import { Copy, ImagePlus, RotateCcw, Save, Sparkles } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 
+import { GardenScene } from "./GardenScene.jsx";
 import { createDefaultState } from "./fixtures.js";
 
 const plantLabels = {
@@ -131,8 +132,7 @@ export function Workbench({ api }) {
 
       <section className="workspace-grid" aria-label="Garden design workspace">
         <div className="visual-band">
-          <PlanView state={state} />
-          <FrontView state={state} />
+          <GardenScene state={state} />
         </div>
 
         <PlantEditor state={state} plantsById={plantsById} updatePlant={updatePlant} saveDesign={saveDesign} />
@@ -308,55 +308,6 @@ function CatalogPanel({ plants }) {
       </div>
     </section>
   );
-}
-
-function PlanView({ state }) {
-  const visible = Object.fromEntries(state.plants.filter((plant) => plant.enabled && plant.count > 0).map((plant) => [plant.plantId, plant.color]));
-  return (
-    <section className="drawing-panel">
-      <h2>Top Plan</h2>
-      <svg viewBox="0 0 1180 720" role="img" aria-label="Backyard top plan">
-        <rect width="1180" height="720" fill="#f4f1e6" />
-        <rect x="70" y="80" width="1040" height="170" fill="#d7c7aa" />
-        <rect x="70" y="250" width="1040" height="70" fill="#8d8f86" />
-        <rect x="500" y="285" width="180" height="250" fill="#bdb7a8" />
-        <rect x="80" y="540" width="1020" height="120" fill="#a6bd78" />
-        <circle cx="585" cy="210" r="72" fill="#6f7f56" opacity=".82" />
-        {visible.evergreen && <PlantDots color={visible.evergreen} points={[[160, 130], [270, 140], [920, 135], [1030, 140], [840, 180]]} />}
-        {visible.hydrangea && <PlantDots color={visible.hydrangea} points={[[430, 210], [500, 245], [675, 245], [750, 210]]} />}
-        {visible.rose && <PlantDots color={visible.rose} points={[[220, 310], [320, 300], [860, 300], [960, 310]]} />}
-        {visible.peony && <PlantDots color={visible.peony} points={[[390, 315], [455, 330], [730, 330], [790, 315]]} />}
-        {visible.perennial && <PlantDots color={visible.perennial} points={[[165, 395], [255, 410], [365, 395], [815, 395], [925, 410], [1020, 395]]} r={17} />}
-        {visible.grass && <PlantDots color={visible.grass} points={[[150, 575], [260, 600], [920, 600], [1030, 575]]} r={20} />}
-        {state.customPlants.map((plant) => <circle key={plant.id} cx="610" cy="175" r="24" fill={plant.color} stroke="#fff" strokeWidth="4" />)}
-      </svg>
-    </section>
-  );
-}
-
-function FrontView({ state }) {
-  const color = state.plants.find((plant) => plant.plantId === "rose")?.color || "#d96f85";
-  return (
-    <section className="drawing-panel">
-      <h2>Front View</h2>
-      <svg viewBox="0 0 1180 520" role="img" aria-label="Backyard front concept">
-        <rect width="1180" height="520" fill="#e8eef0" />
-        <rect y="320" width="1180" height="200" fill="#9db36f" />
-        <rect x="0" y="250" width="1180" height="95" fill="#96978e" />
-        <rect x="515" y="265" width="150" height="180" fill="#c9c2b3" />
-        <rect x="0" y="90" width="1180" height="86" fill="#c78d55" opacity=".72" />
-        <circle cx="585" cy="155" r="110" fill="#657d50" />
-        <PlantDots color="#31543a" points={[[130, 205], [230, 210], [940, 210], [1045, 205]]} r={42} />
-        <PlantDots color="#e8b9c8" points={[[415, 255], [485, 275], [690, 275], [760, 255]]} r={34} />
-        <PlantDots color={color} points={[[250, 300], [340, 300], [850, 300], [940, 300]]} r={28} />
-        <PlantDots color="#8f7bb7" points={[[145, 335], [285, 345], [430, 340], [755, 340], [900, 345], [1035, 335]]} r={20} />
-      </svg>
-    </section>
-  );
-}
-
-function PlantDots({ color, points, r = 24 }) {
-  return points.map(([cx, cy]) => <circle key={`${cx}-${cy}`} cx={cx} cy={cy} r={r} fill={color} opacity=".9" />);
 }
 
 function formatCategory(key) {

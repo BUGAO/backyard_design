@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, test, vi } from "vitest";
 
@@ -54,9 +54,24 @@ describe("Workbench", () => {
     render(<Workbench api={createApi()} />);
 
     expect(await screen.findByRole("heading", { name: /Garden Design Workbench/i })).toBeInTheDocument();
+    expect(screen.getByLabelText(/Interactive 3D garden scene/i)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Front view/i })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Top view/i })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Reset camera/i })).toBeInTheDocument();
     expect(screen.getAllByText("Hydrangea").length).toBeGreaterThan(0);
     expect(screen.getByText(/Rule score/i)).toHaveTextContent("88");
     expect(screen.getByText(/Roses add maintenance/i)).toBeInTheDocument();
+  });
+
+  test("updates the interactive 3D scene signature when plant colors change", async () => {
+    render(<Workbench api={createApi()} />);
+
+    const scene = await screen.findByLabelText(/Interactive 3D garden scene/i);
+    expect(scene).toHaveAttribute("data-scene-signature", expect.stringContaining("rose:#d96f85"));
+
+    fireEvent.change(screen.getByLabelText(/Shrub rose color/i), { target: { value: "#ff6699" } });
+
+    expect(scene).toHaveAttribute("data-scene-signature", expect.stringContaining("rose:#ff6699"));
   });
 
   test("edits a plant count and saves the current design through the API", async () => {

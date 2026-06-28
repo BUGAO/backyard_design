@@ -1,0 +1,315 @@
+import { OrbitControls, Sky, SoftShadows } from "@react-three/drei";
+import { Canvas, useThree } from "@react-three/fiber";
+import { RotateCcw, ScanEye, ZoomIn } from "lucide-react";
+import { Suspense, useEffect, useMemo, useRef, useState } from "react";
+import * as THREE from "three";
+
+const cameraPresets = {
+  orbit: { position: [7.5, 6.2, 9.5], target: [0, 0.55, 0] },
+  front: { position: [0, 3.3, 10.5], target: [0, 0.7, -1.2] },
+  top: { position: [0.05, 10.5, 0.05], target: [0, 0, 0] }
+};
+
+const layout = {
+  hydrangea: { zone: "plum", positions: [[-1.9, -1.4], [-1.05, -1.8], [1.05, -1.8], [1.85, -1.35], [-0.55, -2.35], [0.55, -2.35]] },
+  rose: { zone: "sun", positions: [[-4.2, -0.45], [-3.35, -0.85], [-2.55, -0.55], [2.55, -0.55], [3.35, -0.85], [4.2, -0.45], [-4.7, 0.35], [4.7, 0.35]] },
+  peony: { zone: "sun", positions: [[-2.25, 0.05], [-1.55, -0.25], [-0.95, 0.12], [0.95, 0.12], [1.55, -0.25], [2.25, 0.05]] },
+  evergreen: { zone: "back", positions: [[-5.2, -3.35], [-4.0, -3.55], [-2.7, -3.45], [2.7, -3.45], [4.0, -3.55], [5.2, -3.35], [-5.3, -2.25], [5.3, -2.25]] },
+  perennial: { zone: "wall", positions: [[-5.0, 0.95], [-4.1, 1.1], [-3.2, 0.9], [-2.25, 1.15], [2.25, 1.15], [3.2, 0.9], [4.1, 1.1], [5.0, 0.95], [-1.25, 1.25], [1.25, 1.25]] },
+  grass: { zone: "lawn", positions: [[-5.25, 2.7], [-4.05, 3.15], [-2.8, 3.0], [2.8, 3.0], [4.05, 3.15], [5.25, 2.7], [-0.75, 3.3], [0.75, 3.3]] }
+};
+
+export function GardenScene({ state }) {
+  const [view, setView] = useState("orbit");
+  const signature = useMemo(
+    () => state.plants.map((plant) => `${plant.plantId}:${plant.color}:${plant.count}:${plant.enabled}`).join("|"),
+    [state]
+  );
+
+  return (
+    <section className="scene-panel" aria-label="Interactive 3D garden scene" data-scene-signature={signature}>
+      <div className="scene-toolbar">
+        <div>
+          <h2>Interactive 3D Garden</h2>
+          <p>Drag to orbit, scroll to zoom, and use the camera presets to inspect the planting design.</p>
+        </div>
+        <div className="scene-actions" aria-label="3D camera controls">
+          <button type="button" className={view === "orbit" ? "active" : ""} onClick={() => setView("orbit")} aria-label="Orbit view">
+            <ScanEye size={16} /> Orbit
+          </button>
+          <button type="button" className={view === "front" ? "active" : ""} onClick={() => setView("front")} aria-label="Front view">
+            <ZoomIn size={16} /> Front
+          </button>
+          <button type="button" className={view === "top" ? "active" : ""} onClick={() => setView("top")} aria-label="Top view">
+            <ZoomIn size={16} /> Top
+          </button>
+          <button type="button" onClick={() => setView("orbit")} aria-label="Reset camera">
+            <RotateCcw size={16} /> Reset
+          </button>
+        </div>
+      </div>
+      <div className="scene-canvas-wrap">
+        {import.meta.env.MODE === "test" ? (
+          <div className="scene-test-canvas" role="img" aria-label="3D scene test renderer" />
+        ) : (
+          <Canvas shadows camera={{ position: cameraPresets[view].position, fov: 45 }} dpr={[1, 2]}>
+            <Suspense fallback={null}>
+              <GardenWorld state={state} view={view} />
+            </Suspense>
+          </Canvas>
+        )}
+      </div>
+      <div className="scene-legend" aria-label="3D scene legend">
+        <span><i style={{ background: "#31543a" }} /> evergreen structure</span>
+        <span><i style={{ background: "#e8b9c8" }} /> hydrangea shade bed</span>
+        <span><i style={{ background: "#d96f85" }} /> rose and peony sun beds</span>
+        <span><i style={{ background: "#8f7bb7" }} /> wall-edge perennial matrix</span>
+      </div>
+    </section>
+  );
+}
+
+function GardenWorld({ state, view }) {
+  const controls = useRef(null);
+  const preset = cameraPresets[view];
+
+  return (
+    <>
+      <color attach="background" args={["#e8eef0"]} />
+      <fog attach="fog" args={["#e8eef0", 9, 22]} />
+      <Sky sunPosition={[2, 4, 2]} turbidity={4} rayleigh={1.3} mieCoefficient={0.02} />
+      <SoftShadows size={28} samples={12} focus={0.45} />
+      <ambientLight intensity={0.72} />
+      <directionalLight castShadow position={[4.5, 8, 5]} intensity={2.4} shadow-mapSize={[2048, 2048]} />
+      <BackyardStructure />
+      <PlumTree />
+      <Planting state={state} />
+      <CameraPreset preset={preset} controls={controls} />
+      <OrbitControls
+        ref={controls}
+        target={preset.target}
+        minDistance={5}
+        maxDistance={17}
+        maxPolarAngle={Math.PI * 0.48}
+        enableDamping
+        makeDefault
+      />
+    </>
+  );
+}
+
+function CameraPreset({ preset, controls }) {
+  const { camera } = useThree();
+
+  useEffect(() => {
+    camera.position.set(...preset.position);
+    camera.lookAt(...preset.target);
+    if (controls.current) {
+      controls.current.target.set(...preset.target);
+      controls.current.update();
+    }
+  }, [camera, controls, preset]);
+
+  return null;
+}
+
+function BackyardStructure() {
+  return (
+    <group>
+      <mesh receiveShadow position={[0, -0.04, 1.35]}>
+        <boxGeometry args={[12.8, 0.08, 7.2]} />
+        <meshStandardMaterial color="#91aa68" roughness={0.94} />
+      </mesh>
+      <mesh receiveShadow position={[0, 0.02, -1.75]}>
+        <boxGeometry args={[12.8, 0.12, 3.1]} />
+        <meshStandardMaterial color="#d2c09c" roughness={0.98} />
+      </mesh>
+      <mesh receiveShadow castShadow position={[0, 0.4, 0.15]}>
+        <boxGeometry args={[12.8, 0.75, 0.38]} />
+        <meshStandardMaterial color="#8d8f86" roughness={0.82} />
+      </mesh>
+      {[-5.7, -4.55, -3.4, -2.25, -1.1, 0.05, 1.2, 2.35, 3.5, 4.65, 5.8].map((x) => (
+        <mesh castShadow key={x} position={[x, 0.82, -3.55]}>
+          <boxGeometry args={[0.12, 1.65, 0.18]} />
+          <meshStandardMaterial color="#a86d3e" roughness={0.78} />
+        </mesh>
+      ))}
+      <mesh castShadow position={[0, 1.45, -3.62]}>
+        <boxGeometry args={[12.8, 0.18, 0.16]} />
+        <meshStandardMaterial color="#c78d55" roughness={0.72} />
+      </mesh>
+      <mesh castShadow position={[0, 0.63, -3.64]}>
+        <boxGeometry args={[12.8, 0.18, 0.13]} />
+        <meshStandardMaterial color="#c78d55" roughness={0.72} />
+      </mesh>
+      <Stairs />
+      <mesh receiveShadow position={[0, 0.03, 2.25]} rotation={[0, 0, 0]}>
+        <boxGeometry args={[2.25, 0.05, 1.65]} />
+        <meshStandardMaterial color="#d7c7aa" roughness={0.92} />
+      </mesh>
+    </group>
+  );
+}
+
+function Stairs() {
+  return (
+    <group position={[0, 0.05, 0.7]}>
+      {[0, 1, 2, 3, 4].map((step) => (
+        <mesh key={step} castShadow receiveShadow position={[0, step * 0.08, step * -0.34]}>
+          <boxGeometry args={[1.55, 0.16, 0.42]} />
+          <meshStandardMaterial color="#bdb7a8" roughness={0.86} />
+        </mesh>
+      ))}
+      <mesh receiveShadow position={[0, -0.01, 0.95]}>
+        <boxGeometry args={[2.0, 0.05, 0.9]} />
+        <meshStandardMaterial color="#d7c7aa" roughness={0.88} />
+      </mesh>
+    </group>
+  );
+}
+
+function PlumTree() {
+  return (
+    <group position={[0, 0, -2.0]}>
+      <mesh castShadow position={[0, 0.85, 0]}>
+        <cylinderGeometry args={[0.17, 0.24, 1.7, 10]} />
+        <meshStandardMaterial color="#5b3a26" roughness={0.9} />
+      </mesh>
+      <TreeCrown position={[0, 1.85, 0]} scale={[1.45, 1.05, 1.35]} color="#657d50" />
+      <TreeCrown position={[-0.62, 1.55, 0.2]} scale={[0.85, 0.65, 0.75]} color="#728c5a" />
+      <TreeCrown position={[0.72, 1.55, -0.1]} scale={[0.9, 0.66, 0.78]} color="#728c5a" />
+    </group>
+  );
+}
+
+function TreeCrown({ position, scale, color }) {
+  return (
+    <mesh castShadow position={position} scale={scale}>
+      <sphereGeometry args={[0.75, 24, 16]} />
+      <meshStandardMaterial color={color} roughness={0.95} />
+    </mesh>
+  );
+}
+
+function Planting({ state }) {
+  return (
+    <group>
+      {state.plants.map((selection) => (
+        <PlantCluster key={selection.plantId} selection={selection} />
+      ))}
+      {state.customPlants.map((plant) => (
+        <JapaneseMaple key={plant.id} plant={plant} />
+      ))}
+    </group>
+  );
+}
+
+function PlantCluster({ selection }) {
+  if (!selection.enabled || selection.count <= 0) return null;
+  const spec = layout[selection.plantId];
+  if (!spec) return null;
+  const positions = expandPositions(spec.positions, selection.count);
+
+  return (
+    <group>
+      {positions.map(([x, z], index) => (
+        <GardenPlant key={`${selection.plantId}-${index}`} kind={selection.plantId} color={selection.color} position={[x, 0, z]} index={index} />
+      ))}
+    </group>
+  );
+}
+
+function GardenPlant({ kind, color, position, index }) {
+  if (kind === "evergreen") {
+    return <Evergreen color={color} position={position} scale={0.82 + (index % 3) * 0.07} />;
+  }
+  if (kind === "grass") {
+    return <Grass color={color} position={position} />;
+  }
+  if (kind === "perennial") {
+    return <FlowerMound color={color} position={position} flowerScale={0.26} height={0.38} />;
+  }
+  if (kind === "hydrangea") {
+    return <FlowerMound color={color} position={position} flowerScale={0.42} height={0.62} foliage="#486b43" />;
+  }
+  if (kind === "rose") {
+    return <FlowerMound color={color} position={position} flowerScale={0.31} height={0.55} foliage="#3f6d38" />;
+  }
+  if (kind === "peony") {
+    return <FlowerMound color={color} position={position} flowerScale={0.34} height={0.42} foliage="#557447" />;
+  }
+  return null;
+}
+
+function FlowerMound({ color, position, flowerScale, height, foliage = "#4f7344" }) {
+  const flowers = [[0, 0], [0.18, 0.08], [-0.18, 0.04], [0.05, -0.18], [-0.05, 0.2]];
+  return (
+    <group position={position}>
+      <mesh castShadow position={[0, height * 0.45, 0]} scale={[0.65, height, 0.52]}>
+        <sphereGeometry args={[0.46, 18, 12]} />
+        <meshStandardMaterial color={foliage} roughness={0.98} />
+      </mesh>
+      {flowers.map(([x, z], index) => (
+        <mesh castShadow key={`${x}-${z}`} position={[x, height + index * 0.015, z]} scale={flowerScale}>
+          <sphereGeometry args={[0.42, 14, 10]} />
+          <meshStandardMaterial color={color} roughness={0.72} />
+        </mesh>
+      ))}
+    </group>
+  );
+}
+
+function Evergreen({ color, position, scale }) {
+  return (
+    <group position={position} scale={scale}>
+      <mesh castShadow position={[0, 0.42, 0]}>
+        <coneGeometry args={[0.48, 1.05, 14]} />
+        <meshStandardMaterial color={color} roughness={0.92} />
+      </mesh>
+      <mesh castShadow position={[0, 0.86, 0]}>
+        <coneGeometry args={[0.34, 0.78, 14]} />
+        <meshStandardMaterial color={color} roughness={0.92} />
+      </mesh>
+    </group>
+  );
+}
+
+function Grass({ color, position }) {
+  return (
+    <group position={position}>
+      {[-0.18, -0.09, 0, 0.09, 0.18].map((offset, index) => (
+        <mesh castShadow key={offset} position={[offset, 0.35, 0]} rotation={[0.25, 0, (index - 2) * 0.18]}>
+          <coneGeometry args={[0.045, 0.72 + index * 0.035, 6]} />
+          <meshStandardMaterial color={color} roughness={0.86} />
+        </mesh>
+      ))}
+    </group>
+  );
+}
+
+function JapaneseMaple({ plant }) {
+  return (
+    <group position={[0.95, 0, -2.55]}>
+      <mesh castShadow position={[0, 0.5, 0]}>
+        <cylinderGeometry args={[0.08, 0.11, 1.0, 8]} />
+        <meshStandardMaterial color="#5b3a26" roughness={0.9} />
+      </mesh>
+      <mesh castShadow position={[0, 1.15, 0]} scale={[0.75, 0.5, 0.75]}>
+        <sphereGeometry args={[0.62, 18, 12]} />
+        <meshStandardMaterial color={plant.color} roughness={0.88} />
+      </mesh>
+    </group>
+  );
+}
+
+function expandPositions(basePositions, count) {
+  const capped = Math.min(Math.max(count, 1), 18);
+  const positions = [];
+  for (let index = 0; index < capped; index += 1) {
+    const base = basePositions[index % basePositions.length];
+    const ring = Math.floor(index / basePositions.length);
+    const jitter = ring * 0.23;
+    positions.push([base[0] + Math.sin(index * 1.7) * jitter, base[1] + Math.cos(index * 1.3) * jitter]);
+  }
+  return positions;
+}

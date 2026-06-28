@@ -2,7 +2,20 @@ import { OrbitControls, Sky, SoftShadows } from "@react-three/drei";
 import { Canvas, useThree } from "@react-three/fiber";
 import { RotateCcw, ScanEye, ZoomIn } from "lucide-react";
 import { Suspense, useEffect, useMemo, useRef, useState } from "react";
-import * as THREE from "three";
+
+export const SCENE_LEVELS = {
+  lowerGroundY: 0,
+  retainingWallCenterY: 0.39,
+  retainingWallHeight: 0.78,
+  retainingWallTopY: 0.78,
+  upperGroundY: 0.82
+};
+
+const upperPlantKinds = new Set(["hydrangea", "rose", "peony", "evergreen"]);
+
+export function plantGroundY(kind) {
+  return upperPlantKinds.has(kind) ? SCENE_LEVELS.upperGroundY : SCENE_LEVELS.lowerGroundY;
+}
 
 const cameraPresets = {
   orbit: { position: [7.5, 6.2, 9.5], target: [0, 0.55, 0] },
@@ -114,31 +127,35 @@ function CameraPreset({ preset, controls }) {
 }
 
 function BackyardStructure() {
+  const upperSoilBottomY = -0.04;
+  const upperSoilHeight = SCENE_LEVELS.upperGroundY - upperSoilBottomY;
+  const upperSoilCenterY = upperSoilBottomY + upperSoilHeight / 2;
+
   return (
     <group>
       <mesh receiveShadow position={[0, -0.04, 1.35]}>
         <boxGeometry args={[12.8, 0.08, 7.2]} />
         <meshStandardMaterial color="#91aa68" roughness={0.94} />
       </mesh>
-      <mesh receiveShadow position={[0, 0.02, -1.75]}>
-        <boxGeometry args={[12.8, 0.12, 3.1]} />
+      <mesh receiveShadow castShadow position={[0, upperSoilCenterY, -1.75]}>
+        <boxGeometry args={[12.8, upperSoilHeight, 3.1]} />
         <meshStandardMaterial color="#d2c09c" roughness={0.98} />
       </mesh>
-      <mesh receiveShadow castShadow position={[0, 0.4, 0.15]}>
-        <boxGeometry args={[12.8, 0.75, 0.38]} />
+      <mesh receiveShadow castShadow position={[0, SCENE_LEVELS.retainingWallCenterY, 0.15]}>
+        <boxGeometry args={[12.8, SCENE_LEVELS.retainingWallHeight, 0.38]} />
         <meshStandardMaterial color="#8d8f86" roughness={0.82} />
       </mesh>
       {[-5.7, -4.55, -3.4, -2.25, -1.1, 0.05, 1.2, 2.35, 3.5, 4.65, 5.8].map((x) => (
-        <mesh castShadow key={x} position={[x, 0.82, -3.55]}>
+        <mesh castShadow key={x} position={[x, SCENE_LEVELS.upperGroundY + 0.82, -3.55]}>
           <boxGeometry args={[0.12, 1.65, 0.18]} />
           <meshStandardMaterial color="#a86d3e" roughness={0.78} />
         </mesh>
       ))}
-      <mesh castShadow position={[0, 1.45, -3.62]}>
+      <mesh castShadow position={[0, SCENE_LEVELS.upperGroundY + 1.42, -3.62]}>
         <boxGeometry args={[12.8, 0.18, 0.16]} />
         <meshStandardMaterial color="#c78d55" roughness={0.72} />
       </mesh>
-      <mesh castShadow position={[0, 0.63, -3.64]}>
+      <mesh castShadow position={[0, SCENE_LEVELS.upperGroundY + 0.66, -3.64]}>
         <boxGeometry args={[12.8, 0.18, 0.13]} />
         <meshStandardMaterial color="#c78d55" roughness={0.72} />
       </mesh>
@@ -154,8 +171,8 @@ function BackyardStructure() {
 function Stairs() {
   return (
     <group position={[0, 0.05, 0.7]}>
-      {[0, 1, 2, 3, 4].map((step) => (
-        <mesh key={step} castShadow receiveShadow position={[0, step * 0.08, step * -0.34]}>
+      {[0, 1, 2, 3, 4, 5].map((step) => (
+        <mesh key={step} castShadow receiveShadow position={[0, step * 0.13, step * -0.31]}>
           <boxGeometry args={[1.55, 0.16, 0.42]} />
           <meshStandardMaterial color="#bdb7a8" roughness={0.86} />
         </mesh>
@@ -170,7 +187,7 @@ function Stairs() {
 
 function PlumTree() {
   return (
-    <group position={[0, 0, -2.0]}>
+    <group position={[0, SCENE_LEVELS.upperGroundY, -2.0]}>
       <mesh castShadow position={[0, 0.85, 0]}>
         <cylinderGeometry args={[0.17, 0.24, 1.7, 10]} />
         <meshStandardMaterial color="#5b3a26" roughness={0.9} />
@@ -213,7 +230,7 @@ function PlantCluster({ selection }) {
   return (
     <group>
       {positions.map(([x, z], index) => (
-        <GardenPlant key={`${selection.plantId}-${index}`} kind={selection.plantId} color={selection.color} position={[x, 0, z]} index={index} />
+        <GardenPlant key={`${selection.plantId}-${index}`} kind={selection.plantId} color={selection.color} position={[x, plantGroundY(selection.plantId), z]} index={index} />
       ))}
     </group>
   );
@@ -289,7 +306,7 @@ function Grass({ color, position }) {
 
 function JapaneseMaple({ plant }) {
   return (
-    <group position={[0.95, 0, -2.55]}>
+    <group position={[0.95, SCENE_LEVELS.upperGroundY, -2.55]}>
       <mesh castShadow position={[0, 0.5, 0]}>
         <cylinderGeometry args={[0.08, 0.11, 1.0, 8]} />
         <meshStandardMaterial color="#5b3a26" roughness={0.9} />

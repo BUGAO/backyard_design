@@ -80,7 +80,11 @@ describe("Workbench", () => {
 
     const scene = await screen.findByLabelText(/Interactive 3D garden scene/i);
     expect(scene).toHaveAttribute("data-scene-signature", expect.stringContaining("rose:-3.35:-0.45"));
+    expect(scene).toHaveAttribute("data-edit-mode", "false");
+    expect(screen.queryByRole("button", { name: /Move selected east/i })).not.toBeInTheDocument();
 
+    await userEvent.click(screen.getByRole("button", { name: /Edit planting positions/i }));
+    expect(scene).toHaveAttribute("data-edit-mode", "true");
     await userEvent.click(screen.getByRole("button", { name: /Select Shrub rose/i }));
     await userEvent.click(screen.getByRole("button", { name: /Move selected east/i }));
     await userEvent.click(screen.getByRole("button", { name: /Move selected north/i }));

@@ -1,6 +1,6 @@
 import { OrbitControls, Sky, SoftShadows } from "@react-three/drei";
 import { Canvas, useThree } from "@react-three/fiber";
-import { Move, RotateCcw, ScanEye, ZoomIn } from "lucide-react";
+import { Lock, Move, RotateCcw, ScanEye, Unlock, ZoomIn } from "lucide-react";
 import { Suspense, useEffect, useMemo, useRef, useState } from "react";
 
 export const SCENE_LEVELS = {
@@ -52,6 +52,7 @@ export function withDefaultPlantPositions(state) {
 
 export function GardenScene({ state, onMovePlant }) {
   const [view, setView] = useState("orbit");
+  const [editMode, setEditMode] = useState(false);
   const [selectedPlantId, setSelectedPlantId] = useState("rose");
   const [draggingPlantId, setDraggingPlantId] = useState("");
   const signature = useMemo(
@@ -71,49 +72,68 @@ export function GardenScene({ state, onMovePlant }) {
   }
 
   return (
-    <section className="scene-panel" aria-label="Interactive 3D garden scene" data-scene-signature={signature}>
+    <section
+      className="scene-panel"
+      aria-label="Interactive 3D garden scene"
+      data-scene-signature={signature}
+      data-edit-mode={editMode ? "true" : "false"}
+    >
       <div className="scene-toolbar">
         <div>
           <h2>Interactive 3D Garden</h2>
-          <p>Drag to orbit, scroll to zoom, and use the camera presets to inspect the planting design.</p>
+          <p>{editMode ? "Edit mode locks this camera angle so dragging moves the selected planting group." : "Drag to orbit, scroll to zoom, and use the camera presets to inspect the planting design."}</p>
         </div>
         <div className="scene-actions" aria-label="3D camera controls">
-          <button type="button" className={view === "orbit" ? "active" : ""} onClick={() => setView("orbit")} aria-label="Orbit view">
+          <button type="button" className={view === "orbit" ? "active" : ""} onClick={() => setView("orbit")} aria-label="Orbit view" disabled={editMode}>
             <ScanEye size={16} /> Orbit
           </button>
-          <button type="button" className={view === "front" ? "active" : ""} onClick={() => setView("front")} aria-label="Front view">
+          <button type="button" className={view === "front" ? "active" : ""} onClick={() => setView("front")} aria-label="Front view" disabled={editMode}>
             <ZoomIn size={16} /> Front
           </button>
-          <button type="button" className={view === "top" ? "active" : ""} onClick={() => setView("top")} aria-label="Top view">
+          <button type="button" className={view === "top" ? "active" : ""} onClick={() => setView("top")} aria-label="Top view" disabled={editMode}>
             <ZoomIn size={16} /> Top
           </button>
-          <button type="button" onClick={() => setView("orbit")} aria-label="Reset camera">
+          <button type="button" onClick={() => setView("orbit")} aria-label="Reset camera" disabled={editMode}>
             <RotateCcw size={16} /> Reset
+          </button>
+          <button
+            type="button"
+            className={editMode ? "active" : ""}
+            onClick={() => {
+              setDraggingPlantId("");
+              setEditMode((current) => !current);
+            }}
+            aria-label={editMode ? "Finish editing planting positions" : "Edit planting positions"}
+          >
+            {editMode ? <Lock size={16} /> : <Unlock size={16} />}
+            {editMode ? "Done" : "Edit"}
           </button>
         </div>
       </div>
-      <div className="scene-edit-strip" aria-label="3D plant movement controls">
-        <div className="scene-selectors">
-          {state.plants.map((plant) => (
-            <button
-              type="button"
-              key={plant.plantId}
-              className={selectedPlantId === plant.plantId ? "selected" : ""}
-              onClick={() => setSelectedPlantId(plant.plantId)}
-              aria-label={`Select ${plantNames[plant.plantId] || plant.plantId}`}
-            >
-              {plantNames[plant.plantId] || plant.plantId}
-            </button>
-          ))}
+      {editMode ? (
+        <div className="scene-edit-strip" aria-label="3D plant movement controls">
+          <div className="scene-selectors">
+            {state.plants.map((plant) => (
+              <button
+                type="button"
+                key={plant.plantId}
+                className={selectedPlantId === plant.plantId ? "selected" : ""}
+                onClick={() => setSelectedPlantId(plant.plantId)}
+                aria-label={`Select ${plantNames[plant.plantId] || plant.plantId}`}
+              >
+                {plantNames[plant.plantId] || plant.plantId}
+              </button>
+            ))}
+          </div>
+          <div className="scene-nudge" aria-label="Selected plant movement">
+            <span><Move size={15} /> {plantNames[selectedPlantId] || selectedPlantId}</span>
+            <button type="button" onClick={() => moveSelected(0, -0.35)} aria-label="Move selected north">North</button>
+            <button type="button" onClick={() => moveSelected(0, 0.35)} aria-label="Move selected south">South</button>
+            <button type="button" onClick={() => moveSelected(-0.35, 0)} aria-label="Move selected west">West</button>
+            <button type="button" onClick={() => moveSelected(0.35, 0)} aria-label="Move selected east">East</button>
+          </div>
         </div>
-        <div className="scene-nudge" aria-label="Selected plant movement">
-          <span><Move size={15} /> {plantNames[selectedPlantId] || selectedPlantId}</span>
-          <button type="button" onClick={() => moveSelected(0, -0.35)} aria-label="Move selected north">North</button>
-          <button type="button" onClick={() => moveSelected(0, 0.35)} aria-label="Move selected south">South</button>
-          <button type="button" onClick={() => moveSelected(-0.35, 0)} aria-label="Move selected west">West</button>
-          <button type="button" onClick={() => moveSelected(0.35, 0)} aria-label="Move selected east">East</button>
-        </div>
-      </div>
+      ) : null}
       <div className="scene-canvas-wrap">
         {import.meta.env.MODE === "test" ? (
           <div className="scene-test-canvas" role="img" aria-label="3D scene test renderer" />
@@ -123,6 +143,7 @@ export function GardenScene({ state, onMovePlant }) {
               <GardenWorld
                 state={state}
                 view={view}
+                editMode={editMode}
                 selectedPlantId={selectedPlantId}
                 draggingPlantId={draggingPlantId}
                 setSelectedPlantId={setSelectedPlantId}
@@ -143,7 +164,7 @@ export function GardenScene({ state, onMovePlant }) {
   );
 }
 
-function GardenWorld({ state, view, selectedPlantId, draggingPlantId, setSelectedPlantId, setDraggingPlantId, onMovePlant }) {
+function GardenWorld({ state, view, editMode, selectedPlantId, draggingPlantId, setSelectedPlantId, setDraggingPlantId, onMovePlant }) {
   const controls = useRef(null);
   const preset = cameraPresets[view];
 
@@ -159,16 +180,19 @@ function GardenWorld({ state, view, selectedPlantId, draggingPlantId, setSelecte
       <PlumTree />
       <Planting
         state={state}
+        editMode={editMode}
         selectedPlantId={selectedPlantId}
         setSelectedPlantId={setSelectedPlantId}
         setDraggingPlantId={setDraggingPlantId}
       />
-      <GroundDragSurface
-        selectedPlantId={selectedPlantId}
-        draggingPlantId={draggingPlantId}
-        setDraggingPlantId={setDraggingPlantId}
-        onMovePlant={onMovePlant}
-      />
+      {editMode ? (
+        <GroundDragSurface
+          selectedPlantId={selectedPlantId}
+          draggingPlantId={draggingPlantId}
+          setDraggingPlantId={setDraggingPlantId}
+          onMovePlant={onMovePlant}
+        />
+      ) : null}
       <CameraPreset preset={preset} controls={controls} />
       <OrbitControls
         ref={controls}
@@ -176,6 +200,7 @@ function GardenWorld({ state, view, selectedPlantId, draggingPlantId, setSelecte
         minDistance={5}
         maxDistance={17}
         maxPolarAngle={Math.PI * 0.48}
+        enabled={!editMode}
         enableDamping
         makeDefault
       />
@@ -286,14 +311,15 @@ function TreeCrown({ position, scale, color }) {
   );
 }
 
-function Planting({ state, selectedPlantId, setSelectedPlantId, setDraggingPlantId }) {
+function Planting({ state, editMode, selectedPlantId, setSelectedPlantId, setDraggingPlantId }) {
   return (
     <group>
       {state.plants.map((selection) => (
         <PlantCluster
           key={selection.plantId}
           selection={selection}
-          selected={selection.plantId === selectedPlantId}
+          selected={editMode && selection.plantId === selectedPlantId}
+          editMode={editMode}
           setSelectedPlantId={setSelectedPlantId}
           setDraggingPlantId={setDraggingPlantId}
         />
@@ -305,7 +331,7 @@ function Planting({ state, selectedPlantId, setSelectedPlantId, setDraggingPlant
   );
 }
 
-function PlantCluster({ selection, selected, setSelectedPlantId, setDraggingPlantId }) {
+function PlantCluster({ selection, selected, editMode, setSelectedPlantId, setDraggingPlantId }) {
   if (!selection.enabled || selection.count <= 0) return null;
   const spec = layout[selection.plantId];
   if (!spec) return null;
@@ -326,11 +352,11 @@ function PlantCluster({ selection, selected, setSelectedPlantId, setDraggingPlan
           color={selection.color}
           position={[x, plantGroundY(selection.plantId), z]}
           index={index}
-          onPointerDown={(event) => {
+          onPointerDown={editMode ? (event) => {
             event.stopPropagation();
             setSelectedPlantId(selection.plantId);
             setDraggingPlantId(selection.plantId);
-          }}
+          } : undefined}
         />
       ))}
     </group>
@@ -424,16 +450,25 @@ function GroundDragSurface({ selectedPlantId, draggingPlantId, setDraggingPlantI
   if (!selectedPlantId || !onMovePlant) return null;
   const y = plantGroundY(selectedPlantId) + 0.015;
 
-  function moveFromEvent(event) {
-    if (!draggingPlantId) return;
+  function moveToPoint(event) {
     const next = clampPlantPosition(selectedPlantId, event.point.x, event.point.z);
     onMovePlant(selectedPlantId, next.x, next.z);
+  }
+
+  function moveFromEvent(event) {
+    if (!draggingPlantId) return;
+    moveToPoint(event);
   }
 
   return (
     <mesh
       position={[0, y, selectedPlantId === "grass" || selectedPlantId === "perennial" ? 2.2 : -1.6]}
       rotation={[-Math.PI / 2, 0, 0]}
+      onPointerDown={(event) => {
+        event.stopPropagation();
+        setDraggingPlantId(selectedPlantId);
+        moveToPoint(event);
+      }}
       onPointerMove={moveFromEvent}
       onPointerUp={() => setDraggingPlantId("")}
       onPointerLeave={() => setDraggingPlantId("")}

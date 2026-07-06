@@ -1,7 +1,7 @@
 import { Copy, ImagePlus, RotateCcw, Save, Sparkles } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 
-import { GardenScene } from "./GardenScene.jsx";
+import { GardenScene, withDefaultPlantPositions } from "./GardenScene.jsx";
 import { createDefaultState } from "./fixtures.js";
 
 const plantLabels = {
@@ -39,10 +39,11 @@ export function Workbench({ api }) {
         setTemplate(nextTemplate);
         setPlants(nextPlants);
         const nextDesign =
-          existingDesigns[0] || (await api.createDesign({ name: "Backyard concept", state: createDefaultState() }));
+          existingDesigns[0] || (await api.createDesign({ name: "Backyard concept", state: withDefaultPlantPositions(createDefaultState()) }));
         if (!mounted) return;
+        const nextState = withDefaultPlantPositions(nextDesign.state || createDefaultState());
         setDesign(nextDesign);
-        setState(nextDesign.state || createDefaultState());
+        setState(nextState);
         const [nextEvaluation, nextVersions] = await Promise.all([
           api.evaluateDesign(nextDesign.id),
           api.listVersions(nextDesign.id)
@@ -69,6 +70,13 @@ export function Workbench({ api }) {
     setState((current) => ({
       ...current,
       plants: current.plants.map((plant) => (plant.plantId === plantId ? { ...plant, ...patch } : plant))
+    }));
+  }
+
+  function movePlant(plantId, x, z) {
+    setState((current) => ({
+      ...current,
+      plants: current.plants.map((plant) => (plant.plantId === plantId ? { ...plant, x: roundPosition(x), z: roundPosition(z) } : plant))
     }));
   }
 
@@ -132,7 +140,7 @@ export function Workbench({ api }) {
 
       <section className="workspace-grid" aria-label="Garden design workspace">
         <div className="visual-band">
-          <GardenScene state={state} />
+          <GardenScene state={state} onMovePlant={movePlant} />
         </div>
 
         <PlantEditor state={state} plantsById={plantsById} updatePlant={updatePlant} saveDesign={saveDesign} />
@@ -312,4 +320,8 @@ function CatalogPanel({ plants }) {
 
 function formatCategory(key) {
   return key.replace(/([A-Z])/g, " $1").replace(/^./, (letter) => letter.toUpperCase());
+}
+
+function roundPosition(value) {
+  return Math.round(value * 100) / 100;
 }

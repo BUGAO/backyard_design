@@ -3,11 +3,13 @@ package domain
 import "time"
 
 type PlantSelection struct {
-	PlantID string `json:"plantId"`
-	ZoneID  string `json:"zoneId"`
-	Count   int    `json:"count"`
-	Color   string `json:"color"`
-	Enabled bool   `json:"enabled"`
+	PlantID string  `json:"plantId"`
+	ZoneID  string  `json:"zoneId"`
+	X       float64 `json:"x"`
+	Z       float64 `json:"z"`
+	Count   int     `json:"count"`
+	Color   string  `json:"color"`
+	Enabled bool    `json:"enabled"`
 }
 
 type CustomPlant struct {
@@ -102,26 +104,26 @@ type DesignVersion struct {
 }
 
 type ImageValidation struct {
-	ID         string    `json:"id"`
-	VersionID  string    `json:"versionId"`
-	Provider   string    `json:"provider"`
-	Status     string    `json:"status"`
-	ImageURL   string    `json:"imageUrl"`
-	Note       string    `json:"note"`
-	RawMeta    string    `json:"rawMeta"`
-	CreatedAt  time.Time `json:"createdAt"`
+	ID        string    `json:"id"`
+	VersionID string    `json:"versionId"`
+	Provider  string    `json:"provider"`
+	Status    string    `json:"status"`
+	ImageURL  string    `json:"imageUrl"`
+	Note      string    `json:"note"`
+	RawMeta   string    `json:"rawMeta"`
+	CreatedAt time.Time `json:"createdAt"`
 }
 
 func DefaultDesignState() DesignState {
 	return DesignState{
 		TemplateID: "south-backyard-v1",
 		Plants: []PlantSelection{
-			{PlantID: "hydrangea", ZoneID: "plum-shade", Count: 7, Color: "#e8b9c8", Enabled: true},
-			{PlantID: "rose", ZoneID: "sunny-side-beds", Count: 8, Color: "#d96f85", Enabled: true},
-			{PlantID: "peony", ZoneID: "sunny-side-beds", Count: 6, Color: "#f0d7d2", Enabled: true},
-			{PlantID: "evergreen", ZoneID: "fence-evergreen", Count: 8, Color: "#31543a", Enabled: true},
-			{PlantID: "perennial", ZoneID: "retaining-wall-edge", Count: 24, Color: "#8f7bb7", Enabled: true},
-			{PlantID: "grass", ZoneID: "lower-lawn-edge", Count: 10, Color: "#c5a36b", Enabled: true},
+			{PlantID: "hydrangea", ZoneID: "plum-shade", X: -1.05, Z: -1.8, Count: 7, Color: "#e8b9c8", Enabled: true},
+			{PlantID: "rose", ZoneID: "sunny-side-beds", X: -3.35, Z: -0.45, Count: 8, Color: "#d96f85", Enabled: true},
+			{PlantID: "peony", ZoneID: "sunny-side-beds", X: 1.55, Z: -0.25, Count: 6, Color: "#f0d7d2", Enabled: true},
+			{PlantID: "evergreen", ZoneID: "fence-evergreen", X: 4.0, Z: -3.55, Count: 8, Color: "#31543a", Enabled: true},
+			{PlantID: "perennial", ZoneID: "retaining-wall-edge", X: -1.25, Z: 1.15, Count: 24, Color: "#8f7bb7", Enabled: true},
+			{PlantID: "grass", ZoneID: "lower-lawn-edge", X: 0.75, Z: 3.3, Count: 10, Color: "#c5a36b", Enabled: true},
 		},
 		CustomPlants: []CustomPlant{
 			{ID: "custom-maple", Name: "Japanese maple", Type: "small tree", ZoneID: "plum-shade", Count: 1, Color: "#b34f5c", Light: "partial shade", Water: "medium", PH: "slightly acidic"},

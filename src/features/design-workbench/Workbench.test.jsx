@@ -74,6 +74,25 @@ describe("Workbench", () => {
     expect(scene).toHaveAttribute("data-scene-signature", expect.stringContaining("rose:#ff6699"));
   });
 
+  test("moves a selected plant group in the 3D scene and saves placement coordinates", async () => {
+    const api = createApi();
+    render(<Workbench api={api} />);
+
+    const scene = await screen.findByLabelText(/Interactive 3D garden scene/i);
+    expect(scene).toHaveAttribute("data-scene-signature", expect.stringContaining("rose:-3.35:-0.45"));
+
+    await userEvent.click(screen.getByRole("button", { name: /Select Shrub rose/i }));
+    await userEvent.click(screen.getByRole("button", { name: /Move selected east/i }));
+    await userEvent.click(screen.getByRole("button", { name: /Move selected north/i }));
+    await userEvent.click(screen.getByRole("button", { name: /Save design/i }));
+
+    await waitFor(() => expect(api.updateDesign).toHaveBeenCalled());
+    const payload = api.updateDesign.mock.calls.at(-1)[1];
+    const rose = payload.state.plants.find((plant) => plant.plantId === "rose");
+    expect(rose.x).toBeGreaterThan(-3.35);
+    expect(rose.z).toBeLessThan(-0.45);
+  });
+
   test("edits a plant count and saves the current design through the API", async () => {
     const api = createApi();
     render(<Workbench api={api} />);

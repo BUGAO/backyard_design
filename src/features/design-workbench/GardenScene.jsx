@@ -1,6 +1,6 @@
 import { OrbitControls, Sky, SoftShadows } from "@react-three/drei";
 import { Canvas, useThree } from "@react-three/fiber";
-import { RotateCcw, ScanEye, ZoomIn } from "lucide-react";
+import { Move, RotateCcw, ScanEye, ZoomIn } from "lucide-react";
 import { Suspense, useEffect, useMemo, useRef, useState } from "react";
 
 export const SCENE_LEVELS = {
@@ -12,6 +12,14 @@ export const SCENE_LEVELS = {
 };
 
 const upperPlantKinds = new Set(["hydrangea", "rose", "peony", "evergreen"]);
+const plantNames = {
+  hydrangea: "Hydrangea",
+  rose: "Shrub rose",
+  peony: "Peony",
+  evergreen: "Evergreen structure",
+  perennial: "Perennial matrix",
+  grass: "Ornamental grass"
+};
 
 export function plantGroundY(kind) {
   return upperPlantKinds.has(kind) ? SCENE_LEVELS.upperGroundY : SCENE_LEVELS.lowerGroundY;
@@ -24,20 +32,43 @@ const cameraPresets = {
 };
 
 const layout = {
-  hydrangea: { zone: "plum", positions: [[-1.9, -1.4], [-1.05, -1.8], [1.05, -1.8], [1.85, -1.35], [-0.55, -2.35], [0.55, -2.35]] },
-  rose: { zone: "sun", positions: [[-4.2, -0.45], [-3.35, -0.85], [-2.55, -0.55], [2.55, -0.55], [3.35, -0.85], [4.2, -0.45], [-4.7, 0.35], [4.7, 0.35]] },
-  peony: { zone: "sun", positions: [[-2.25, 0.05], [-1.55, -0.25], [-0.95, 0.12], [0.95, 0.12], [1.55, -0.25], [2.25, 0.05]] },
-  evergreen: { zone: "back", positions: [[-5.2, -3.35], [-4.0, -3.55], [-2.7, -3.45], [2.7, -3.45], [4.0, -3.55], [5.2, -3.35], [-5.3, -2.25], [5.3, -2.25]] },
-  perennial: { zone: "wall", positions: [[-5.0, 0.95], [-4.1, 1.1], [-3.2, 0.9], [-2.25, 1.15], [2.25, 1.15], [3.2, 0.9], [4.1, 1.1], [5.0, 0.95], [-1.25, 1.25], [1.25, 1.25]] },
-  grass: { zone: "lawn", positions: [[-5.25, 2.7], [-4.05, 3.15], [-2.8, 3.0], [2.8, 3.0], [4.05, 3.15], [5.25, 2.7], [-0.75, 3.3], [0.75, 3.3]] }
+  hydrangea: { center: [-1.05, -1.8], offsets: [[-0.85, 0.4], [0, 0], [2.1, 0], [2.9, 0.45], [0.5, -0.55], [1.6, -0.55]] },
+  rose: { center: [-3.35, -0.45], offsets: [[-0.85, 0], [0, -0.4], [0.8, -0.1], [5.9, -0.1], [6.7, -0.4], [7.55, 0], [-1.35, 0.8], [8.05, 0.8]] },
+  peony: { center: [1.55, -0.25], offsets: [[-3.8, 0.3], [-3.1, 0], [-2.5, 0.37], [-0.6, 0.37], [0, 0], [0.7, 0.3]] },
+  evergreen: { center: [4.0, -3.55], offsets: [[-9.2, 0.2], [-8, 0], [-6.7, 0.1], [-1.3, 0.1], [0, 0], [1.2, 0.2], [-9.3, 1.3], [1.3, 1.3]] },
+  perennial: { center: [-1.25, 1.15], offsets: [[-3.75, -0.2], [-2.85, -0.05], [-1.95, -0.25], [-1, 0], [3.5, 0], [4.45, -0.25], [5.35, -0.05], [6.25, -0.2], [0, 0.1], [2.5, 0.1]] },
+  grass: { center: [0.75, 3.3], offsets: [[-6, -0.6], [-4.8, -0.15], [-3.55, -0.3], [2.05, -0.3], [3.3, -0.15], [4.5, -0.6], [0, 0], [0, 0]] }
 };
 
-export function GardenScene({ state }) {
+export function withDefaultPlantPositions(state) {
+  return {
+    ...state,
+    plants: state.plants.map((plant) => {
+      const [x, z] = plantCenter(plant);
+      return { ...plant, x, z };
+    })
+  };
+}
+
+export function GardenScene({ state, onMovePlant }) {
   const [view, setView] = useState("orbit");
+  const [selectedPlantId, setSelectedPlantId] = useState("rose");
+  const [draggingPlantId, setDraggingPlantId] = useState("");
   const signature = useMemo(
-    () => state.plants.map((plant) => `${plant.plantId}:${plant.color}:${plant.count}:${plant.enabled}`).join("|"),
+    () => state.plants.map((plant) => {
+      const [x, z] = plantCenter(plant);
+      return `${plant.plantId}:${plant.color}:${plant.count}:${plant.enabled}:${x}:${z}|${plant.plantId}:${x}:${z}`;
+    }).join("|"),
     [state]
   );
+  const selectedPlant = state.plants.find((plant) => plant.plantId === selectedPlantId) || state.plants[0];
+
+  function moveSelected(dx, dz) {
+    if (!selectedPlant || !onMovePlant) return;
+    const [x, z] = plantCenter(selectedPlant);
+    const next = clampPlantPosition(selectedPlant.plantId, x + dx, z + dz);
+    onMovePlant(selectedPlant.plantId, next.x, next.z);
+  }
 
   return (
     <section className="scene-panel" aria-label="Interactive 3D garden scene" data-scene-signature={signature}>
@@ -61,13 +92,43 @@ export function GardenScene({ state }) {
           </button>
         </div>
       </div>
+      <div className="scene-edit-strip" aria-label="3D plant movement controls">
+        <div className="scene-selectors">
+          {state.plants.map((plant) => (
+            <button
+              type="button"
+              key={plant.plantId}
+              className={selectedPlantId === plant.plantId ? "selected" : ""}
+              onClick={() => setSelectedPlantId(plant.plantId)}
+              aria-label={`Select ${plantNames[plant.plantId] || plant.plantId}`}
+            >
+              {plantNames[plant.plantId] || plant.plantId}
+            </button>
+          ))}
+        </div>
+        <div className="scene-nudge" aria-label="Selected plant movement">
+          <span><Move size={15} /> {plantNames[selectedPlantId] || selectedPlantId}</span>
+          <button type="button" onClick={() => moveSelected(0, -0.35)} aria-label="Move selected north">North</button>
+          <button type="button" onClick={() => moveSelected(0, 0.35)} aria-label="Move selected south">South</button>
+          <button type="button" onClick={() => moveSelected(-0.35, 0)} aria-label="Move selected west">West</button>
+          <button type="button" onClick={() => moveSelected(0.35, 0)} aria-label="Move selected east">East</button>
+        </div>
+      </div>
       <div className="scene-canvas-wrap">
         {import.meta.env.MODE === "test" ? (
           <div className="scene-test-canvas" role="img" aria-label="3D scene test renderer" />
         ) : (
           <Canvas shadows camera={{ position: cameraPresets[view].position, fov: 45 }} dpr={[1, 2]}>
             <Suspense fallback={null}>
-              <GardenWorld state={state} view={view} />
+              <GardenWorld
+                state={state}
+                view={view}
+                selectedPlantId={selectedPlantId}
+                draggingPlantId={draggingPlantId}
+                setSelectedPlantId={setSelectedPlantId}
+                setDraggingPlantId={setDraggingPlantId}
+                onMovePlant={onMovePlant}
+              />
             </Suspense>
           </Canvas>
         )}
@@ -82,7 +143,7 @@ export function GardenScene({ state }) {
   );
 }
 
-function GardenWorld({ state, view }) {
+function GardenWorld({ state, view, selectedPlantId, draggingPlantId, setSelectedPlantId, setDraggingPlantId, onMovePlant }) {
   const controls = useRef(null);
   const preset = cameraPresets[view];
 
@@ -96,7 +157,18 @@ function GardenWorld({ state, view }) {
       <directionalLight castShadow position={[4.5, 8, 5]} intensity={2.4} shadow-mapSize={[2048, 2048]} />
       <BackyardStructure />
       <PlumTree />
-      <Planting state={state} />
+      <Planting
+        state={state}
+        selectedPlantId={selectedPlantId}
+        setSelectedPlantId={setSelectedPlantId}
+        setDraggingPlantId={setDraggingPlantId}
+      />
+      <GroundDragSurface
+        selectedPlantId={selectedPlantId}
+        draggingPlantId={draggingPlantId}
+        setDraggingPlantId={setDraggingPlantId}
+        onMovePlant={onMovePlant}
+      />
       <CameraPreset preset={preset} controls={controls} />
       <OrbitControls
         ref={controls}
@@ -145,6 +217,12 @@ function BackyardStructure() {
         <boxGeometry args={[12.8, SCENE_LEVELS.retainingWallHeight, 0.38]} />
         <meshStandardMaterial color="#8d8f86" roughness={0.82} />
       </mesh>
+      {[-5.6, -4.0, -2.4, -0.8, 0.8, 2.4, 4.0, 5.6].map((x, index) => (
+        <mesh key={`wall-block-${index}`} position={[x, SCENE_LEVELS.retainingWallCenterY + 0.01, 0.345]}>
+          <boxGeometry args={[1.38, 0.04, 0.035]} />
+          <meshStandardMaterial color={index % 2 === 0 ? "#a0a39a" : "#777b73"} roughness={0.86} />
+        </mesh>
+      ))}
       {[-5.7, -4.55, -3.4, -2.25, -1.1, 0.05, 1.2, 2.35, 3.5, 4.65, 5.8].map((x) => (
         <mesh castShadow key={x} position={[x, SCENE_LEVELS.upperGroundY + 0.82, -3.55]}>
           <boxGeometry args={[0.12, 1.65, 0.18]} />
@@ -208,11 +286,17 @@ function TreeCrown({ position, scale, color }) {
   );
 }
 
-function Planting({ state }) {
+function Planting({ state, selectedPlantId, setSelectedPlantId, setDraggingPlantId }) {
   return (
     <group>
       {state.plants.map((selection) => (
-        <PlantCluster key={selection.plantId} selection={selection} />
+        <PlantCluster
+          key={selection.plantId}
+          selection={selection}
+          selected={selection.plantId === selectedPlantId}
+          setSelectedPlantId={setSelectedPlantId}
+          setDraggingPlantId={setDraggingPlantId}
+        />
       ))}
       {state.customPlants.map((plant) => (
         <JapaneseMaple key={plant.id} plant={plant} />
@@ -221,47 +305,64 @@ function Planting({ state }) {
   );
 }
 
-function PlantCluster({ selection }) {
+function PlantCluster({ selection, selected, setSelectedPlantId, setDraggingPlantId }) {
   if (!selection.enabled || selection.count <= 0) return null;
   const spec = layout[selection.plantId];
   if (!spec) return null;
-  const positions = expandPositions(spec.positions, selection.count);
+  const positions = expandClusterPositions(plantCenter(selection), spec.offsets, selection.count);
 
   return (
     <group>
+      {selected ? (
+        <mesh position={[plantCenter(selection)[0], plantGroundY(selection.plantId) + 0.03, plantCenter(selection)[1]]} rotation={[-Math.PI / 2, 0, 0]}>
+          <ringGeometry args={[0.72, 0.86, 48]} />
+          <meshBasicMaterial color="#f3c64e" transparent opacity={0.78} />
+        </mesh>
+      ) : null}
       {positions.map(([x, z], index) => (
-        <GardenPlant key={`${selection.plantId}-${index}`} kind={selection.plantId} color={selection.color} position={[x, plantGroundY(selection.plantId), z]} index={index} />
+        <GardenPlant
+          key={`${selection.plantId}-${index}`}
+          kind={selection.plantId}
+          color={selection.color}
+          position={[x, plantGroundY(selection.plantId), z]}
+          index={index}
+          onPointerDown={(event) => {
+            event.stopPropagation();
+            setSelectedPlantId(selection.plantId);
+            setDraggingPlantId(selection.plantId);
+          }}
+        />
       ))}
     </group>
   );
 }
 
-function GardenPlant({ kind, color, position, index }) {
+function GardenPlant({ kind, color, position, index, onPointerDown }) {
   if (kind === "evergreen") {
-    return <Evergreen color={color} position={position} scale={0.82 + (index % 3) * 0.07} />;
+    return <Evergreen color={color} position={position} scale={0.82 + (index % 3) * 0.07} onPointerDown={onPointerDown} />;
   }
   if (kind === "grass") {
-    return <Grass color={color} position={position} />;
+    return <Grass color={color} position={position} onPointerDown={onPointerDown} />;
   }
   if (kind === "perennial") {
-    return <FlowerMound color={color} position={position} flowerScale={0.26} height={0.38} />;
+    return <FlowerMound color={color} position={position} flowerScale={0.26} height={0.38} onPointerDown={onPointerDown} />;
   }
   if (kind === "hydrangea") {
-    return <FlowerMound color={color} position={position} flowerScale={0.42} height={0.62} foliage="#486b43" />;
+    return <FlowerMound color={color} position={position} flowerScale={0.42} height={0.62} foliage="#486b43" onPointerDown={onPointerDown} />;
   }
   if (kind === "rose") {
-    return <FlowerMound color={color} position={position} flowerScale={0.31} height={0.55} foliage="#3f6d38" />;
+    return <FlowerMound color={color} position={position} flowerScale={0.31} height={0.55} foliage="#3f6d38" onPointerDown={onPointerDown} />;
   }
   if (kind === "peony") {
-    return <FlowerMound color={color} position={position} flowerScale={0.34} height={0.42} foliage="#557447" />;
+    return <FlowerMound color={color} position={position} flowerScale={0.34} height={0.42} foliage="#557447" onPointerDown={onPointerDown} />;
   }
   return null;
 }
 
-function FlowerMound({ color, position, flowerScale, height, foliage = "#4f7344" }) {
+function FlowerMound({ color, position, flowerScale, height, foliage = "#4f7344", onPointerDown }) {
   const flowers = [[0, 0], [0.18, 0.08], [-0.18, 0.04], [0.05, -0.18], [-0.05, 0.2]];
   return (
-    <group position={position}>
+    <group position={position} onPointerDown={onPointerDown}>
       <mesh castShadow position={[0, height * 0.45, 0]} scale={[0.65, height, 0.52]}>
         <sphereGeometry args={[0.46, 18, 12]} />
         <meshStandardMaterial color={foliage} roughness={0.98} />
@@ -276,9 +377,9 @@ function FlowerMound({ color, position, flowerScale, height, foliage = "#4f7344"
   );
 }
 
-function Evergreen({ color, position, scale }) {
+function Evergreen({ color, position, scale, onPointerDown }) {
   return (
-    <group position={position} scale={scale}>
+    <group position={position} scale={scale} onPointerDown={onPointerDown}>
       <mesh castShadow position={[0, 0.42, 0]}>
         <coneGeometry args={[0.48, 1.05, 14]} />
         <meshStandardMaterial color={color} roughness={0.92} />
@@ -291,9 +392,9 @@ function Evergreen({ color, position, scale }) {
   );
 }
 
-function Grass({ color, position }) {
+function Grass({ color, position, onPointerDown }) {
   return (
-    <group position={position}>
+    <group position={position} onPointerDown={onPointerDown}>
       {[-0.18, -0.09, 0, 0.09, 0.18].map((offset, index) => (
         <mesh castShadow key={offset} position={[offset, 0.35, 0]} rotation={[0.25, 0, (index - 2) * 0.18]}>
           <coneGeometry args={[0.045, 0.72 + index * 0.035, 6]} />
@@ -319,14 +420,56 @@ function JapaneseMaple({ plant }) {
   );
 }
 
-function expandPositions(basePositions, count) {
+function GroundDragSurface({ selectedPlantId, draggingPlantId, setDraggingPlantId, onMovePlant }) {
+  if (!selectedPlantId || !onMovePlant) return null;
+  const y = plantGroundY(selectedPlantId) + 0.015;
+
+  function moveFromEvent(event) {
+    if (!draggingPlantId) return;
+    const next = clampPlantPosition(selectedPlantId, event.point.x, event.point.z);
+    onMovePlant(selectedPlantId, next.x, next.z);
+  }
+
+  return (
+    <mesh
+      position={[0, y, selectedPlantId === "grass" || selectedPlantId === "perennial" ? 2.2 : -1.6]}
+      rotation={[-Math.PI / 2, 0, 0]}
+      onPointerMove={moveFromEvent}
+      onPointerUp={() => setDraggingPlantId("")}
+      onPointerLeave={() => setDraggingPlantId("")}
+    >
+      <planeGeometry args={[12.6, selectedPlantId === "grass" || selectedPlantId === "perennial" ? 4.4 : 3.6]} />
+      <meshBasicMaterial transparent opacity={0.001} depthWrite={false} />
+    </mesh>
+  );
+}
+
+function plantCenter(selection) {
+  const fallback = layout[selection.plantId]?.center || [0, 0];
+  const hasX = Number.isFinite(selection.x);
+  const hasZ = Number.isFinite(selection.z);
+  return [hasX ? selection.x : fallback[0], hasZ ? selection.z : fallback[1]];
+}
+
+function clampPlantPosition(plantId, x, z) {
+  const upper = upperPlantKinds.has(plantId);
+  const bounds = upper
+    ? { minX: -5.65, maxX: 5.65, minZ: -3.6, maxZ: 0.05 }
+    : { minX: -5.65, maxX: 5.65, minZ: 0.75, maxZ: 3.45 };
+  return {
+    x: Math.min(bounds.maxX, Math.max(bounds.minX, Math.round(x * 100) / 100)),
+    z: Math.min(bounds.maxZ, Math.max(bounds.minZ, Math.round(z * 100) / 100))
+  };
+}
+
+function expandClusterPositions(center, offsets, count) {
   const capped = Math.min(Math.max(count, 1), 18);
   const positions = [];
   for (let index = 0; index < capped; index += 1) {
-    const base = basePositions[index % basePositions.length];
-    const ring = Math.floor(index / basePositions.length);
+    const offset = offsets[index % offsets.length];
+    const ring = Math.floor(index / offsets.length);
     const jitter = ring * 0.23;
-    positions.push([base[0] + Math.sin(index * 1.7) * jitter, base[1] + Math.cos(index * 1.3) * jitter]);
+    positions.push([center[0] + offset[0] + Math.sin(index * 1.7) * jitter, center[1] + offset[1] + Math.cos(index * 1.3) * jitter]);
   }
   return positions;
 }

@@ -2,12 +2,59 @@ package prompts
 
 import (
 	"fmt"
+	"math"
 	"strings"
 
 	"backyard-design/internal/domain"
 )
 
 func BuildImagePrompt(state domain.DesignState, plants []domain.PlantProfile, template domain.GardenTemplate, evaluation domain.RuleEvaluation) string {
+	return NewDeterministicComposer().Compose(BuildDesignBrief(state, plants, template, evaluation))
+}
+
+type DesignBrief struct {
+	Site       BriefSite          `json:"site"`
+	Terrain    string             `json:"terrain"`
+	Placements []BriefPlacement   `json:"placements"`
+	Rules      BriefRules         `json:"rules"`
+	Style      domain.DesignStyle `json:"style"`
+}
+
+type BriefSite struct {
+	Name        string `json:"name"`
+	Description string `json:"description"`
+}
+
+type BriefPlacement struct {
+	PlantID             string  `json:"plantId"`
+	Name                string  `json:"name"`
+	ZoneID              string  `json:"zoneId"`
+	ZoneName            string  `json:"zoneName"`
+	X                   float64 `json:"x"`
+	Z                   float64 `json:"z"`
+	Count               int     `json:"count"`
+	Color               string  `json:"color"`
+	Requirements        string  `json:"requirements"`
+	PositionDescription string  `json:"positionDescription"`
+}
+
+type BriefRules struct {
+	Summary     string   `json:"summary"`
+	Warnings    []string `json:"warnings"`
+	Suggestions []string `json:"suggestions"`
+}
+
+type Composer interface {
+	Compose(DesignBrief) string
+}
+
+type DeterministicComposer struct{}
+
+func NewDeterministicComposer() DeterministicComposer {
+	return DeterministicComposer{}
+}
+
+func BuildDesignBrief(state domain.DesignState, plants []domain.PlantProfile, template domain.GardenTemplate, evaluation domain.RuleEvaluation) DesignBrief {
 	plantByID := make(map[string]domain.PlantProfile)
 	for _, plant := range plants {
 		plantByID[plant.ID] = plant
@@ -17,29 +64,74 @@ func BuildImagePrompt(state domain.DesignState, plants []domain.PlantProfile, te
 		zoneByID[zone.ID] = zone
 	}
 
-	var plantLines []string
+	brief := DesignBrief{
+		Site: BriefSite{
+			Name:        template.Name,
+			Description: template.Description,
+		},
+		Terrain: "Two-level south-facing backyard: lower lawn in front, gray block retaining wall, raised upper terrace soil held behind the wall, central stairs connecting levels, cedar fence at the rear, and a mature plum tree in the upper bed.",
+		Style:   state.Style,
+		Rules:   BriefRules{Summary: evaluation.Summary},
+	}
+
 	for _, selection := range state.Plants {
 		if !selection.Enabled || selection.Count <= 0 {
 			continue
 		}
 		plant := plantByID[selection.PlantID]
 		zone := zoneByID[selection.ZoneID]
-		plantLines = append(plantLines, fmt.Sprintf("- %s: %d plants in %s, color reference %s, requirements %s light / %s water / %s pH.", plant.CommonName, selection.Count, zone.Name, selection.Color, plant.Light, plant.Water, plant.PH))
+		brief.Placements = append(brief.Placements, BriefPlacement{
+			PlantID:             selection.PlantID,
+			Name:                plant.CommonName,
+			ZoneID:              selection.ZoneID,
+			ZoneName:            zone.Name,
+			X:                   round(selection.X),
+			Z:                   round(selection.Z),
+			Count:               selection.Count,
+			Color:               selection.Color,
+			Requirements:        fmt.Sprintf("%s light / %s water / %s pH", plant.Light, plant.Water, plant.PH),
+			PositionDescription: describePosition(selection.X, selection.Z, zone.Name),
+		})
 	}
 	for _, custom := range state.CustomPlants {
 		if custom.Count <= 0 {
 			continue
 		}
 		zone := zoneByID[custom.ZoneID]
-		plantLines = append(plantLines, fmt.Sprintf("- %s (%s): %d in %s, color reference %s, requirements %s light / %s water / %s pH.", custom.Name, custom.Type, custom.Count, zone.Name, custom.Color, custom.Light, custom.Water, custom.PH))
+		brief.Placements = append(brief.Placements, BriefPlacement{
+			PlantID:             custom.ID,
+			Name:                custom.Name,
+			ZoneID:              custom.ZoneID,
+			ZoneName:            zone.Name,
+			X:                   round(0.95),
+			Z:                   round(-2.55),
+			Count:               custom.Count,
+			Color:               custom.Color,
+			Requirements:        fmt.Sprintf("%s light / %s water / %s pH", custom.Light, custom.Water, custom.PH),
+			PositionDescription: describePosition(0.95, -2.55, zone.Name),
+		})
 	}
 
-	var ruleLines []string
 	for _, warning := range evaluation.HardWarnings {
-		ruleLines = append(ruleLines, "- Avoid: "+warning.Message)
+		brief.Rules.Warnings = append(brief.Rules.Warnings, warning.Message)
 	}
 	for _, suggestion := range evaluation.SoftSuggestions {
-		ruleLines = append(ruleLines, "- Consider: "+suggestion.Message)
+		brief.Rules.Suggestions = append(brief.Rules.Suggestions, suggestion.Message)
+	}
+	return brief
+}
+
+func (DeterministicComposer) Compose(brief DesignBrief) string {
+	var plantLines []string
+	for _, placement := range brief.Placements {
+		plantLines = append(plantLines, fmt.Sprintf("- %s: %d plants in %s, positioned %s (scene coordinates x %.2f, z %.2f), color reference %s, requirements %s.", placement.Name, placement.Count, placement.ZoneName, placement.PositionDescription, placement.X, placement.Z, placement.Color, placement.Requirements))
+	}
+	var ruleLines []string
+	for _, warning := range brief.Rules.Warnings {
+		ruleLines = append(ruleLines, "- Avoid: "+warning)
+	}
+	for _, suggestion := range brief.Rules.Suggestions {
+		ruleLines = append(ruleLines, "- Consider: "+suggestion)
 	}
 	if len(ruleLines) == 0 {
 		ruleLines = append(ruleLines, "- Keep the current rule-compliant plant placements believable and maintainable.")
@@ -48,15 +140,36 @@ func BuildImagePrompt(state domain.DesignState, plants []domain.PlantProfile, te
 	return strings.Join([]string{
 		"Use case: photorealistic-natural",
 		"Asset type: front-facing backyard landscape concept rendering",
-		"Primary request: Generate a realistic front-facing backyard landscape concept rendering based on the fixed south-facing backyard template.",
-		"Existing structure to preserve: gray block retaining wall, central stairs, cedar fence, mature plum tree, upper terrace planting bed, background evergreens, and lower lawn geometry.",
-		"Camera/composition: " + state.Style.ImageView + ".",
-		"Hardscape: " + state.Style.HardscapeNote + ".",
+		"Design brief summary: " + brief.Site.Name + " — " + brief.Site.Description,
+		"Primary request: Generate a realistic front-facing backyard landscape concept rendering from this reviewed garden design brief, preserving the exact spatial intent rather than inventing a new layout.",
+		"Terrain and existing structure: " + brief.Terrain,
+		"Camera/composition: " + brief.Style.ImageView + ".",
+		"Hardscape: " + brief.Style.HardscapeNote + ".",
 		"Planting plan:",
 		strings.Join(plantLines, "\n"),
 		"Rule-aware constraints:",
 		strings.Join(ruleLines, "\n"),
-		"Mood and palette: " + state.Style.Mood + "; " + state.Style.Palette + ".",
+		"Mood and palette: " + brief.Style.Mood + "; " + brief.Style.Palette + ".",
 		"Negative constraints: no people, no pool, no deck, no pergola, no large furniture, no text labels, no watermark; keep plant spacing believable and maintainable.",
 	}, "\n")
+}
+
+func describePosition(x, z float64, zoneName string) string {
+	eastWest := "center"
+	if x < -1.2 {
+		eastWest = "west"
+	} else if x > 1.2 {
+		eastWest = "east"
+	}
+	northSouth := "middle"
+	if z < -2.2 {
+		northSouth = "back/north"
+	} else if z > 1.2 {
+		northSouth = "front/south"
+	}
+	return fmt.Sprintf("in the %s %s portion of %s", eastWest, northSouth, zoneName)
+}
+
+func round(value float64) float64 {
+	return math.Round(value*100) / 100
 }

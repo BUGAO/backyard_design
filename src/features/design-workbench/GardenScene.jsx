@@ -45,7 +45,7 @@ export function withDefaultPlantPositions(state) {
     ...state,
     plants: state.plants.map((plant) => {
       const [x, z] = plantCenter(plant);
-      return { ...plant, x, z };
+      return { ...plant, x, z, specimens: normalizePlantSpecimens({ ...plant, x, z }, plant.count) };
     })
   };
 }
@@ -53,22 +53,39 @@ export function withDefaultPlantPositions(state) {
 export function GardenScene({ state, onMovePlant }) {
   const [view, setView] = useState("orbit");
   const [editMode, setEditMode] = useState(false);
+  const [editScope, setEditScope] = useState("cluster");
   const [selectedPlantId, setSelectedPlantId] = useState("rose");
+  const [selectedSpecimenIndex, setSelectedSpecimenIndex] = useState(0);
   const [draggingPlantId, setDraggingPlantId] = useState("");
+  const [draggingSpecimen, setDraggingSpecimen] = useState(null);
   const signature = useMemo(
     () => state.plants.map((plant) => {
       const [x, z] = plantCenter(plant);
-      return `${plant.plantId}:${plant.color}:${plant.count}:${plant.enabled}:${x}:${z}|${plant.plantId}:${x}:${z}`;
+      const specimens = resolveSpecimenPositions(plant).map((specimen) => `${specimen.id}:${specimen.x}:${specimen.z}`).join(",");
+      return `${plant.plantId}:${plant.color}:${plant.count}:${plant.enabled}:${x}:${z}:${specimens}|${plant.plantId}:${x}:${z}`;
     }).join("|"),
     [state]
   );
   const selectedPlant = state.plants.find((plant) => plant.plantId === selectedPlantId) || state.plants[0];
+  const selectedSpecimens = selectedPlant ? resolveSpecimenPositions(selectedPlant) : [];
+  const selectedSpecimen = selectedSpecimens[Math.min(selectedSpecimenIndex, Math.max(selectedSpecimens.length - 1, 0))];
 
   function moveSelected(dx, dz) {
     if (!selectedPlant || !onMovePlant) return;
     const [x, z] = plantCenter(selectedPlant);
     const next = clampPlantPosition(selectedPlant.plantId, x + dx, z + dz);
-    onMovePlant(selectedPlant.plantId, next.x, next.z);
+    onMovePlant(selectedPlant.plantId, next.x, next.z, { moveSpecimens: true });
+  }
+
+  function moveSelectedSpecimen(dx, dz) {
+    if (!selectedPlant || !selectedSpecimen || !onMovePlant) return;
+    const next = clampPlantPosition(selectedPlant.plantId, selectedSpecimen.x + dx, selectedSpecimen.z + dz);
+    onMovePlant(selectedPlant.plantId, next.x, next.z, { specimenIndex: selectedSpecimenIndex });
+  }
+
+  function selectPlant(plantId) {
+    setSelectedPlantId(plantId);
+    setSelectedSpecimenIndex(0);
   }
 
   return (
@@ -101,6 +118,7 @@ export function GardenScene({ state, onMovePlant }) {
             className={editMode ? "active" : ""}
             onClick={() => {
               setDraggingPlantId("");
+              setDraggingSpecimen(null);
               setEditMode((current) => !current);
             }}
             aria-label={editMode ? "Finish editing planting positions" : "Edit planting positions"}
@@ -112,26 +130,59 @@ export function GardenScene({ state, onMovePlant }) {
       </div>
       {editMode ? (
         <div className="scene-edit-strip" aria-label="3D plant movement controls">
+          <div className="scene-edit-mode" aria-label="Plant edit scope">
+            <button type="button" className={editScope === "cluster" ? "selected" : ""} onClick={() => setEditScope("cluster")} aria-label="Cluster mode">
+              Cluster
+            </button>
+            <button type="button" className={editScope === "single" ? "selected" : ""} onClick={() => setEditScope("single")} aria-label="Single plant mode">
+              Single plant
+            </button>
+          </div>
           <div className="scene-selectors">
             {state.plants.map((plant) => (
               <button
                 type="button"
                 key={plant.plantId}
                 className={selectedPlantId === plant.plantId ? "selected" : ""}
-                onClick={() => setSelectedPlantId(plant.plantId)}
+                onClick={() => selectPlant(plant.plantId)}
                 aria-label={`Select ${plantNames[plant.plantId] || plant.plantId}`}
               >
                 {plantNames[plant.plantId] || plant.plantId}
               </button>
             ))}
           </div>
-          <div className="scene-nudge" aria-label="Selected plant movement">
-            <span><Move size={15} /> {plantNames[selectedPlantId] || selectedPlantId}</span>
-            <button type="button" onClick={() => moveSelected(0, -0.35)} aria-label="Move selected north">North</button>
-            <button type="button" onClick={() => moveSelected(0, 0.35)} aria-label="Move selected south">South</button>
-            <button type="button" onClick={() => moveSelected(-0.35, 0)} aria-label="Move selected west">West</button>
-            <button type="button" onClick={() => moveSelected(0.35, 0)} aria-label="Move selected east">East</button>
-          </div>
+          {editScope === "single" ? (
+            <div className="scene-specimens" aria-label="Single plant selectors">
+              {selectedSpecimens.map((specimen, index) => (
+                <button
+                  type="button"
+                  key={specimen.id}
+                  className={selectedSpecimenIndex === index ? "selected" : ""}
+                  onClick={() => setSelectedSpecimenIndex(index)}
+                  aria-label={`Select ${plantNames[selectedPlantId] || selectedPlantId} plant ${index + 1}`}
+                >
+                  {index + 1}
+                </button>
+              ))}
+            </div>
+          ) : null}
+          {editScope === "cluster" ? (
+            <div className="scene-nudge" aria-label="Selected plant movement">
+              <span><Move size={15} /> {plantNames[selectedPlantId] || selectedPlantId}</span>
+              <button type="button" onClick={() => moveSelected(0, -0.35)} aria-label="Move selected north">North</button>
+              <button type="button" onClick={() => moveSelected(0, 0.35)} aria-label="Move selected south">South</button>
+              <button type="button" onClick={() => moveSelected(-0.35, 0)} aria-label="Move selected west">West</button>
+              <button type="button" onClick={() => moveSelected(0.35, 0)} aria-label="Move selected east">East</button>
+            </div>
+          ) : (
+            <div className="scene-nudge" aria-label="Selected single plant movement">
+              <span><Move size={15} /> Plant {selectedSpecimenIndex + 1}</span>
+              <button type="button" onClick={() => moveSelectedSpecimen(0, -0.2)} aria-label="Move selected plant north">North</button>
+              <button type="button" onClick={() => moveSelectedSpecimen(0, 0.2)} aria-label="Move selected plant south">South</button>
+              <button type="button" onClick={() => moveSelectedSpecimen(-0.2, 0)} aria-label="Move selected plant west">West</button>
+              <button type="button" onClick={() => moveSelectedSpecimen(0.2, 0)} aria-label="Move selected plant east">East</button>
+            </div>
+          )}
         </div>
       ) : null}
       <div className="scene-canvas-wrap">
@@ -144,10 +195,15 @@ export function GardenScene({ state, onMovePlant }) {
                 state={state}
                 view={view}
                 editMode={editMode}
+                editScope={editScope}
                 selectedPlantId={selectedPlantId}
+                selectedSpecimenIndex={selectedSpecimenIndex}
                 draggingPlantId={draggingPlantId}
+                draggingSpecimen={draggingSpecimen}
                 setSelectedPlantId={setSelectedPlantId}
+                setSelectedSpecimenIndex={setSelectedSpecimenIndex}
                 setDraggingPlantId={setDraggingPlantId}
+                setDraggingSpecimen={setDraggingSpecimen}
                 onMovePlant={onMovePlant}
               />
             </Suspense>
@@ -164,7 +220,21 @@ export function GardenScene({ state, onMovePlant }) {
   );
 }
 
-function GardenWorld({ state, view, editMode, selectedPlantId, draggingPlantId, setSelectedPlantId, setDraggingPlantId, onMovePlant }) {
+function GardenWorld({
+  state,
+  view,
+  editMode,
+  editScope,
+  selectedPlantId,
+  selectedSpecimenIndex,
+  draggingPlantId,
+  draggingSpecimen,
+  setSelectedPlantId,
+  setSelectedSpecimenIndex,
+  setDraggingPlantId,
+  setDraggingSpecimen,
+  onMovePlant
+}) {
   const controls = useRef(null);
   const preset = cameraPresets[view];
 
@@ -181,15 +251,23 @@ function GardenWorld({ state, view, editMode, selectedPlantId, draggingPlantId, 
       <Planting
         state={state}
         editMode={editMode}
+        editScope={editScope}
         selectedPlantId={selectedPlantId}
+        selectedSpecimenIndex={selectedSpecimenIndex}
         setSelectedPlantId={setSelectedPlantId}
+        setSelectedSpecimenIndex={setSelectedSpecimenIndex}
         setDraggingPlantId={setDraggingPlantId}
+        setDraggingSpecimen={setDraggingSpecimen}
       />
       {editMode ? (
         <GroundDragSurface
           selectedPlantId={selectedPlantId}
+          selectedSpecimenIndex={selectedSpecimenIndex}
+          editScope={editScope}
           draggingPlantId={draggingPlantId}
+          draggingSpecimen={draggingSpecimen}
           setDraggingPlantId={setDraggingPlantId}
+          setDraggingSpecimen={setDraggingSpecimen}
           onMovePlant={onMovePlant}
         />
       ) : null}
@@ -311,7 +389,17 @@ function TreeCrown({ position, scale, color }) {
   );
 }
 
-function Planting({ state, editMode, selectedPlantId, setSelectedPlantId, setDraggingPlantId }) {
+function Planting({
+  state,
+  editMode,
+  editScope,
+  selectedPlantId,
+  selectedSpecimenIndex,
+  setSelectedPlantId,
+  setSelectedSpecimenIndex,
+  setDraggingPlantId,
+  setDraggingSpecimen
+}) {
   return (
     <group>
       {state.plants.map((selection) => (
@@ -319,9 +407,13 @@ function Planting({ state, editMode, selectedPlantId, setSelectedPlantId, setDra
           key={selection.plantId}
           selection={selection}
           selected={editMode && selection.plantId === selectedPlantId}
+          editScope={editScope}
+          selectedSpecimenIndex={selectedSpecimenIndex}
           editMode={editMode}
           setSelectedPlantId={setSelectedPlantId}
+          setSelectedSpecimenIndex={setSelectedSpecimenIndex}
           setDraggingPlantId={setDraggingPlantId}
+          setDraggingSpecimen={setDraggingSpecimen}
         />
       ))}
       {state.customPlants.map((plant) => (
@@ -331,11 +423,21 @@ function Planting({ state, editMode, selectedPlantId, setSelectedPlantId, setDra
   );
 }
 
-function PlantCluster({ selection, selected, editMode, setSelectedPlantId, setDraggingPlantId }) {
+function PlantCluster({
+  selection,
+  selected,
+  editScope,
+  selectedSpecimenIndex,
+  editMode,
+  setSelectedPlantId,
+  setSelectedSpecimenIndex,
+  setDraggingPlantId,
+  setDraggingSpecimen
+}) {
   if (!selection.enabled || selection.count <= 0) return null;
   const spec = layout[selection.plantId];
   if (!spec) return null;
-  const positions = expandClusterPositions(plantCenter(selection), spec.offsets, selection.count);
+  const positions = resolveSpecimenPositions(selection);
 
   return (
     <group>
@@ -345,42 +447,87 @@ function PlantCluster({ selection, selected, editMode, setSelectedPlantId, setDr
           <meshBasicMaterial color="#f3c64e" transparent opacity={0.78} />
         </mesh>
       ) : null}
-      {positions.map(([x, z], index) => (
-        <GardenPlant
-          key={`${selection.plantId}-${index}`}
-          kind={selection.plantId}
-          color={selection.color}
-          position={[x, plantGroundY(selection.plantId), z]}
-          index={index}
-          onPointerDown={editMode ? (event) => {
-            event.stopPropagation();
-            setSelectedPlantId(selection.plantId);
-            setDraggingPlantId(selection.plantId);
-          } : undefined}
-        />
-      ))}
+      {positions.map((specimen, index) => {
+        const singleSelected = selected && editScope === "single" && selectedSpecimenIndex === index;
+        return (
+          <GardenPlant
+            key={specimen.id}
+            kind={selection.plantId}
+            color={selection.color}
+            position={[specimen.x, plantGroundY(selection.plantId), specimen.z]}
+            index={index}
+            selected={singleSelected}
+            onPointerDown={editMode ? (event) => {
+              event.stopPropagation();
+              setSelectedPlantId(selection.plantId);
+              if (editScope === "single") {
+                setSelectedSpecimenIndex(index);
+                setDraggingSpecimen({ plantId: selection.plantId, index });
+                return;
+              }
+              setDraggingPlantId(selection.plantId);
+            } : undefined}
+          />
+        );
+      })}
     </group>
   );
 }
 
-function GardenPlant({ kind, color, position, index, onPointerDown }) {
+function GardenPlant({ kind, color, position, index, selected, onPointerDown }) {
+  const marker = selected ? (
+    <mesh position={[position[0], position[1] + 0.04, position[2]]} rotation={[-Math.PI / 2, 0, 0]}>
+      <ringGeometry args={[0.28, 0.38, 32]} />
+      <meshBasicMaterial color="#ffe16a" transparent opacity={0.86} />
+    </mesh>
+  ) : null;
   if (kind === "evergreen") {
-    return <Evergreen color={color} position={position} scale={0.82 + (index % 3) * 0.07} onPointerDown={onPointerDown} />;
+    return (
+      <>
+        {marker}
+        <Evergreen color={color} position={position} scale={0.82 + (index % 3) * 0.07} onPointerDown={onPointerDown} />
+      </>
+    );
   }
   if (kind === "grass") {
-    return <Grass color={color} position={position} onPointerDown={onPointerDown} />;
+    return (
+      <>
+        {marker}
+        <Grass color={color} position={position} onPointerDown={onPointerDown} />
+      </>
+    );
   }
   if (kind === "perennial") {
-    return <FlowerMound color={color} position={position} flowerScale={0.26} height={0.38} onPointerDown={onPointerDown} />;
+    return (
+      <>
+        {marker}
+        <FlowerMound color={color} position={position} flowerScale={0.26} height={0.38} onPointerDown={onPointerDown} />
+      </>
+    );
   }
   if (kind === "hydrangea") {
-    return <FlowerMound color={color} position={position} flowerScale={0.42} height={0.62} foliage="#486b43" onPointerDown={onPointerDown} />;
+    return (
+      <>
+        {marker}
+        <FlowerMound color={color} position={position} flowerScale={0.42} height={0.62} foliage="#486b43" onPointerDown={onPointerDown} />
+      </>
+    );
   }
   if (kind === "rose") {
-    return <FlowerMound color={color} position={position} flowerScale={0.31} height={0.55} foliage="#3f6d38" onPointerDown={onPointerDown} />;
+    return (
+      <>
+        {marker}
+        <FlowerMound color={color} position={position} flowerScale={0.31} height={0.55} foliage="#3f6d38" onPointerDown={onPointerDown} />
+      </>
+    );
   }
   if (kind === "peony") {
-    return <FlowerMound color={color} position={position} flowerScale={0.34} height={0.42} foliage="#557447" onPointerDown={onPointerDown} />;
+    return (
+      <>
+        {marker}
+        <FlowerMound color={color} position={position} flowerScale={0.34} height={0.42} foliage="#557447" onPointerDown={onPointerDown} />
+      </>
+    );
   }
   return null;
 }
@@ -446,17 +593,31 @@ function JapaneseMaple({ plant }) {
   );
 }
 
-function GroundDragSurface({ selectedPlantId, draggingPlantId, setDraggingPlantId, onMovePlant }) {
+function GroundDragSurface({
+  selectedPlantId,
+  selectedSpecimenIndex,
+  editScope,
+  draggingPlantId,
+  draggingSpecimen,
+  setDraggingPlantId,
+  setDraggingSpecimen,
+  onMovePlant
+}) {
   if (!selectedPlantId || !onMovePlant) return null;
   const y = plantGroundY(selectedPlantId) + 0.015;
 
   function moveToPoint(event) {
     const next = clampPlantPosition(selectedPlantId, event.point.x, event.point.z);
-    onMovePlant(selectedPlantId, next.x, next.z);
+    if (editScope === "single") {
+      onMovePlant(selectedPlantId, next.x, next.z, { specimenIndex: selectedSpecimenIndex });
+      return;
+    }
+    onMovePlant(selectedPlantId, next.x, next.z, { moveSpecimens: true });
   }
 
   function moveFromEvent(event) {
-    if (!draggingPlantId) return;
+    if (editScope === "single" && !draggingSpecimen) return;
+    if (editScope === "cluster" && !draggingPlantId) return;
     moveToPoint(event);
   }
 
@@ -466,12 +627,22 @@ function GroundDragSurface({ selectedPlantId, draggingPlantId, setDraggingPlantI
       rotation={[-Math.PI / 2, 0, 0]}
       onPointerDown={(event) => {
         event.stopPropagation();
-        setDraggingPlantId(selectedPlantId);
+        if (editScope === "single") {
+          setDraggingSpecimen({ plantId: selectedPlantId, index: selectedSpecimenIndex });
+        } else {
+          setDraggingPlantId(selectedPlantId);
+        }
         moveToPoint(event);
       }}
       onPointerMove={moveFromEvent}
-      onPointerUp={() => setDraggingPlantId("")}
-      onPointerLeave={() => setDraggingPlantId("")}
+      onPointerUp={() => {
+        setDraggingPlantId("");
+        setDraggingSpecimen(null);
+      }}
+      onPointerLeave={() => {
+        setDraggingPlantId("");
+        setDraggingSpecimen(null);
+      }}
     >
       <planeGeometry args={[12.6, selectedPlantId === "grass" || selectedPlantId === "perennial" ? 4.4 : 3.6]} />
       <meshBasicMaterial transparent opacity={0.001} depthWrite={false} />
@@ -486,7 +657,7 @@ function plantCenter(selection) {
   return [hasX ? selection.x : fallback[0], hasZ ? selection.z : fallback[1]];
 }
 
-function clampPlantPosition(plantId, x, z) {
+export function clampPlantPosition(plantId, x, z) {
   const upper = upperPlantKinds.has(plantId);
   const bounds = upper
     ? { minX: -5.65, maxX: 5.65, minZ: -3.6, maxZ: 0.05 }
@@ -497,14 +668,34 @@ function clampPlantPosition(plantId, x, z) {
   };
 }
 
-function expandClusterPositions(center, offsets, count) {
-  const capped = Math.min(Math.max(count, 1), 18);
+export function normalizePlantSpecimens(selection, count = selection.count) {
+  if (count <= 0) return [];
+  const generated = expandClusterPositions(selection.plantId, plantCenter(selection), layout[selection.plantId]?.offsets || [[0, 0]], count);
+  const existing = Array.isArray(selection.specimens) ? selection.specimens : [];
+  return generated.map((position, index) => {
+    const specimen = existing[index];
+    const fallbackId = `${selection.plantId}-${index + 1}`;
+    if (!specimen || !Number.isFinite(specimen.x) || !Number.isFinite(specimen.z)) {
+      return { id: specimen?.id || fallbackId, x: position.x, z: position.z };
+    }
+    const next = clampPlantPosition(selection.plantId, specimen.x, specimen.z);
+    return { id: specimen.id || fallbackId, x: next.x, z: next.z };
+  });
+}
+
+export function resolveSpecimenPositions(selection) {
+  return normalizePlantSpecimens(selection, selection.count);
+}
+
+function expandClusterPositions(plantId, center, offsets, count) {
+  const capped = Math.min(Math.max(count, 0), 18);
   const positions = [];
   for (let index = 0; index < capped; index += 1) {
     const offset = offsets[index % offsets.length];
     const ring = Math.floor(index / offsets.length);
     const jitter = ring * 0.23;
-    positions.push([center[0] + offset[0] + Math.sin(index * 1.7) * jitter, center[1] + offset[1] + Math.cos(index * 1.3) * jitter]);
+    const next = clampPlantPosition(plantId, center[0] + offset[0] + Math.sin(index * 1.7) * jitter, center[1] + offset[1] + Math.cos(index * 1.3) * jitter);
+    positions.push({ x: next.x, z: next.z });
   }
   return positions;
 }

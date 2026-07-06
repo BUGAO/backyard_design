@@ -3,13 +3,20 @@ package domain
 import "time"
 
 type PlantSelection struct {
-	PlantID string  `json:"plantId"`
-	ZoneID  string  `json:"zoneId"`
-	X       float64 `json:"x"`
-	Z       float64 `json:"z"`
-	Count   int     `json:"count"`
-	Color   string  `json:"color"`
-	Enabled bool    `json:"enabled"`
+	PlantID   string          `json:"plantId"`
+	ZoneID    string          `json:"zoneId"`
+	X         float64         `json:"x"`
+	Z         float64         `json:"z"`
+	Count     int             `json:"count"`
+	Color     string          `json:"color"`
+	Enabled   bool            `json:"enabled"`
+	Specimens []PlantSpecimen `json:"specimens,omitempty"`
+}
+
+type PlantSpecimen struct {
+	ID string  `json:"id"`
+	X  float64 `json:"x"`
+	Z  float64 `json:"z"`
 }
 
 type CustomPlant struct {

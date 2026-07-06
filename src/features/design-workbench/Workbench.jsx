@@ -1,7 +1,7 @@
 import { Copy, ImagePlus, RotateCcw, Save, Sparkles } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 
-import { GardenScene, withDefaultPlantPositions } from "./GardenScene.jsx";
+import { clampPlantPosition, GardenScene, normalizePlantSpecimens, resolveSpecimenPositions, withDefaultPlantPositions } from "./GardenScene.jsx";
 import { createDefaultState } from "./fixtures.js";
 
 const plantLabels = {
@@ -69,14 +69,43 @@ export function Workbench({ api }) {
   function updatePlant(plantId, patch) {
     setState((current) => ({
       ...current,
-      plants: current.plants.map((plant) => (plant.plantId === plantId ? { ...plant, ...patch } : plant))
+      plants: current.plants.map((plant) => {
+        if (plant.plantId !== plantId) return plant;
+        const next = { ...plant, ...patch };
+        if (Object.hasOwn(patch, "count")) {
+          return { ...next, specimens: normalizePlantSpecimens(next, next.count) };
+        }
+        return next;
+      })
     }));
   }
 
-  function movePlant(plantId, x, z) {
+  function movePlant(plantId, x, z, options = {}) {
     setState((current) => ({
       ...current,
-      plants: current.plants.map((plant) => (plant.plantId === plantId ? { ...plant, x: roundPosition(x), z: roundPosition(z) } : plant))
+      plants: current.plants.map((plant) => {
+        if (plant.plantId !== plantId) return plant;
+        if (Number.isInteger(options.specimenIndex)) {
+          const specimens = resolveSpecimenPositions(plant);
+          const clamped = clampPlantPosition(plant.plantId, x, z);
+          specimens[options.specimenIndex] = {
+            ...(specimens[options.specimenIndex] || { id: `${plant.plantId}-${options.specimenIndex + 1}` }),
+            x: clamped.x,
+            z: clamped.z
+          };
+          return { ...plant, specimens };
+        }
+        const next = clampPlantPosition(plant.plantId, x, z);
+        const currentX = Number.isFinite(plant.x) ? plant.x : next.x;
+        const currentZ = Number.isFinite(plant.z) ? plant.z : next.z;
+        const dx = next.x - currentX;
+        const dz = next.z - currentZ;
+        const specimens = resolveSpecimenPositions(plant).map((specimen) => {
+          const moved = clampPlantPosition(plant.plantId, specimen.x + dx, specimen.z + dz);
+          return { ...specimen, x: moved.x, z: moved.z };
+        });
+        return { ...plant, x: next.x, z: next.z, specimens };
+      })
     }));
   }
 
@@ -121,7 +150,7 @@ export function Workbench({ api }) {
 
   function restoreVersion(version) {
     setSelectedVersion(version);
-    setState(version.snapshot);
+    setState(withDefaultPlantPositions(version.snapshot));
     setEvaluation(version.evaluation);
     setStatus("Version restored");
   }

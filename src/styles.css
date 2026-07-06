@@ -290,11 +290,13 @@ label {
   border-top: 1px solid #d8decf;
   display: grid;
   gap: 10px;
-  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-columns: auto minmax(0, 1fr) minmax(0, 1fr) auto;
   padding: 10px 18px;
 }
 
+.scene-edit-mode,
 .scene-selectors,
+.scene-specimens,
 .scene-nudge {
   align-items: center;
   display: flex;
@@ -302,7 +304,9 @@ label {
   gap: 8px;
 }
 
+.scene-edit-mode button,
 .scene-selectors button,
+.scene-specimens button,
 .scene-nudge button {
   background: #fffefa;
   border: 1px solid #c7cfbd;
@@ -311,11 +315,27 @@ label {
   padding: 6px 10px;
 }
 
+.scene-edit-mode button.selected,
+.scene-edit-mode button:hover,
 .scene-selectors button.selected,
 .scene-selectors button:hover,
+.scene-specimens button.selected,
+.scene-specimens button:hover,
 .scene-nudge button:hover {
   background: #31543a;
   color: #fff;
+}
+
+.scene-specimens {
+  max-height: 78px;
+  overflow: auto;
+}
+
+.scene-specimens button {
+  justify-content: center;
+  min-width: 34px;
+  padding-left: 8px;
+  padding-right: 8px;
 }
 
 .scene-nudge span {

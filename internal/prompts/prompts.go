@@ -26,16 +26,23 @@ type BriefSite struct {
 }
 
 type BriefPlacement struct {
-	PlantID             string  `json:"plantId"`
-	Name                string  `json:"name"`
-	ZoneID              string  `json:"zoneId"`
-	ZoneName            string  `json:"zoneName"`
-	X                   float64 `json:"x"`
-	Z                   float64 `json:"z"`
-	Count               int     `json:"count"`
-	Color               string  `json:"color"`
-	Requirements        string  `json:"requirements"`
-	PositionDescription string  `json:"positionDescription"`
+	PlantID             string                  `json:"plantId"`
+	Name                string                  `json:"name"`
+	ZoneID              string                  `json:"zoneId"`
+	ZoneName            string                  `json:"zoneName"`
+	X                   float64                 `json:"x"`
+	Z                   float64                 `json:"z"`
+	Count               int                     `json:"count"`
+	Color               string                  `json:"color"`
+	Requirements        string                  `json:"requirements"`
+	PositionDescription string                  `json:"positionDescription"`
+	Specimens           []BriefSpecimenPosition `json:"specimens,omitempty"`
+}
+
+type BriefSpecimenPosition struct {
+	ID string  `json:"id"`
+	X  float64 `json:"x"`
+	Z  float64 `json:"z"`
 }
 
 type BriefRules struct {
@@ -80,7 +87,7 @@ func BuildDesignBrief(state domain.DesignState, plants []domain.PlantProfile, te
 		}
 		plant := plantByID[selection.PlantID]
 		zone := zoneByID[selection.ZoneID]
-		brief.Placements = append(brief.Placements, BriefPlacement{
+		placement := BriefPlacement{
 			PlantID:             selection.PlantID,
 			Name:                plant.CommonName,
 			ZoneID:              selection.ZoneID,
@@ -91,7 +98,15 @@ func BuildDesignBrief(state domain.DesignState, plants []domain.PlantProfile, te
 			Color:               selection.Color,
 			Requirements:        fmt.Sprintf("%s light / %s water / %s pH", plant.Light, plant.Water, plant.PH),
 			PositionDescription: describePosition(selection.X, selection.Z, zone.Name),
-		})
+		}
+		for _, specimen := range selection.Specimens {
+			placement.Specimens = append(placement.Specimens, BriefSpecimenPosition{
+				ID: specimen.ID,
+				X:  round(specimen.X),
+				Z:  round(specimen.Z),
+			})
+		}
+		brief.Placements = append(brief.Placements, placement)
 	}
 	for _, custom := range state.CustomPlants {
 		if custom.Count <= 0 {
@@ -124,7 +139,15 @@ func BuildDesignBrief(state domain.DesignState, plants []domain.PlantProfile, te
 func (DeterministicComposer) Compose(brief DesignBrief) string {
 	var plantLines []string
 	for _, placement := range brief.Placements {
-		plantLines = append(plantLines, fmt.Sprintf("- %s: %d plants in %s, positioned %s (scene coordinates x %.2f, z %.2f), color reference %s, requirements %s.", placement.Name, placement.Count, placement.ZoneName, placement.PositionDescription, placement.X, placement.Z, placement.Color, placement.Requirements))
+		line := fmt.Sprintf("- %s: %d plants in %s, positioned %s (cluster center scene coordinates x %.2f, z %.2f), color reference %s, requirements %s.", placement.Name, placement.Count, placement.ZoneName, placement.PositionDescription, placement.X, placement.Z, placement.Color, placement.Requirements)
+		if len(placement.Specimens) > 0 {
+			var specimenLines []string
+			for _, specimen := range placement.Specimens {
+				specimenLines = append(specimenLines, fmt.Sprintf("%s at x %.2f, z %.2f", specimen.ID, specimen.X, specimen.Z))
+			}
+			line += " Use these individual specimen positions: " + strings.Join(specimenLines, "; ") + "."
+		}
+		plantLines = append(plantLines, line)
 	}
 	var ruleLines []string
 	for _, warning := range brief.Rules.Warnings {

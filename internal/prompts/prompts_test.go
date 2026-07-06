@@ -78,3 +78,36 @@ func TestBuildDesignBriefIncludesPlacementCoordinatesForAgentComposition(t *test
 		}
 	}
 }
+
+func TestBuildDesignBriefIncludesIndividualSpecimenCoordinates(t *testing.T) {
+	plants := catalog.DefaultPlants()
+	template := catalog.DefaultGardenTemplate()
+	state := domain.DefaultDesignState()
+	state.Plants[1].Specimens = []domain.PlantSpecimen{
+		{ID: "rose-1", X: -4.1, Z: -0.7},
+		{ID: "rose-2", X: -3.2, Z: -0.35},
+	}
+	evaluation := rules.Evaluate(state, plants, template)
+
+	brief := prompts.BuildDesignBrief(state, plants, template, evaluation)
+
+	var rose prompts.BriefPlacement
+	for _, placement := range brief.Placements {
+		if placement.PlantID == "rose" {
+			rose = placement
+		}
+	}
+	if len(rose.Specimens) != 2 {
+		t.Fatalf("expected rose specimen coordinates in brief, got %#v", rose.Specimens)
+	}
+	if rose.Specimens[0].ID != "rose-1" || rose.Specimens[0].X != -4.1 || rose.Specimens[0].Z != -0.7 {
+		t.Fatalf("expected first rose specimen coordinates, got %#v", rose.Specimens[0])
+	}
+
+	prompt := prompts.NewDeterministicComposer().Compose(brief)
+	for _, fragment := range []string{"individual specimen positions", "rose-1", "x -4.10, z -0.70"} {
+		if !strings.Contains(prompt, fragment) {
+			t.Fatalf("expected composed prompt to contain %q\nprompt:\n%s", fragment, prompt)
+		}
+	}
+}

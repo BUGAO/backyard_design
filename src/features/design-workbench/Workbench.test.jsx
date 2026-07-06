@@ -97,6 +97,28 @@ describe("Workbench", () => {
     expect(rose.z).toBeLessThan(-0.45);
   });
 
+  test("moves a single plant within the selected cluster and saves specimen coordinates", async () => {
+    const api = createApi();
+    render(<Workbench api={api} />);
+
+    await screen.findByLabelText(/Interactive 3D garden scene/i);
+    await userEvent.click(screen.getByRole("button", { name: /Edit planting positions/i }));
+    await userEvent.click(screen.getByRole("button", { name: /Select Shrub rose/i }));
+    await userEvent.click(screen.getByRole("button", { name: /Single plant mode/i }));
+    await userEvent.click(screen.getByRole("button", { name: /Select Shrub rose plant 1/i }));
+    await userEvent.click(screen.getByRole("button", { name: /Move selected plant east/i }));
+    await userEvent.click(screen.getByRole("button", { name: /Move selected plant north/i }));
+    await userEvent.click(screen.getByRole("button", { name: /Save design/i }));
+
+    await waitFor(() => expect(api.updateDesign).toHaveBeenCalled());
+    const payload = api.updateDesign.mock.calls.at(-1)[1];
+    const rose = payload.state.plants.find((plant) => plant.plantId === "rose");
+    expect(rose.x).toBe(-3.35);
+    expect(rose.z).toBe(-0.45);
+    expect(rose.specimens[0].x).toBeGreaterThan(-4.2);
+    expect(rose.specimens[0].z).toBeLessThan(-0.45);
+  });
+
   test("edits a plant count and saves the current design through the API", async () => {
     const api = createApi();
     render(<Workbench api={api} />);

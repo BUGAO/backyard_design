@@ -23,6 +23,8 @@ Windows PowerShell:
 
 Both scripts install npm dependencies when `node_modules` is missing, start the Go API, start the Vite frontend, and stop both processes when you exit the script.
 
+The macOS script uses the local Go toolchain only. If `GOROOT/bin/go` exists, it prefers that binary so version managers such as gvm stay in control; it also sets `GOTOOLCHAIN=local` to avoid automatic Go toolchain downloads.
+
 Manual startup:
 
 ```bash

@@ -14,5 +14,8 @@ describe("local test launcher scripts", () => {
       expect(script).toContain("127.0.0.1");
       expect(script).toContain("5173");
     }
+    expect(macos).toContain("GOTOOLCHAIN=local");
+    expect(macos).toContain('GOROOT');
+    expect(macos).toContain('/bin/go');
   });
 });

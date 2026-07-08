@@ -16,6 +16,54 @@ require_command() {
   fi
 }
 
+resolve_go_command() {
+  if [[ -n "${GOROOT:-}" && -x "${GOROOT}/bin/go" ]]; then
+    echo "${GOROOT}/bin/go"
+    return
+  fi
+  command -v go
+}
+
+go_version_number() {
+  GOTOOLCHAIN=local "$1" version | awk '{print $3}' | sed 's/^go//'
+}
+
+required_go_version() {
+  awk '$1 == "go" { print $2; exit }' go.mod
+}
+
+version_ge() {
+  local current="$1"
+  local required="$2"
+  local current_major current_minor current_patch required_major required_minor required_patch
+  IFS=. read -r current_major current_minor current_patch <<<"$current"
+  IFS=. read -r required_major required_minor required_patch <<<"$required"
+  current_patch="${current_patch:-0}"
+  required_patch="${required_patch:-0}"
+
+  if (( current_major != required_major )); then
+    (( current_major > required_major ))
+    return
+  fi
+  if (( current_minor != required_minor )); then
+    (( current_minor > required_minor ))
+    return
+  fi
+  (( current_patch >= required_patch ))
+}
+
+check_go_version() {
+  local current required
+  current="$(go_version_number "$GO_CMD")"
+  required="$(required_go_version)"
+  if ! version_ge "$current" "$required"; then
+    echo "Local Go ${current} is too old. This project requires Go ${required} or newer." >&2
+    echo "The script will not auto-download another Go toolchain; switch your local Go version and retry." >&2
+    exit 1
+  fi
+  echo "Using local Go ${current}: ${GO_CMD}"
+}
+
 cleanup() {
   if [[ -n "${API_PID:-}" ]]; then
     kill "$API_PID" >/dev/null 2>&1 || true
@@ -27,8 +75,9 @@ cleanup() {
 
 trap cleanup EXIT INT TERM
 
-require_command go
 require_command npm
+GO_CMD="$(resolve_go_command)"
+check_go_version
 
 if [[ ! -d node_modules ]]; then
   echo "Installing frontend dependencies..."
@@ -38,7 +87,7 @@ fi
 mkdir -p "$(dirname "$DB_PATH")"
 
 echo "Starting Garden API on ${API_ADDR}..."
-GARDEN_API_ADDR="$API_ADDR" GARDEN_DB_PATH="$DB_PATH" go run ./cmd/server &
+GOTOOLCHAIN=local GARDEN_API_ADDR="$API_ADDR" GARDEN_DB_PATH="$DB_PATH" "$GO_CMD" run ./cmd/server &
 API_PID=$!
 
 echo "Starting Vite frontend on http://${FRONTEND_HOST}:${FRONTEND_PORT}/..."

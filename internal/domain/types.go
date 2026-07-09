@@ -59,6 +59,28 @@ type PlantProfile struct {
 	Maintenance    string   `json:"maintenance"`
 	SuitableZones  []string `json:"suitableZones"`
 	Notes          string   `json:"notes"`
+	MatureHeightM  float64  `json:"matureHeightM"`
+	MatureSpreadM  float64  `json:"matureSpreadM"`
+	SpacingM       float64  `json:"spacingM"`
+	CostLow        float64  `json:"costLow"`
+	CostHigh       float64  `json:"costHigh"`
+}
+
+type SpatialArea struct {
+	ID     string  `json:"id"`
+	ZoneID string  `json:"zoneId,omitempty"`
+	Name   string  `json:"name"`
+	Shape  string  `json:"shape"`
+	X      float64 `json:"x"`
+	Z      float64 `json:"z"`
+	Width  float64 `json:"width,omitempty"`
+	Depth  float64 `json:"depth,omitempty"`
+	Radius float64 `json:"radius,omitempty"`
+}
+
+type SpatialLocation struct {
+	ZoneID    string `json:"zoneId,omitempty"`
+	FeatureID string `json:"featureId,omitempty"`
 }
 
 type GardenZone struct {
@@ -71,16 +93,21 @@ type GardenZone struct {
 }
 
 type GardenTemplate struct {
-	ID          string       `json:"id"`
-	Name        string       `json:"name"`
-	Description string       `json:"description"`
-	Zones       []GardenZone `json:"zones"`
+	ID             string        `json:"id"`
+	Name           string        `json:"name"`
+	Description    string        `json:"description"`
+	Zones          []GardenZone  `json:"zones"`
+	PlantableAreas []SpatialArea `json:"plantableAreas"`
+	ExclusionAreas []SpatialArea `json:"exclusionAreas"`
 }
 
 type RuleMessage struct {
-	Code     string `json:"code"`
-	Severity string `json:"severity"`
-	Message  string `json:"message"`
+	Code               string   `json:"code"`
+	Severity           string   `json:"severity"`
+	Message            string   `json:"message"`
+	RelatedPlantIDs    []string `json:"relatedPlantIds,omitempty"`
+	RelatedSpecimenIDs []string `json:"relatedSpecimenIds,omitempty"`
+	RelatedFeatureIDs  []string `json:"relatedFeatureIds,omitempty"`
 }
 
 type RuleEvaluation struct {

@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"strings"
 	"time"
 
 	"backyard-design/internal/domain"
@@ -59,10 +60,23 @@ CREATE TABLE IF NOT EXISTS image_validations (
 	image_url TEXT NOT NULL,
 	note TEXT NOT NULL,
 	raw_meta TEXT NOT NULL,
+	tags_json TEXT NOT NULL DEFAULT '[]',
+	verdict TEXT NOT NULL DEFAULT 'reference-only',
 	created_at TEXT NOT NULL,
 	FOREIGN KEY(version_id) REFERENCES design_versions(id)
 );`)
-	return err
+	if err != nil {
+		return err
+	}
+	for _, statement := range []string{
+		`ALTER TABLE image_validations ADD COLUMN tags_json TEXT NOT NULL DEFAULT '[]'`,
+		`ALTER TABLE image_validations ADD COLUMN verdict TEXT NOT NULL DEFAULT 'reference-only'`,
+	} {
+		if _, err := s.db.Exec(statement); err != nil && !strings.Contains(err.Error(), "duplicate column name") {
+			return err
+		}
+	}
+	return nil
 }
 
 func (s *Store) CreateDesign(name string, state domain.DesignState) (domain.Design, error) {
@@ -160,10 +174,43 @@ func (s *Store) GetVersion(id string) (domain.DesignVersion, error) {
 }
 
 func (s *Store) CreateImageValidation(versionID, provider, status, imageURL, note, rawMeta string) (domain.ImageValidation, error) {
+	return s.CreateImageValidationWithReview(versionID, provider, status, imageURL, note, nil, "reference-only")
+}
+
+func (s *Store) CreateImageValidationWithReview(versionID, provider, status, imageURL, note string, tags []string, verdict string) (domain.ImageValidation, error) {
 	now := time.Now().UTC()
-	validation := domain.ImageValidation{ID: newID("image"), VersionID: versionID, Provider: provider, Status: status, ImageURL: imageURL, Note: note, RawMeta: rawMeta, CreatedAt: now}
-	_, err := s.db.Exec(`INSERT INTO image_validations (id, version_id, provider, status, image_url, note, raw_meta, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`, validation.ID, validation.VersionID, validation.Provider, validation.Status, validation.ImageURL, validation.Note, validation.RawMeta, now.Format(time.RFC3339Nano))
+	if verdict == "" {
+		verdict = "reference-only"
+	}
+	tagsJSON, err := json.Marshal(tags)
+	if err != nil {
+		return domain.ImageValidation{}, err
+	}
+	validation := domain.ImageValidation{ID: newID("image"), VersionID: versionID, Provider: provider, Status: status, ImageURL: imageURL, Note: note, Tags: tags, Verdict: verdict, CreatedAt: now}
+	_, err = s.db.Exec(`INSERT INTO image_validations (id, version_id, provider, status, image_url, note, raw_meta, tags_json, verdict, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, validation.ID, validation.VersionID, validation.Provider, validation.Status, validation.ImageURL, validation.Note, validation.RawMeta, string(tagsJSON), validation.Verdict, now.Format(time.RFC3339Nano))
 	return validation, err
+}
+
+func (s *Store) ListImageValidations(versionID string) ([]domain.ImageValidation, error) {
+	rows, err := s.db.Query(`SELECT id, version_id, provider, status, image_url, note, raw_meta, tags_json, verdict, created_at FROM image_validations WHERE version_id = ? ORDER BY created_at DESC`, versionID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var validations []domain.ImageValidation
+	for rows.Next() {
+		var validation domain.ImageValidation
+		var tagsJSON, createdAt string
+		if err := rows.Scan(&validation.ID, &validation.VersionID, &validation.Provider, &validation.Status, &validation.ImageURL, &validation.Note, &validation.RawMeta, &tagsJSON, &validation.Verdict, &createdAt); err != nil {
+			return nil, err
+		}
+		if err := json.Unmarshal([]byte(tagsJSON), &validation.Tags); err != nil {
+			return nil, err
+		}
+		validation.CreatedAt, _ = time.Parse(time.RFC3339Nano, createdAt)
+		validations = append(validations, validation)
+	}
+	return validations, rows.Err()
 }
 
 type rowScanner interface {

@@ -66,3 +66,57 @@ func TestAPICreatesEvaluatesAndVersionsDesign(t *testing.T) {
 		t.Fatalf("expected version with prompt, got %#v", version)
 	}
 }
+
+func TestAPIServesVersionBriefValidationAndPlantingPack(t *testing.T) {
+	s, err := store.Open(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	server := httptest.NewServer(api.NewRouter(s))
+	defer server.Close()
+
+	created, err := http.Post(server.URL+"/api/designs", "application/json", bytes.NewBufferString(`{"name":"Test design"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer created.Body.Close()
+	var design struct {
+		ID string `json:"id"`
+	}
+	if err := json.NewDecoder(created.Body).Decode(&design); err != nil {
+		t.Fatal(err)
+	}
+	versionResponse, err := http.Post(server.URL+"/api/designs/"+design.ID+"/versions", "application/json", bytes.NewBufferString(`{"name":"Review"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer versionResponse.Body.Close()
+	var version struct {
+		ID string `json:"id"`
+	}
+	if err := json.NewDecoder(versionResponse.Body).Decode(&version); err != nil {
+		t.Fatal(err)
+	}
+
+	validationResponse, err := http.Post(server.URL+"/api/versions/"+version.ID+"/image-validations", "application/json", bytes.NewBufferString(`{"provider":"manual-url","imageUrl":"https://example.test/garden.png","verdict":"matches","tags":["layout"]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer validationResponse.Body.Close()
+	if validationResponse.StatusCode != http.StatusCreated {
+		t.Fatalf("expected validation created, got %d", validationResponse.StatusCode)
+	}
+
+	for _, route := range []string{"brief", "image-validations", "planting-pack"} {
+		response, err := http.Get(server.URL + "/api/versions/" + version.ID + "/" + route)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if response.StatusCode != http.StatusOK {
+			response.Body.Close()
+			t.Fatalf("expected %s to return 200, got %d", route, response.StatusCode)
+		}
+		response.Body.Close()
+	}
+}

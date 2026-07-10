@@ -111,3 +111,11 @@ func TestBuildDesignBriefIncludesIndividualSpecimenCoordinates(t *testing.T) {
 		}
 	}
 }
+
+func TestBuildDesignBriefIncludesTemplateExclusions(t *testing.T) {
+	brief := prompts.BuildDesignBrief(catalog.DefaultDesignState(), catalog.DefaultPlants(), catalog.DefaultGardenTemplate(), domain.RuleEvaluation{})
+
+	if len(brief.Constraints) == 0 || brief.Constraints[0].ID == "" {
+		t.Fatalf("expected fixed backyard exclusions in brief, got %#v", brief.Constraints)
+	}
+}

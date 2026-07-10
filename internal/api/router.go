@@ -10,6 +10,7 @@ import (
 	"backyard-design/internal/catalog"
 	"backyard-design/internal/domain"
 	"backyard-design/internal/imagegen"
+	"backyard-design/internal/planting"
 	"backyard-design/internal/prompts"
 	"backyard-design/internal/rules"
 	"backyard-design/internal/store"
@@ -31,6 +32,7 @@ func NewRouter(s *store.Store) http.Handler {
 	mux.HandleFunc("/api/designs", server.designsHandler)
 	mux.HandleFunc("/api/designs/", server.designHandler)
 	mux.HandleFunc("/api/versions/", server.versionHandler)
+	mux.Handle("/uploads/", http.StripPrefix("/uploads/", http.FileServer(http.Dir("data/uploads"))))
 	return cors(mux)
 }
 
@@ -149,6 +151,28 @@ func (s *Server) versionHandler(w http.ResponseWriter, r *http.Request) {
 	}
 	versionID := parts[0]
 	switch parts[1] {
+	case "brief":
+		if r.Method != http.MethodGet {
+			w.WriteHeader(http.StatusMethodNotAllowed)
+			return
+		}
+		version, err := s.store.GetVersion(versionID)
+		if err != nil {
+			writeResult(w, version, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, prompts.BuildDesignBrief(version.Snapshot, s.plants, s.template, version.Evaluation))
+	case "planting-pack":
+		if r.Method != http.MethodGet {
+			w.WriteHeader(http.StatusMethodNotAllowed)
+			return
+		}
+		version, err := s.store.GetVersion(versionID)
+		if err != nil {
+			writeResult(w, version, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, planting.BuildPack(version.Snapshot, s.plants, s.template, version.Evaluation))
 	case "prompt":
 		version, err := s.store.GetVersion(versionID)
 		if err != nil {
@@ -157,18 +181,40 @@ func (s *Server) versionHandler(w http.ResponseWriter, r *http.Request) {
 		}
 		writeJSON(w, http.StatusOK, map[string]string{"prompt": version.Prompt})
 	case "image-validations":
-		var req struct {
-			Provider string `json:"provider"`
-			Status   string `json:"status"`
-			ImageURL string `json:"imageUrl"`
-			Note     string `json:"note"`
+		if r.Method == http.MethodGet {
+			validations, err := s.store.ListImageValidations(versionID)
+			writeResult(w, validations, err)
+			return
 		}
-		_ = json.NewDecoder(r.Body).Decode(&req)
+		if r.Method != http.MethodPost {
+			w.WriteHeader(http.StatusMethodNotAllowed)
+			return
+		}
+		var req struct {
+			Provider string   `json:"provider"`
+			Status   string   `json:"status"`
+			ImageURL string   `json:"imageUrl"`
+			Note     string   `json:"note"`
+			Tags     []string `json:"tags"`
+			Verdict  string   `json:"verdict"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			writeError(w, http.StatusBadRequest, "invalid JSON body")
+			return
+		}
 		if req.Provider == "" {
 			req.Provider = "manual-note"
 		}
 		if req.Status == "" {
 			req.Status = "saved"
+		}
+		if !validVerdict(req.Verdict) {
+			writeError(w, http.StatusBadRequest, "invalid validation verdict")
+			return
+		}
+		if !validTags(req.Tags) {
+			writeError(w, http.StatusBadRequest, "invalid validation tags")
+			return
 		}
 		if req.Provider == "mock" {
 			version, err := s.store.GetVersion(versionID)
@@ -185,11 +231,25 @@ func (s *Server) versionHandler(w http.ResponseWriter, r *http.Request) {
 			req.ImageURL = result.ImageURL
 			req.Note = result.CostEstimate
 		}
-		validation, err := s.store.CreateImageValidation(versionID, req.Provider, req.Status, req.ImageURL, req.Note, "")
+		validation, err := s.store.CreateImageValidationWithReview(versionID, req.Provider, req.Status, req.ImageURL, req.Note, req.Tags, req.Verdict)
 		writeResultWithStatus(w, http.StatusCreated, validation, err)
 	default:
 		writeError(w, http.StatusNotFound, "unknown version route")
 	}
+}
+
+func validVerdict(value string) bool {
+	return value == "" || value == "matches" || value == "needs-revision" || value == "reference-only"
+}
+
+func validTags(values []string) bool {
+	allowed := map[string]bool{"layout": true, "scale": true, "plant-identity": true, "season": true, "hardscape": true}
+	for _, value := range values {
+		if !allowed[value] {
+			return false
+		}
+	}
+	return true
 }
 
 func writeResult(w http.ResponseWriter, value any, err error) {

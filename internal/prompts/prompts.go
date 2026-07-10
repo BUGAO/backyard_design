@@ -13,11 +13,18 @@ func BuildImagePrompt(state domain.DesignState, plants []domain.PlantProfile, te
 }
 
 type DesignBrief struct {
-	Site       BriefSite          `json:"site"`
-	Terrain    string             `json:"terrain"`
-	Placements []BriefPlacement   `json:"placements"`
-	Rules      BriefRules         `json:"rules"`
-	Style      domain.DesignStyle `json:"style"`
+	Site        BriefSite          `json:"site"`
+	Terrain     string             `json:"terrain"`
+	Placements  []BriefPlacement   `json:"placements"`
+	Rules       BriefRules         `json:"rules"`
+	Style       domain.DesignStyle `json:"style"`
+	Constraints []BriefConstraint  `json:"constraints"`
+}
+
+type BriefConstraint struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+	Kind string `json:"kind"`
 }
 
 type BriefSite struct {
@@ -79,6 +86,9 @@ func BuildDesignBrief(state domain.DesignState, plants []domain.PlantProfile, te
 		Terrain: "Two-level south-facing backyard: lower lawn in front, gray block retaining wall, raised upper terrace soil held behind the wall, central stairs connecting levels, cedar fence at the rear, and a mature plum tree in the upper bed.",
 		Style:   state.Style,
 		Rules:   BriefRules{Summary: evaluation.Summary},
+	}
+	for _, area := range template.ExclusionAreas {
+		brief.Constraints = append(brief.Constraints, BriefConstraint{ID: area.ID, Name: area.Name, Kind: area.Shape})
 	}
 
 	for _, selection := range state.Plants {
@@ -150,6 +160,9 @@ func (DeterministicComposer) Compose(brief DesignBrief) string {
 		plantLines = append(plantLines, line)
 	}
 	var ruleLines []string
+	for _, constraint := range brief.Constraints {
+		ruleLines = append(ruleLines, fmt.Sprintf("- Preserve %s (%s); do not place plants inside it.", constraint.Name, constraint.Kind))
+	}
 	for _, warning := range brief.Rules.Warnings {
 		ruleLines = append(ruleLines, "- Avoid: "+warning)
 	}

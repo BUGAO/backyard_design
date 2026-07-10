@@ -145,7 +145,29 @@ type ImageValidation struct {
 	ImageURL  string    `json:"imageUrl"`
 	Note      string    `json:"note"`
 	RawMeta   string    `json:"rawMeta"`
+	Tags      []string  `json:"tags"`
+	Verdict   string    `json:"verdict"`
 	CreatedAt time.Time `json:"createdAt"`
+}
+
+type PlantingPackItem struct {
+	PlantID             string  `json:"plantId"`
+	Name                string  `json:"name"`
+	Count               int     `json:"count"`
+	ZoneID              string  `json:"zoneId"`
+	RecommendedSpacingM float64 `json:"recommendedSpacingM"`
+	ActualSpacingM      float64 `json:"actualSpacingM"`
+	CostLow             float64 `json:"costLow"`
+	CostHigh            float64 `json:"costHigh"`
+	InstallationNote    string  `json:"installationNote"`
+}
+
+type PlantingPack struct {
+	Advisory      bool               `json:"advisory"`
+	Warnings      []string           `json:"warnings"`
+	Items         []PlantingPackItem `json:"items"`
+	TotalCostLow  float64            `json:"totalCostLow"`
+	TotalCostHigh float64            `json:"totalCostHigh"`
 }
 
 func DefaultDesignState() DesignState {

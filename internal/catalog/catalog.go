@@ -20,7 +20,7 @@ func DefaultGardenTemplate() domain.GardenTemplate {
 			{ID: "lower-lawn-edge", Name: "Lower lawn edge", Light: "full-sun", Water: "dry-medium", PH: "neutral", Constraints: []string{"use durable edging plants and grasses"}},
 		},
 		PlantableAreas: []domain.SpatialArea{
-			{ID: "sunny-west-bed", ZoneID: "sunny-side-beds", Name: "West sunny bed", Shape: "rectangle", X: -3.3, Z: -0.55, Width: 4.6, Depth: 1.9},
+			{ID: "sunny-west-bed", ZoneID: "sunny-side-beds", Name: "West sunny bed", Shape: "rectangle", X: -3.9, Z: -0.55, Width: 3.4, Depth: 1.9},
 			{ID: "sunny-east-bed", ZoneID: "sunny-side-beds", Name: "East sunny bed", Shape: "rectangle", X: 3.3, Z: -0.55, Width: 4.6, Depth: 1.9},
 			{ID: "plum-shade-bed", ZoneID: "plum-shade", Name: "Plum partial-shade bed", Shape: "rectangle", X: 0, Z: -2.05, Width: 3.2, Depth: 2.2},
 			{ID: "fence-evergreen-bed", ZoneID: "fence-evergreen", Name: "Fence evergreen strip", Shape: "rectangle", X: 0, Z: -3.5, Width: 12, Depth: 0.7},

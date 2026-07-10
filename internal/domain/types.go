@@ -174,12 +174,12 @@ func DefaultDesignState() DesignState {
 	return DesignState{
 		TemplateID: "south-backyard-v1",
 		Plants: []PlantSelection{
-			{PlantID: "hydrangea", ZoneID: "plum-shade", X: -1.05, Z: -1.8, Count: 7, Color: "#e8b9c8", Enabled: true},
-			{PlantID: "rose", ZoneID: "sunny-side-beds", X: -3.35, Z: -0.45, Count: 8, Color: "#d96f85", Enabled: true},
-			{PlantID: "peony", ZoneID: "sunny-side-beds", X: 1.55, Z: -0.25, Count: 6, Color: "#f0d7d2", Enabled: true},
-			{PlantID: "evergreen", ZoneID: "fence-evergreen", X: 4.0, Z: -3.55, Count: 8, Color: "#31543a", Enabled: true},
-			{PlantID: "perennial", ZoneID: "retaining-wall-edge", X: -1.25, Z: 1.15, Count: 24, Color: "#8f7bb7", Enabled: true},
-			{PlantID: "grass", ZoneID: "lower-lawn-edge", X: 0.75, Z: 3.3, Count: 10, Color: "#c5a36b", Enabled: true},
+			{PlantID: "hydrangea", ZoneID: "plum-shade", X: -0.7, Z: -1.65, Count: 3, Color: "#e8b9c8", Enabled: true, Specimens: []PlantSpecimen{{ID: "hydrangea-1", X: -1.3, Z: -1.15}, {ID: "hydrangea-2", X: -1.5, Z: -2.6}, {ID: "hydrangea-3", X: 0.7, Z: -1.2}}},
+			{PlantID: "rose", ZoneID: "sunny-side-beds", X: -4.28, Z: -0.7, Count: 4, Color: "#d96f85", Enabled: true, Specimens: []PlantSpecimen{{ID: "rose-1", X: -5, Z: -1.3}, {ID: "rose-2", X: -3.55, Z: -1.3}, {ID: "rose-3", X: -5, Z: -0.1}, {ID: "rose-4", X: -3.55, Z: -0.1}}},
+			{PlantID: "peony", ZoneID: "sunny-side-beds", X: 3.2, Z: -0.55, Count: 6, Color: "#f0d7d2", Enabled: true, Specimens: []PlantSpecimen{{ID: "peony-1", X: 2, Z: -1.05}, {ID: "peony-2", X: 3.2, Z: -1.05}, {ID: "peony-3", X: 4.4, Z: -1.05}, {ID: "peony-4", X: 2, Z: -0.05}, {ID: "peony-5", X: 3.2, Z: -0.05}, {ID: "peony-6", X: 4.4, Z: -0.05}}},
+			{PlantID: "evergreen", ZoneID: "fence-evergreen", X: -0.17, Z: -3.5, Count: 8, Color: "#31543a", Enabled: true, Specimens: []PlantSpecimen{{ID: "evergreen-1", X: -5.4, Z: -3.5}, {ID: "evergreen-2", X: -4, Z: -3.5}, {ID: "evergreen-3", X: -2.5, Z: -3.5}, {ID: "evergreen-4", X: 0, Z: -3.5}, {ID: "evergreen-5", X: 1.5, Z: -3.5}, {ID: "evergreen-6", X: 3, Z: -3.5}, {ID: "evergreen-7", X: 4.3, Z: -3.5}, {ID: "evergreen-8", X: 5.6, Z: -3.5}}},
+			{PlantID: "perennial", ZoneID: "retaining-wall-edge", X: 0, Z: 1.15, Count: 18, Color: "#8f7bb7", Enabled: true, Specimens: []PlantSpecimen{{ID: "perennial-1", X: -5.4, Z: 1.15}, {ID: "perennial-2", X: -4.85, Z: 1.15}, {ID: "perennial-3", X: -4.3, Z: 1.15}, {ID: "perennial-4", X: -3.75, Z: 1.15}, {ID: "perennial-5", X: -3.2, Z: 1.15}, {ID: "perennial-6", X: -2.65, Z: 1.15}, {ID: "perennial-7", X: -2.1, Z: 1.15}, {ID: "perennial-8", X: -1.55, Z: 1.15}, {ID: "perennial-9", X: -1, Z: 1.15}, {ID: "perennial-10", X: 1, Z: 1.15}, {ID: "perennial-11", X: 1.55, Z: 1.15}, {ID: "perennial-12", X: 2.1, Z: 1.15}, {ID: "perennial-13", X: 2.65, Z: 1.15}, {ID: "perennial-14", X: 3.2, Z: 1.15}, {ID: "perennial-15", X: 3.75, Z: 1.15}, {ID: "perennial-16", X: 4.3, Z: 1.15}, {ID: "perennial-17", X: 4.85, Z: 1.15}, {ID: "perennial-18", X: 5.4, Z: 1.15}}},
+			{PlantID: "grass", ZoneID: "lower-lawn-edge", X: -0.05, Z: 3.2, Count: 10, Color: "#c5a36b", Enabled: true, Specimens: []PlantSpecimen{{ID: "grass-1", X: -5, Z: 3.2}, {ID: "grass-2", X: -3.9, Z: 3.2}, {ID: "grass-3", X: -2.8, Z: 3.2}, {ID: "grass-4", X: -1.7, Z: 3.2}, {ID: "grass-5", X: -0.6, Z: 3.2}, {ID: "grass-6", X: 0.5, Z: 3.2}, {ID: "grass-7", X: 1.6, Z: 3.2}, {ID: "grass-8", X: 2.7, Z: 3.2}, {ID: "grass-9", X: 3.8, Z: 3.2}, {ID: "grass-10", X: 4.9, Z: 3.2}}},
 		},
 		CustomPlants: []CustomPlant{
 			{ID: "custom-maple", Name: "Japanese maple", Type: "small tree", ZoneID: "plum-shade", Count: 1, Color: "#b34f5c", Light: "partial shade", Water: "medium", PH: "slightly acidic"},

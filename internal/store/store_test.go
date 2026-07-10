@@ -74,3 +74,26 @@ func TestStorePersistsReviewedImageValidations(t *testing.T) {
 		t.Fatalf("expected persisted validation, got %#v", validations)
 	}
 }
+
+func TestStoreUpdatesVersionPrompt(t *testing.T) {
+	s, err := store.Open(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	design, err := s.CreateDesign("Prompt", catalog.DefaultDesignState())
+	if err != nil {
+		t.Fatal(err)
+	}
+	version, err := s.CreateVersion(design.ID, "Version", design.State, "initial prompt", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	updated, err := s.UpdateVersionPrompt(version.ID, "refined prompt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if updated.Prompt != "refined prompt" {
+		t.Fatalf("expected updated prompt, got %#v", updated)
+	}
+}

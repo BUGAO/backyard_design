@@ -96,7 +96,7 @@ func (s *Store) ListDesigns() ([]domain.Design, error) {
 		return nil, err
 	}
 	defer rows.Close()
-	var designs []domain.Design
+	designs := []domain.Design{}
 	for rows.Next() {
 		design, err := scanDesign(rows)
 		if err != nil {
@@ -157,7 +157,7 @@ func (s *Store) ListVersions(designID string) ([]domain.DesignVersion, error) {
 		return nil, err
 	}
 	defer rows.Close()
-	var versions []domain.DesignVersion
+	versions := []domain.DesignVersion{}
 	for rows.Next() {
 		version, err := scanVersion(rows)
 		if err != nil {
@@ -171,6 +171,21 @@ func (s *Store) ListVersions(designID string) ([]domain.DesignVersion, error) {
 func (s *Store) GetVersion(id string) (domain.DesignVersion, error) {
 	row := s.db.QueryRow(`SELECT id, design_id, name, snapshot_json, evaluation_json, prompt, notes, created_at FROM design_versions WHERE id = ?`, id)
 	return scanVersion(row)
+}
+
+func (s *Store) UpdateVersionPrompt(id, prompt string) (domain.DesignVersion, error) {
+	result, err := s.db.Exec(`UPDATE design_versions SET prompt = ? WHERE id = ?`, prompt, id)
+	if err != nil {
+		return domain.DesignVersion{}, err
+	}
+	count, err := result.RowsAffected()
+	if err != nil {
+		return domain.DesignVersion{}, err
+	}
+	if count == 0 {
+		return domain.DesignVersion{}, sql.ErrNoRows
+	}
+	return s.GetVersion(id)
 }
 
 func (s *Store) CreateImageValidation(versionID, provider, status, imageURL, note, rawMeta string) (domain.ImageValidation, error) {
@@ -197,7 +212,7 @@ func (s *Store) ListImageValidations(versionID string) ([]domain.ImageValidation
 		return nil, err
 	}
 	defer rows.Close()
-	var validations []domain.ImageValidation
+	validations := []domain.ImageValidation{}
 	for rows.Next() {
 		var validation domain.ImageValidation
 		var tagsJSON, createdAt string

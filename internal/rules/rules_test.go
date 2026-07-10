@@ -47,6 +47,19 @@ func TestEvaluateRewardsBalancedFourSeasonStructure(t *testing.T) {
 	}
 }
 
+func TestDefaultDesignHasExplicitSpecimensAndNoHardWarnings(t *testing.T) {
+	state := domain.DefaultDesignState()
+	for _, selection := range state.Plants {
+		if len(selection.Specimens) != selection.Count {
+			t.Fatalf("expected %s to define %d specimen positions, got %d", selection.PlantID, selection.Count, len(selection.Specimens))
+		}
+	}
+	result := rules.Evaluate(state, catalog.DefaultPlants(), catalog.DefaultGardenTemplate())
+	if len(result.HardWarnings) != 0 {
+		t.Fatalf("expected fixed default plan to be ready to plant, got %#v", result.HardWarnings)
+	}
+}
+
 func TestEvaluateUsesSpatialCoordinatesForPathAndSoilFit(t *testing.T) {
 	plants := catalog.DefaultPlants()
 	template := catalog.DefaultGardenTemplate()

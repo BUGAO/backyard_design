@@ -45,6 +45,10 @@ function createApi(overrides = {}) {
       notes: "first pass"
     }),
     getPrompt: vi.fn().mockResolvedValue({ prompt: "front-facing backyard landscape concept rendering" }),
+	    getVersionBrief: vi.fn().mockResolvedValue({ site: { name: "South-facing backyard" }, placements: [] }),
+	    listImageValidations: vi.fn().mockResolvedValue([]),
+	    updateVersionPrompt: vi.fn().mockResolvedValue({ id: "version_1", prompt: "refined prompt" }),
+	    getPlantingPack: vi.fn().mockResolvedValue({ advisory: false, warnings: [], totalCostLow: 100, totalCostHigh: 200, items: [] }),
     createImageValidation: vi.fn().mockResolvedValue({ id: "image_1", provider: "manual-url", status: "saved", imageUrl: "https://example.com/garden.png" }),
     ...overrides
   };
@@ -80,7 +84,7 @@ describe("Workbench", () => {
     render(<Workbench api={api} />);
 
     const scene = await screen.findByLabelText(/Interactive 3D garden scene/i);
-    expect(scene).toHaveAttribute("data-scene-signature", expect.stringContaining("rose:-3.35:-0.45"));
+    expect(scene).toHaveAttribute("data-scene-signature", expect.stringContaining("rose:-4.28:-0.7"));
     expect(scene).toHaveAttribute("data-edit-mode", "false");
     expect(screen.queryByRole("button", { name: /Move selected east/i })).not.toBeInTheDocument();
 
@@ -94,8 +98,8 @@ describe("Workbench", () => {
     await waitFor(() => expect(api.updateDesign).toHaveBeenCalled());
     const payload = api.updateDesign.mock.calls.at(-1)[1];
     const rose = payload.state.plants.find((plant) => plant.plantId === "rose");
-    expect(rose.x).toBeGreaterThan(-3.35);
-    expect(rose.z).toBeLessThan(-0.45);
+    expect(rose.x).toBeGreaterThan(-4.28);
+    expect(rose.z).toBeLessThan(-0.7);
   });
 
   test("moves a single plant within the selected cluster and saves specimen coordinates", async () => {
@@ -114,10 +118,10 @@ describe("Workbench", () => {
     await waitFor(() => expect(api.updateDesign).toHaveBeenCalled());
     const payload = api.updateDesign.mock.calls.at(-1)[1];
     const rose = payload.state.plants.find((plant) => plant.plantId === "rose");
-    expect(rose.x).toBe(-3.35);
-    expect(rose.z).toBe(-0.45);
-    expect(rose.specimens[0].x).toBeGreaterThan(-4.2);
-    expect(rose.specimens[0].z).toBeLessThan(-0.45);
+    expect(rose.x).toBe(-4.28);
+    expect(rose.z).toBe(-0.7);
+    expect(rose.specimens[0].x).toBeGreaterThan(-5);
+    expect(rose.specimens[0].z).toBeLessThan(-1.3);
   });
 
   test("edits a plant count and saves the current design through the API", async () => {
@@ -146,13 +150,15 @@ describe("Workbench", () => {
     expect(screen.getByDisplayValue(/front-facing backyard landscape/i)).toBeInTheDocument();
 
     await userEvent.type(screen.getByLabelText(/Validation image URL/i), "https://example.com/garden.png");
-    await userEvent.click(screen.getByRole("button", { name: /Attach validation/i }));
+    await userEvent.click(screen.getByRole("button", { name: /Attach reviewed image/i }));
 
     await waitFor(() => expect(api.createImageValidation).toHaveBeenCalledWith("version_1", {
       provider: "manual-url",
       status: "saved",
       imageUrl: "https://example.com/garden.png",
-      note: "first pass"
+      note: "",
+      verdict: "reference-only",
+      tags: []
     }));
   });
 

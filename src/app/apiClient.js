@@ -24,6 +24,7 @@ export function createApiClient() {
     listVersions: (id) => request(`/api/designs/${id}/versions`),
     createVersion: (id, payload) => request(`/api/designs/${id}/versions`, { method: "POST", body: JSON.stringify(payload) }),
     getPrompt: (versionId) => request(`/api/versions/${versionId}/prompt`, { method: "POST" }),
+	    updateVersionPrompt: (versionId, prompt) => request(`/api/versions/${versionId}/prompt`, { method: "PUT", body: JSON.stringify({ prompt }) }),
     createImageValidation: (versionId, payload) =>
       request(`/api/versions/${versionId}/image-validations`, { method: "POST", body: JSON.stringify(payload) }),
     getVersionBrief: (versionId) => request(`/api/versions/${versionId}/brief`),

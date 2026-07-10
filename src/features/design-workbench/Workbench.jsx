@@ -1,8 +1,10 @@
-import { Copy, ImagePlus, RotateCcw, Save, Sparkles } from "lucide-react";
+import { RotateCcw, Save, Sparkles } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 
 import { clampPlantPosition, GardenScene, normalizePlantSpecimens, resolveSpecimenPositions, withDefaultPlantPositions } from "./GardenScene.jsx";
 import { createDefaultState } from "./fixtures.js";
+import { PlantingPack } from "./PlantingPack.jsx";
+import { VersionReview } from "./VersionReview.jsx";
 
 const plantLabels = {
   hydrangea: "Hydrangea",
@@ -22,8 +24,8 @@ export function Workbench({ api }) {
   const [versions, setVersions] = useState([]);
   const [selectedVersion, setSelectedVersion] = useState(null);
   const [versionNotes, setVersionNotes] = useState("");
-  const [validationUrl, setValidationUrl] = useState("");
   const [selectedRule, setSelectedRule] = useState(null);
+  const [comparisonVersionId, setComparisonVersionId] = useState("");
   const [status, setStatus] = useState("Loading workbench...");
   const [error, setError] = useState("");
 
@@ -156,28 +158,16 @@ export function Workbench({ api }) {
     setStatus("Version saved");
   }
 
-  async function attachValidation() {
-    if (!selectedVersion) return;
-    await api.createImageValidation(selectedVersion.id, {
-      provider: validationUrl ? "manual-url" : "manual-note",
-      status: "saved",
-      imageUrl: validationUrl,
-      note: versionNotes
-    });
-    setStatus("Validation attached");
-  }
-
-  async function copyPrompt() {
-    if (!selectedVersion?.prompt) return;
-    await navigator.clipboard?.writeText(selectedVersion.prompt);
-    setStatus("Prompt copied");
-  }
-
   function restoreVersion(version) {
     setSelectedVersion(version);
     setState(withDefaultPlantPositions(version.snapshot));
     setEvaluation(version.evaluation);
     setStatus("Version restored");
+  }
+
+  function updateVersion(updatedVersion) {
+    setVersions((current) => current.map((version) => version.id === updatedVersion.id ? updatedVersion : version));
+    setSelectedVersion(updatedVersion);
   }
 
   return (
@@ -206,13 +196,16 @@ export function Workbench({ api }) {
           selectedVersion={selectedVersion}
           versionNotes={versionNotes}
           setVersionNotes={setVersionNotes}
-          validationUrl={validationUrl}
-          setValidationUrl={setValidationUrl}
           saveVersion={saveVersion}
           restoreVersion={restoreVersion}
-          copyPrompt={copyPrompt}
-          attachValidation={attachValidation}
+          selectVersion={setSelectedVersion}
+          comparisonVersionId={comparisonVersionId}
+          setComparisonVersionId={setComparisonVersionId}
         />
+
+        <VersionReview api={api} version={selectedVersion} onVersionUpdate={updateVersion} onStatus={setStatus} />
+
+        <PlantingPack api={api} versionId={selectedVersion?.id} />
 
         <CatalogPanel plants={plants} />
       </section>
@@ -331,13 +324,13 @@ function VersionPanel({
   selectedVersion,
   versionNotes,
   setVersionNotes,
-  validationUrl,
-  setValidationUrl,
   saveVersion,
   restoreVersion,
-  copyPrompt,
-  attachValidation
+  selectVersion,
+  comparisonVersionId,
+  setComparisonVersionId
 }) {
+  const comparisonVersion = versions.find((version) => version.id === comparisonVersionId);
   return (
     <section className="panel version-panel">
       <div className="panel-head">
@@ -352,31 +345,22 @@ function VersionPanel({
       </label>
       <div className="version-list">
         {versions.map((version) => (
-          <button className={version.id === selectedVersion?.id ? "selected version-item" : "version-item"} key={version.id} type="button" onClick={() => restoreVersion(version)}>
-            <RotateCcw size={15} />
-            <span>{version.name}</span>
-            <small>{version.evaluation?.overallScore ?? "--"}</small>
-          </button>
+          <div className={version.id === selectedVersion?.id ? "selected version-item" : "version-item"} key={version.id}>
+            <button type="button" className="version-select" onClick={() => selectVersion(version)}><span>{version.name}</span><small>{version.evaluation?.overallScore ?? "--"}</small></button>
+            <button type="button" className="version-action" aria-label={`Restore ${version.name}`} title={`Restore ${version.name}`} onClick={() => restoreVersion(version)}><RotateCcw size={15} /></button>
+            <button type="button" className={comparisonVersionId === version.id ? "version-action selected" : "version-action"} aria-label={`Compare ${version.name}`} title={`Compare ${version.name}`} onClick={() => setComparisonVersionId(comparisonVersionId === version.id ? "" : version.id)}>Compare</button>
+          </div>
         ))}
       </div>
-      <label>
-        <span>Prompt</span>
-        <textarea readOnly value={selectedVersion?.prompt || ""} aria-label="Generated prompt" />
-      </label>
-      <div className="actions">
-        <button type="button" onClick={copyPrompt}>
-          <Copy size={16} /> Copy prompt
-        </button>
-      </div>
-      <label>
-        <span>Validation image URL</span>
-        <input value={validationUrl} onChange={(event) => setValidationUrl(event.target.value)} aria-label="Validation image URL" />
-      </label>
-      <button type="button" onClick={attachValidation}>
-        <ImagePlus size={16} /> Attach validation
-      </button>
+      {comparisonVersion && selectedVersion ? <VersionComparison current={selectedVersion} baseline={comparisonVersion} /> : null}
     </section>
   );
+}
+
+function VersionComparison({ current, baseline }) {
+  const scoreDelta = (current.evaluation?.overallScore || 0) - (baseline.evaluation?.overallScore || 0);
+  const count = (version) => version.snapshot?.plants?.filter((plant) => plant.enabled).reduce((total, plant) => total + plant.count, 0) || 0;
+  return <div className="version-comparison"><strong>Compared with {baseline.name}</strong><span>Score {scoreDelta >= 0 ? "+" : ""}{scoreDelta}</span><span>Plants {count(current) - count(baseline) >= 0 ? "+" : ""}{count(current) - count(baseline)}</span></div>;
 }
 
 function CatalogPanel({ plants }) {

@@ -188,12 +188,27 @@ func (s *Server) versionHandler(w http.ResponseWriter, r *http.Request) {
 		}
 		writeJSON(w, http.StatusOK, planting.BuildPack(version.Snapshot, s.plants, s.template, version.Evaluation))
 	case "prompt":
-		version, err := s.store.GetVersion(versionID)
-		if err != nil {
+		switch r.Method {
+		case http.MethodGet, http.MethodPost:
+			version, err := s.store.GetVersion(versionID)
+			if err != nil {
+				writeResult(w, version, err)
+				return
+			}
+			writeJSON(w, http.StatusOK, map[string]string{"prompt": version.Prompt})
+		case http.MethodPut:
+			var req struct {
+				Prompt string `json:"prompt"`
+			}
+			if err := json.NewDecoder(r.Body).Decode(&req); err != nil || strings.TrimSpace(req.Prompt) == "" {
+				writeError(w, http.StatusBadRequest, "prompt is required")
+				return
+			}
+			version, err := s.store.UpdateVersionPrompt(versionID, req.Prompt)
 			writeResult(w, version, err)
-			return
+		default:
+			w.WriteHeader(http.StatusMethodNotAllowed)
 		}
-		writeJSON(w, http.StatusOK, map[string]string{"prompt": version.Prompt})
 	case "image-validations":
 		if r.Method == http.MethodGet {
 			validations, err := s.store.ListImageValidations(versionID)

@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"backyard-design/internal/api"
+	"backyard-design/internal/domain"
 	"backyard-design/internal/store"
 )
 
@@ -64,6 +65,45 @@ func TestAPICreatesEvaluatesAndVersionsDesign(t *testing.T) {
 	}
 	if version.ID == "" || version.Prompt == "" {
 		t.Fatalf("expected version with prompt, got %#v", version)
+	}
+}
+
+func TestAPIListsEmptyDesignsAsJSONArray(t *testing.T) {
+	s, err := store.Open(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	server := httptest.NewServer(api.NewRouter(s))
+	defer server.Close()
+
+	response, err := http.Get(server.URL + "/api/designs")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer response.Body.Close()
+	var designs []json.RawMessage
+	if err := json.NewDecoder(response.Body).Decode(&designs); err != nil {
+		t.Fatal(err)
+	}
+	if designs == nil {
+		t.Fatal("expected an empty JSON array instead of null")
+	}
+	design, err := s.CreateDesign("Empty versions", domain.DefaultDesignState())
+	if err != nil {
+		t.Fatal(err)
+	}
+	versionsResponse, err := http.Get(server.URL + "/api/designs/" + design.ID + "/versions")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer versionsResponse.Body.Close()
+	var versions []json.RawMessage
+	if err := json.NewDecoder(versionsResponse.Body).Decode(&versions); err != nil {
+		t.Fatal(err)
+	}
+	if versions == nil {
+		t.Fatal("expected an empty versions array instead of null")
 	}
 }
 

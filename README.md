@@ -4,8 +4,8 @@ A local-first MVP for iterating a fixed south-facing backyard garden design.
 
 The app is split into:
 
-- Go API + SQLite storage for designs, versions, rule evaluation, prompt generation, and image-validation records.
-- React/Vite frontend for editing the garden plan, reviewing rule feedback, saving versions, copying prompts, and attaching manual/mock image validation.
+- Go API + SQLite storage for designs, immutable versions, spatial horticultural rules, structured image briefs, validation records, and planting packs.
+- React/Vite frontend for editing the garden plan, reviewing live rule feedback, comparing versions, using a manual ChatGPT image workflow, and preparing a planting pack.
 
 ## Run Locally
 
@@ -42,6 +42,15 @@ npm test
 npm run build
 ```
 
+With the local API and Vite server running, the browser checks are also available:
+
+```bash
+npm run verify:scene
+npm run verify:closed-loop
+```
+
 ## AI Image Validation
 
-The MVP does not call paid image APIs. Use the generated prompt with ChatGPT Plus manually, then attach the resulting image URL or note to the saved version. The backend includes a mock provider boundary for future OpenAI, fal.ai, or Replicate integration.
+The MVP does not call paid image APIs. Save a version, copy its design brief or the ready-made ChatGPT handoff, and use ChatGPT Plus to turn the spatial brief into a refined image prompt. Paste that refined prompt back into the selected version, generate the image manually, then attach its URL with a verdict and discrepancy tags.
+
+Rules use the fixed backyard's true scene coordinates: plantable beds, central stairs, plum-tree root protection zone, retaining-wall setback, mature spread, light, water, soil, seasonal coverage, and maintenance. The planting pack is advisory; hard warnings should be resolved before using it for installation or purchasing.

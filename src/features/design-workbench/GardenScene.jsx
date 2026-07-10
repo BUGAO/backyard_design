@@ -50,7 +50,7 @@ export function withDefaultPlantPositions(state) {
   };
 }
 
-export function GardenScene({ state, onMovePlant }) {
+export function GardenScene({ state, template, focusPlantId, onMovePlant }) {
   const [view, setView] = useState("orbit");
   const [editMode, setEditMode] = useState(false);
   const [editScope, setEditScope] = useState("cluster");
@@ -69,6 +69,12 @@ export function GardenScene({ state, onMovePlant }) {
   const selectedPlant = state.plants.find((plant) => plant.plantId === selectedPlantId) || state.plants[0];
   const selectedSpecimens = selectedPlant ? resolveSpecimenPositions(selectedPlant) : [];
   const selectedSpecimen = selectedSpecimens[Math.min(selectedSpecimenIndex, Math.max(selectedSpecimens.length - 1, 0))];
+
+  useEffect(() => {
+    if (focusPlantId && state.plants.some((plant) => plant.plantId === focusPlantId)) {
+      selectPlant(focusPlantId);
+    }
+  }, [focusPlantId, state.plants]);
 
   function moveSelected(dx, dz) {
     if (!selectedPlant || !onMovePlant) return;
@@ -94,6 +100,7 @@ export function GardenScene({ state, onMovePlant }) {
       aria-label="Interactive 3D garden scene"
       data-scene-signature={signature}
       data-edit-mode={editMode ? "true" : "false"}
+	  data-constraint-overlay={editMode ? "visible" : "hidden"}
     >
       <div className="scene-toolbar">
         <div>
@@ -193,6 +200,8 @@ export function GardenScene({ state, onMovePlant }) {
             <Suspense fallback={null}>
               <GardenWorld
                 state={state}
+				template={template}
+				focusPlantId={focusPlantId}
                 view={view}
                 editMode={editMode}
                 editScope={editScope}
@@ -222,6 +231,8 @@ export function GardenScene({ state, onMovePlant }) {
 
 function GardenWorld({
   state,
+	template,
+	focusPlantId,
   view,
   editMode,
   editScope,
@@ -247,6 +258,7 @@ function GardenWorld({
       <ambientLight intensity={0.72} />
       <directionalLight castShadow position={[4.5, 8, 5]} intensity={2.4} shadow-mapSize={[2048, 2048]} />
       <BackyardStructure />
+	  {editMode ? <ConstraintOverlays template={template} /> : null}
       <PlumTree />
       <Planting
         state={state}
@@ -258,6 +270,7 @@ function GardenWorld({
         setSelectedSpecimenIndex={setSelectedSpecimenIndex}
         setDraggingPlantId={setDraggingPlantId}
         setDraggingSpecimen={setDraggingSpecimen}
+		focusPlantId={focusPlantId}
       />
       {editMode ? (
         <GroundDragSurface
@@ -283,6 +296,31 @@ function GardenWorld({
         makeDefault
       />
     </>
+  );
+}
+
+function ConstraintOverlays({ template }) {
+  if (!template) return null;
+  return (
+    <group>
+      {(template.plantableAreas || []).map((area) => (
+        <mesh key={area.id} position={[area.x, 0.055, area.z]} rotation={[-Math.PI / 2, 0, 0]}>
+          <planeGeometry args={[area.width, area.depth]} />
+          <meshBasicMaterial color="#6fa36c" transparent opacity={0.18} depthWrite={false} />
+        </mesh>
+      ))}
+      {(template.exclusionAreas || []).map((area) => area.shape === "circle" ? (
+        <mesh key={area.id} position={[area.x, SCENE_LEVELS.upperGroundY + 0.025, area.z]} rotation={[-Math.PI / 2, 0, 0]}>
+          <ringGeometry args={[Math.max(0.05, area.radius - 0.045), area.radius, 48]} />
+          <meshBasicMaterial color="#cf6c5a" transparent opacity={0.66} />
+        </mesh>
+      ) : (
+        <mesh key={area.id} position={[area.x, 0.065, area.z]} rotation={[-Math.PI / 2, 0, 0]}>
+          <planeGeometry args={[area.width, area.depth]} />
+          <meshBasicMaterial color="#cf6c5a" transparent opacity={0.32} depthWrite={false} />
+        </mesh>
+      ))}
+    </group>
   );
 }
 
@@ -398,7 +436,8 @@ function Planting({
   setSelectedPlantId,
   setSelectedSpecimenIndex,
   setDraggingPlantId,
-  setDraggingSpecimen
+  setDraggingSpecimen,
+  focusPlantId
 }) {
   return (
     <group>
@@ -406,7 +445,7 @@ function Planting({
         <PlantCluster
           key={selection.plantId}
           selection={selection}
-          selected={editMode && selection.plantId === selectedPlantId}
+          selected={selection.plantId === selectedPlantId && (editMode || selection.plantId === focusPlantId)}
           editScope={editScope}
           selectedSpecimenIndex={selectedSpecimenIndex}
           editMode={editMode}

@@ -20,10 +20,14 @@ export function createApiClient() {
     createDesign: (payload) => request("/api/designs", { method: "POST", body: JSON.stringify(payload) }),
     updateDesign: (id, payload) => request(`/api/designs/${id}`, { method: "PUT", body: JSON.stringify(payload) }),
     evaluateDesign: (id) => request(`/api/designs/${id}/evaluate`, { method: "POST" }),
+	    evaluateState: (state) => request("/api/evaluate", { method: "POST", body: JSON.stringify(state) }),
     listVersions: (id) => request(`/api/designs/${id}/versions`),
     createVersion: (id, payload) => request(`/api/designs/${id}/versions`, { method: "POST", body: JSON.stringify(payload) }),
     getPrompt: (versionId) => request(`/api/versions/${versionId}/prompt`, { method: "POST" }),
     createImageValidation: (versionId, payload) =>
-      request(`/api/versions/${versionId}/image-validations`, { method: "POST", body: JSON.stringify(payload) })
+      request(`/api/versions/${versionId}/image-validations`, { method: "POST", body: JSON.stringify(payload) }),
+    getVersionBrief: (versionId) => request(`/api/versions/${versionId}/brief`),
+    listImageValidations: (versionId) => request(`/api/versions/${versionId}/image-validations`),
+    getPlantingPack: (versionId) => request(`/api/versions/${versionId}/planting-pack`)
   };
 }

@@ -23,6 +23,7 @@ export function Workbench({ api }) {
   const [selectedVersion, setSelectedVersion] = useState(null);
   const [versionNotes, setVersionNotes] = useState("");
   const [validationUrl, setValidationUrl] = useState("");
+  const [selectedRule, setSelectedRule] = useState(null);
   const [status, setStatus] = useState("Loading workbench...");
   const [error, setError] = useState("");
 
@@ -66,6 +67,19 @@ export function Workbench({ api }) {
 
   const plantsById = useMemo(() => Object.fromEntries(plants.map((plant) => [plant.id, plant])), [plants]);
 
+  useEffect(() => {
+    if (!design || !api.evaluateState) return undefined;
+    const timeout = window.setTimeout(async () => {
+      try {
+        const nextEvaluation = await api.evaluateState(state);
+        setEvaluation(nextEvaluation);
+      } catch (evaluateError) {
+        setError(evaluateError.message);
+      }
+    }, 180);
+    return () => window.clearTimeout(timeout);
+  }, [api, design, state]);
+
   function updatePlant(plantId, patch) {
     setState((current) => ({
       ...current,
@@ -106,6 +120,17 @@ export function Workbench({ api }) {
         });
         return { ...plant, x: next.x, z: next.z, specimens };
       })
+    }));
+  }
+
+  function removePlant(plantId) {
+    setState((current) => ({ ...current, plants: current.plants.filter((plant) => plant.plantId !== plantId) }));
+  }
+
+  function addPlant(profile) {
+    setState((current) => ({
+      ...current,
+      plants: [...current.plants, defaultPlantSelection(profile)]
     }));
   }
 
@@ -169,12 +194,12 @@ export function Workbench({ api }) {
 
       <section className="workspace-grid" aria-label="Garden design workspace">
         <div className="visual-band">
-          <GardenScene state={state} onMovePlant={movePlant} />
+          <GardenScene state={state} template={template} focusPlantId={selectedRule?.relatedPlantIds?.[0]} onMovePlant={movePlant} />
         </div>
 
-        <PlantEditor state={state} plantsById={plantsById} updatePlant={updatePlant} saveDesign={saveDesign} />
+        <PlantEditor state={state} plants={plants} plantsById={plantsById} updatePlant={updatePlant} removePlant={removePlant} addPlant={addPlant} saveDesign={saveDesign} />
 
-        <RulePanel evaluation={evaluation} />
+        <RulePanel evaluation={evaluation} selectedRule={selectedRule} onSelectRule={setSelectedRule} />
 
         <VersionPanel
           versions={versions}
@@ -195,7 +220,7 @@ export function Workbench({ api }) {
   );
 }
 
-function PlantEditor({ state, plantsById, updatePlant, saveDesign }) {
+function PlantEditor({ state, plants, plantsById, updatePlant, removePlant, addPlant, saveDesign }) {
   return (
     <section className="panel plant-panel">
       <div className="panel-head">
@@ -239,16 +264,26 @@ function PlantEditor({ state, plantsById, updatePlant, saveDesign }) {
                   onChange={(event) => updatePlant(selection.plantId, { color: event.target.value })}
                 />
               </label>
+              <button type="button" className="icon-button danger" aria-label={`Remove ${name}`} title={`Remove ${name}`} onClick={() => removePlant(selection.plantId)}>
+                Remove
+              </button>
               <p>{profile?.notes}</p>
             </div>
           );
         })}
       </div>
+      <div className="plant-palette" aria-label="Plant palette">
+        {plants.filter((profile) => !state.plants.some((selection) => selection.plantId === profile.id)).map((profile) => (
+          <button type="button" key={profile.id} onClick={() => addPlant(profile)} aria-label={`Add ${profile.commonName}`}>
+            Add {profile.commonName}
+          </button>
+        ))}
+      </div>
     </section>
   );
 }
 
-function RulePanel({ evaluation }) {
+function RulePanel({ evaluation, selectedRule, onSelectRule }) {
   const categories = evaluation?.categoryScores || {};
   return (
     <section className="panel">
@@ -267,14 +302,28 @@ function RulePanel({ evaluation }) {
       </div>
       <div className="rules-list">
         {(evaluation?.hardWarnings || []).map((warning) => (
-          <p className="hard" key={warning.code}>{warning.message}</p>
+          <button type="button" className={selectedRule === warning ? "hard selected-rule" : "hard"} key={`${warning.code}-${warning.relatedSpecimenIds?.join("-") || "general"}`} onClick={() => onSelectRule(warning)}>{warning.message}</button>
         ))}
         {(evaluation?.softSuggestions || []).map((suggestion) => (
-          <p key={suggestion.code}>{suggestion.message}</p>
+          <button type="button" className={selectedRule === suggestion ? "selected-rule" : ""} key={suggestion.code} onClick={() => onSelectRule(suggestion)}>{suggestion.message}</button>
         ))}
       </div>
     </section>
   );
+}
+
+function defaultPlantSelection(profile) {
+  const defaults = {
+    hydrangea: { x: -1.05, z: -1.8, count: 3, color: "#e8b9c8" },
+    rose: { x: -3.35, z: -0.45, count: 3, color: "#d96f85" },
+    peony: { x: 1.55, z: -0.25, count: 3, color: "#f0d7d2" },
+    evergreen: { x: 4, z: -3.55, count: 3, color: "#31543a" },
+    perennial: { x: -1.25, z: 1.15, count: 6, color: "#8f7bb7" },
+    grass: { x: 0.75, z: 3.3, count: 4, color: "#c5a36b" }
+  };
+  const placement = defaults[profile.id] || { x: 0, z: 0, count: 3, color: "#6f9c61" };
+  const selection = { plantId: profile.id, zoneId: profile.suitableZones?.[0] || "sunny-side-beds", enabled: true, ...placement };
+  return { ...selection, specimens: normalizePlantSpecimens(selection, selection.count) };
 }
 
 function VersionPanel({

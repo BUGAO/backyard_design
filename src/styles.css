@@ -148,13 +148,47 @@ h3 {
   border-top: 1px solid #e1e5da;
   display: grid;
   gap: 8px;
-  grid-template-columns: minmax(140px, 1fr) 100px 88px;
+  grid-template-columns: minmax(140px, 1fr) 100px 88px auto;
   padding-top: 10px;
 }
 
 .plant-row p {
   grid-column: 1 / -1;
   font-size: 13px;
+}
+
+.icon-button {
+  align-self: end;
+  background: #f1f4eb;
+  border: 1px solid #c7cfbd;
+  color: #31543a;
+  min-height: 34px;
+}
+
+.icon-button:hover,
+.icon-button.danger:hover {
+  background: #f8ded9;
+  color: #7c342b;
+}
+
+.plant-palette {
+  border-top: 1px solid #e1e5da;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 12px;
+  padding-top: 12px;
+}
+
+.plant-palette button {
+  background: #f1f4eb;
+  border: 1px solid #c7cfbd;
+  color: #31543a;
+}
+
+.plant-palette button:hover {
+  background: #31543a;
+  color: #fff;
 }
 
 label {
@@ -192,15 +226,23 @@ label {
   font-size: 12px;
 }
 
-.rules-list p {
+.rules-list button {
+  align-items: flex-start;
   background: #f4f7ee;
   border-left: 4px solid #6e9a5b;
+  color: #243024;
+  justify-content: flex-start;
   padding: 9px 10px;
+  text-align: left;
 }
 
 .rules-list .hard {
   background: #fae7e2;
   border-color: #d96f85;
+}
+
+.rules-list .selected-rule {
+  box-shadow: 0 0 0 2px #f3c64e;
 }
 
 .version-panel {

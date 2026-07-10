@@ -29,11 +29,25 @@ func NewRouter(s *store.Store) http.Handler {
 	mux.HandleFunc("/api/health", server.health)
 	mux.HandleFunc("/api/garden-template", server.templateHandler)
 	mux.HandleFunc("/api/plants", server.plantsHandler)
+	mux.HandleFunc("/api/evaluate", server.evaluateState)
 	mux.HandleFunc("/api/designs", server.designsHandler)
 	mux.HandleFunc("/api/designs/", server.designHandler)
 	mux.HandleFunc("/api/versions/", server.versionHandler)
 	mux.Handle("/uploads/", http.StripPrefix("/uploads/", http.FileServer(http.Dir("data/uploads"))))
 	return cors(mux)
+}
+
+func (s *Server) evaluateState(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		w.WriteHeader(http.StatusMethodNotAllowed)
+		return
+	}
+	var state domain.DesignState
+	if err := json.NewDecoder(r.Body).Decode(&state); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid design state")
+		return
+	}
+	writeJSON(w, http.StatusOK, rules.Evaluate(state, s.plants, s.template))
 }
 
 func (s *Server) health(w http.ResponseWriter, r *http.Request) {

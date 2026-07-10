@@ -34,6 +34,7 @@ function createApi(overrides = {}) {
     createDesign: vi.fn().mockResolvedValue({ id: "design_1", name: "Backyard concept", state }),
     updateDesign: vi.fn().mockResolvedValue({ id: "design_1", name: "Backyard concept", state }),
     evaluateDesign: vi.fn().mockResolvedValue(evaluation),
+	    evaluateState: vi.fn().mockResolvedValue(evaluation),
     listVersions: vi.fn().mockResolvedValue([]),
     createVersion: vi.fn().mockResolvedValue({
       id: "version_1",
@@ -153,5 +154,37 @@ describe("Workbench", () => {
       imageUrl: "https://example.com/garden.png",
       note: "first pass"
     }));
+  });
+
+  test("evaluates a moved plant immediately and exposes its spatial warning", async () => {
+    const api = createApi({
+      evaluateState: vi.fn().mockResolvedValue({
+        overallScore: 61,
+        categoryScores: { lightFit: 100, waterFit: 100, soilFit: 100, seasonalInterest: 88, maintenance: 82, structureLayering: 42 },
+        hardWarnings: [{ code: "path_clearance", severity: "hard", message: "Shrub rose blocks the central stair and landing clearance.", relatedPlantIds: ["rose"] }],
+        softSuggestions: [],
+        summary: "Move the rose out of the stairs."
+      })
+    });
+    render(<Workbench api={api} />);
+
+    await screen.findByLabelText(/Interactive 3D garden scene/i);
+    await userEvent.click(screen.getByRole("button", { name: /Edit planting positions/i }));
+    await userEvent.click(screen.getByRole("button", { name: /Select Shrub rose/i }));
+    await userEvent.click(screen.getByRole("button", { name: /Move selected east/i }));
+
+    expect(await screen.findByRole("button", { name: /Shrub rose blocks the central stair/i })).toBeInTheDocument();
+    expect(api.evaluateState).toHaveBeenCalled();
+  });
+
+  test("removes a plant from the plan and adds it back from the palette", async () => {
+    render(<Workbench api={createApi()} />);
+
+    await screen.findByLabelText(/Interactive 3D garden scene/i);
+    await userEvent.click(screen.getByRole("button", { name: /Remove Shrub rose/i }));
+    expect(screen.getByRole("button", { name: /Add Shrub rose/i })).toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole("button", { name: /Add Shrub rose/i }));
+    expect(screen.getByLabelText(/Shrub rose count/i)).toBeInTheDocument();
   });
 });

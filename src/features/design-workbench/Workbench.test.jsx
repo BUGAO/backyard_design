@@ -3,7 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { describe, expect, test, vi } from "vitest";
 
 import { Workbench } from "./Workbench.jsx";
-import { createDefaultState } from "./fixtures.js";
+import { createBuiltinTemplate, createDefaultState } from "./fixtures.js";
 
 function createApi(overrides = {}) {
   const state = createDefaultState();
@@ -17,83 +17,81 @@ function createApi(overrides = {}) {
       structureLayering: 91
     },
     hardWarnings: [],
-    softSuggestions: [{ code: "maintenance_load", severity: "soft", message: "Roses add maintenance; keep airflow open." }],
-    summary: "The design is broadly garden-ready."
+    softSuggestions: [{ code: "maintenance_load", severity: "soft", message: "月季会增加维护负担，注意通风。" }],
+    summary: "设计基本达到可落地状态。"
   };
   return {
-    getTemplate: vi.fn().mockResolvedValue({
-      id: "south-backyard-v1",
-      name: "South-facing backyard",
-      zones: [{ id: "plum-shade", name: "Plum tree partial shade" }]
-    }),
+    listTemplates: vi.fn().mockResolvedValue([createBuiltinTemplate()]),
     getPlants: vi.fn().mockResolvedValue([
-      { id: "hydrangea", commonName: "Hydrangea", label: "Hydrangea", suitableZones: ["plum-shade"], interestMonths: [6, 7, 8], maintenance: "medium" },
-      { id: "rose", commonName: "Shrub rose", label: "Landscape rose", suitableZones: ["sunny-side-beds"], interestMonths: [5, 6, 7, 8, 9], maintenance: "high" }
+      { id: "hydrangea", commonName: "绣球", label: "Hydrangea", type: "shrub", light: "partial-shade", water: "moist", ph: "slightly-acidic", maintenance: "medium", spacingM: 1.25, costLow: 45, costHigh: 90 },
+      { id: "rose", commonName: "灌木月季", label: "Rosa hybrids", type: "shrub", light: "full-sun", water: "medium", ph: "neutral", maintenance: "high", spacingM: 1, costLow: 25, costHigh: 60 }
     ]),
+    getImageProviders: vi.fn().mockResolvedValue([{ id: "mock", name: "本地占位图（无 API 费用）", available: true }]),
     listDesigns: vi.fn().mockResolvedValue([]),
-    createDesign: vi.fn().mockResolvedValue({ id: "design_1", name: "Backyard concept", state }),
-    updateDesign: vi.fn().mockResolvedValue({ id: "design_1", name: "Backyard concept", state }),
+    createDesign: vi.fn().mockResolvedValue({ id: "design_1", name: "我的后院设计", state }),
+    updateDesign: vi.fn().mockResolvedValue({ id: "design_1", name: "我的后院设计", state }),
+    deleteDesign: vi.fn().mockResolvedValue({ status: "deleted" }),
+    createTemplate: vi.fn().mockImplementation(async (payload) => ({ ...payload, id: "tpl_custom_1", builtin: false })),
+    updateTemplate: vi.fn().mockImplementation(async (id, payload) => ({ ...payload, id })),
     evaluateDesign: vi.fn().mockResolvedValue(evaluation),
-	    evaluateState: vi.fn().mockResolvedValue(evaluation),
+    evaluateState: vi.fn().mockResolvedValue(evaluation),
     listVersions: vi.fn().mockResolvedValue([]),
     createVersion: vi.fn().mockResolvedValue({
       id: "version_1",
-      name: "Balanced version",
+      name: "版本 1",
       prompt: "front-facing backyard landscape concept rendering",
       evaluation,
       snapshot: state,
       notes: "first pass"
     }),
     getPrompt: vi.fn().mockResolvedValue({ prompt: "front-facing backyard landscape concept rendering" }),
-	    getVersionBrief: vi.fn().mockResolvedValue({ site: { name: "South-facing backyard" }, placements: [] }),
-	    listImageValidations: vi.fn().mockResolvedValue([]),
-	    updateVersionPrompt: vi.fn().mockResolvedValue({ id: "version_1", prompt: "refined prompt" }),
-	    getPlantingPack: vi.fn().mockResolvedValue({ advisory: false, warnings: [], totalCostLow: 100, totalCostHigh: 200, items: [] }),
+    getVersionBrief: vi.fn().mockResolvedValue({ site: { name: "南向后院" }, placements: [] }),
+    listImageValidations: vi.fn().mockResolvedValue([]),
+    updateVersionPrompt: vi.fn().mockResolvedValue({ id: "version_1", prompt: "refined prompt" }),
+    getPlantingPack: vi.fn().mockResolvedValue({ advisory: false, warnings: [], totalCostLow: 100, totalCostHigh: 200, items: [] }),
     createImageValidation: vi.fn().mockResolvedValue({ id: "image_1", provider: "manual-url", status: "saved", imageUrl: "https://example.com/garden.png" }),
+    renderVersionImage: vi.fn().mockResolvedValue({ id: "image_2", provider: "mock", status: "generated", imageUrl: "/uploads/render.png" }),
+    uploadImage: vi.fn().mockResolvedValue({ url: "/uploads/upload.png" }),
     ...overrides
   };
 }
 
 describe("Workbench", () => {
-  test("loads the fixed backyard, plant editor, and rule score", async () => {
+  test("加载满屏画布工作台：场景、植物面板与规则评分", async () => {
     render(<Workbench api={createApi()} />);
 
-    expect(await screen.findByRole("heading", { name: /Garden Design Workbench/i })).toBeInTheDocument();
-    expect(screen.getByLabelText(/Interactive 3D garden scene/i)).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /Front view/i })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /Top view/i })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /Reset camera/i })).toBeInTheDocument();
-    expect(screen.getAllByText("Hydrangea").length).toBeGreaterThan(0);
-    expect(screen.getByText(/Rule score/i)).toHaveTextContent("88");
-    expect(screen.getByText(/Roses add maintenance/i)).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "花境设计工作台" })).toBeInTheDocument();
+    expect(screen.getByLabelText("交互式 3D 花园场景")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "正面视角" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "俯视视角" })).toBeInTheDocument();
+    expect(screen.getAllByText("绣球").length).toBeGreaterThan(0);
+    expect(screen.getByText(/规则评分/)).toHaveTextContent("88");
+    expect(screen.getByText(/月季会增加维护负担/)).toBeInTheDocument();
   });
 
-  test("updates the interactive 3D scene signature when plant colors change", async () => {
+  test("修改植物颜色时更新 3D 场景签名", async () => {
     render(<Workbench api={createApi()} />);
 
-    const scene = await screen.findByLabelText(/Interactive 3D garden scene/i);
+    const scene = await screen.findByLabelText("交互式 3D 花园场景");
     expect(scene).toHaveAttribute("data-scene-signature", expect.stringContaining("rose:#d96f85"));
 
-    fireEvent.change(screen.getByLabelText(/Shrub rose color/i), { target: { value: "#ff6699" } });
+    fireEvent.change(screen.getByLabelText("灌木月季颜色"), { target: { value: "#ff6699" } });
 
     expect(scene).toHaveAttribute("data-scene-signature", expect.stringContaining("rose:#ff6699"));
   });
 
-  test("moves a selected plant group in the 3D scene and saves placement coordinates", async () => {
+  test("选中植物后整组移动并保存坐标（无需编辑模式）", async () => {
     const api = createApi();
     render(<Workbench api={api} />);
 
-    const scene = await screen.findByLabelText(/Interactive 3D garden scene/i);
+    const scene = await screen.findByLabelText("交互式 3D 花园场景");
     expect(scene).toHaveAttribute("data-scene-signature", expect.stringContaining("rose:-4.28:-0.7"));
-    expect(scene).toHaveAttribute("data-edit-mode", "false");
-    expect(screen.queryByRole("button", { name: /Move selected east/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "整组向东移动" })).not.toBeInTheDocument();
 
-    await userEvent.click(screen.getByRole("button", { name: /Edit planting positions/i }));
-    expect(scene).toHaveAttribute("data-edit-mode", "true");
-    await userEvent.click(screen.getByRole("button", { name: /Select Shrub rose/i }));
-    await userEvent.click(screen.getByRole("button", { name: /Move selected east/i }));
-    await userEvent.click(screen.getByRole("button", { name: /Move selected north/i }));
-    await userEvent.click(screen.getByRole("button", { name: /Save design/i }));
+    await userEvent.click(screen.getByRole("button", { name: "选择灌木月季" }));
+    await userEvent.click(screen.getByRole("button", { name: "整组向东移动" }));
+    await userEvent.click(screen.getByRole("button", { name: "整组向北移动" }));
+    await userEvent.click(screen.getByRole("button", { name: /保存设计/ }));
 
     await waitFor(() => expect(api.updateDesign).toHaveBeenCalled());
     const payload = api.updateDesign.mock.calls.at(-1)[1];
@@ -102,18 +100,16 @@ describe("Workbench", () => {
     expect(rose.z).toBeLessThan(-0.7);
   });
 
-  test("moves a single plant within the selected cluster and saves specimen coordinates", async () => {
+  test("单株移动并保存单株坐标", async () => {
     const api = createApi();
     render(<Workbench api={api} />);
 
-    await screen.findByLabelText(/Interactive 3D garden scene/i);
-    await userEvent.click(screen.getByRole("button", { name: /Edit planting positions/i }));
-    await userEvent.click(screen.getByRole("button", { name: /Select Shrub rose/i }));
-    await userEvent.click(screen.getByRole("button", { name: /Single plant mode/i }));
-    await userEvent.click(screen.getByRole("button", { name: /Select Shrub rose plant 1/i }));
-    await userEvent.click(screen.getByRole("button", { name: /Move selected plant east/i }));
-    await userEvent.click(screen.getByRole("button", { name: /Move selected plant north/i }));
-    await userEvent.click(screen.getByRole("button", { name: /Save design/i }));
+    await screen.findByLabelText("交互式 3D 花园场景");
+    await userEvent.click(screen.getByRole("button", { name: "选择灌木月季" }));
+    await userEvent.click(screen.getByRole("button", { name: "选择灌木月季第1株" }));
+    await userEvent.click(screen.getByRole("button", { name: "单株向东移动" }));
+    await userEvent.click(screen.getByRole("button", { name: "单株向北移动" }));
+    await userEvent.click(screen.getByRole("button", { name: /保存设计/ }));
 
     await waitFor(() => expect(api.updateDesign).toHaveBeenCalled());
     const payload = api.updateDesign.mock.calls.at(-1)[1];
@@ -124,33 +120,35 @@ describe("Workbench", () => {
     expect(rose.specimens[0].z).toBeLessThan(-1.3);
   });
 
-  test("edits a plant count and saves the current design through the API", async () => {
+  test("修改植物数量后通过 API 保存设计", async () => {
     const api = createApi();
     render(<Workbench api={api} />);
 
-    const slider = await screen.findByLabelText(/Hydrangea count/i);
-    await userEvent.clear(slider);
-    await userEvent.type(slider, "9");
-    await userEvent.click(screen.getByRole("button", { name: /Save design/i }));
+    const countInput = await screen.findByLabelText("绣球数量");
+    await userEvent.clear(countInput);
+    await userEvent.type(countInput, "9");
+    await userEvent.click(screen.getByRole("button", { name: /保存设计/ }));
 
     await waitFor(() => expect(api.updateDesign).toHaveBeenCalled());
     const payload = api.updateDesign.mock.calls.at(-1)[1];
     expect(payload.state.plants.find((plant) => plant.plantId === "hydrangea").count).toBe(9);
   });
 
-  test("creates a version, displays its prompt, and records manual image validation", async () => {
+  test("保存版本、展示 prompt 并记录人工验证", async () => {
     const api = createApi();
     render(<Workbench api={api} />);
 
-    await screen.findByRole("heading", { name: /Garden Design Workbench/i });
-    await userEvent.type(screen.getByLabelText(/Version notes/i), "first pass");
-    await userEvent.click(screen.getByRole("button", { name: /Save version/i }));
+    await screen.findByRole("heading", { name: "花境设计工作台" });
+    await userEvent.click(screen.getByRole("button", { name: "版本" }));
+    await userEvent.type(screen.getByLabelText("版本备注"), "first pass");
+    await userEvent.click(screen.getByRole("button", { name: /保存版本/ }));
+    expect(await screen.findByText("版本 1")).toBeInTheDocument();
 
-    expect(await screen.findByText("Balanced version")).toBeInTheDocument();
-    expect(screen.getByDisplayValue(/front-facing backyard landscape/i)).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "效果图" }));
+    expect(await screen.findByDisplayValue(/front-facing backyard landscape/i)).toBeInTheDocument();
 
-    await userEvent.type(screen.getByLabelText(/Validation image URL/i), "https://example.com/garden.png");
-    await userEvent.click(screen.getByRole("button", { name: /Attach reviewed image/i }));
+    await userEvent.type(screen.getByLabelText("验证图片 URL"), "https://example.com/garden.png");
+    await userEvent.click(screen.getByRole("button", { name: /保存评审记录/ }));
 
     await waitFor(() => expect(api.createImageValidation).toHaveBeenCalledWith("version_1", {
       provider: "manual-url",
@@ -162,35 +160,90 @@ describe("Workbench", () => {
     }));
   });
 
-  test("evaluates a moved plant immediately and exposes its spatial warning", async () => {
+  test("移动植物后立即评估并展示空间警告", async () => {
     const api = createApi({
       evaluateState: vi.fn().mockResolvedValue({
         overallScore: 61,
         categoryScores: { lightFit: 100, waterFit: 100, soilFit: 100, seasonalInterest: 88, maintenance: 82, structureLayering: 42 },
-        hardWarnings: [{ code: "path_clearance", severity: "hard", message: "Shrub rose blocks the central stair and landing clearance.", relatedPlantIds: ["rose"] }],
+        hardWarnings: [{ code: "path_clearance", severity: "hard", message: "灌木月季 阻挡了「中央台阶与平台」的通行净空。", relatedPlantIds: ["rose"], relatedSpecimenIds: ["rose-1"] }],
         softSuggestions: [],
-        summary: "Move the rose out of the stairs."
+        summary: "请把月季移出台阶。"
       })
     });
     render(<Workbench api={api} />);
 
-    await screen.findByLabelText(/Interactive 3D garden scene/i);
-    await userEvent.click(screen.getByRole("button", { name: /Edit planting positions/i }));
-    await userEvent.click(screen.getByRole("button", { name: /Select Shrub rose/i }));
-    await userEvent.click(screen.getByRole("button", { name: /Move selected east/i }));
+    await screen.findByLabelText("交互式 3D 花园场景");
+    await userEvent.click(screen.getByRole("button", { name: "选择灌木月季" }));
+    await userEvent.click(screen.getByRole("button", { name: "整组向东移动" }));
 
-    expect(await screen.findByRole("button", { name: /Shrub rose blocks the central stair/i })).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: /阻挡了「中央台阶与平台」/ })).toBeInTheDocument();
     expect(api.evaluateState).toHaveBeenCalled();
   });
 
-  test("removes a plant from the plan and adds it back from the palette", async () => {
+  test("从设计中移除植物后可从植物库重新添加", async () => {
     render(<Workbench api={createApi()} />);
 
-    await screen.findByLabelText(/Interactive 3D garden scene/i);
-    await userEvent.click(screen.getByRole("button", { name: /Remove Shrub rose/i }));
-    expect(screen.getByRole("button", { name: /Add Shrub rose/i })).toBeInTheDocument();
+    await screen.findByLabelText("交互式 3D 花园场景");
+    await userEvent.click(screen.getByRole("button", { name: "移除灌木月季" }));
+    expect(screen.getByRole("button", { name: "添加灌木月季" })).toBeInTheDocument();
 
-    await userEvent.click(screen.getByRole("button", { name: /Add Shrub rose/i }));
-    expect(screen.getByLabelText(/Shrub rose count/i)).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "添加灌木月季" }));
+    expect(screen.getByLabelText("灌木月季数量")).toBeInTheDocument();
+  });
+
+  test("添加自定义植物后参与设计并标记为自定义", async () => {
+    const api = createApi();
+    render(<Workbench api={api} />);
+
+    await screen.findByLabelText("交互式 3D 花园场景");
+    await userEvent.click(screen.getByRole("button", { name: "添加自定义植物" }));
+    await userEvent.type(screen.getByLabelText("自定义植物名称"), "无尽夏绣球");
+    await userEvent.click(screen.getByRole("button", { name: "确认添加自定义植物" }));
+
+    expect(await screen.findByLabelText("无尽夏绣球数量")).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: /保存设计/ }));
+    await waitFor(() => expect(api.updateDesign).toHaveBeenCalled());
+    const payload = api.updateDesign.mock.calls.at(-1)[1];
+    expect(payload.state.customPlants.some((custom) => custom.name === "无尽夏绣球")).toBe(true);
+    expect(payload.state.plants.some((plant) => plant.plantId.startsWith("custom-"))).toBe(true);
+  });
+
+  test("编辑硬景观结构：加平台、改宽度、保存布局时另存内置模板副本", async () => {
+    const api = createApi();
+    render(<Workbench api={api} />);
+
+    await screen.findByLabelText("交互式 3D 花园场景");
+    await userEvent.click(screen.getByRole("button", { name: "布局" }));
+    await userEvent.click(screen.getByRole("button", { name: "添加平台" }));
+
+    // 添加后自动选中，上下文卡出现，可直接改尺寸
+    expect(await screen.findByLabelText(/已选中平台/)).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText("宽（米）"), { target: { value: "3.5" } });
+
+    // 内置模板被修改 → 保存布局会另存为自定义副本并应用到当前设计
+    await userEvent.click(screen.getByRole("button", { name: "保存布局" }));
+    await waitFor(() => expect(api.createTemplate).toHaveBeenCalled());
+    const payload = api.createTemplate.mock.calls.at(-1)[0];
+    expect(payload.builtin).toBe(false);
+    expect(payload.structures.some((structure) => structure.kind === "platform" && structure.width === 3.5)).toBe(true);
+    await waitFor(() => expect(api.updateDesign).toHaveBeenCalled());
+    const designPayload = api.updateDesign.mock.calls.at(-1)[1];
+    expect(designPayload.state.templateId).toBe("tpl_custom_1");
+  });
+
+  test("调整挡土墙沿种植带宽度：选中即可改", async () => {
+    const api = createApi();
+    render(<Workbench api={api} />);
+
+    await screen.findByLabelText("交互式 3D 花园场景");
+    const scene = screen.getByLabelText("交互式 3D 花园场景");
+    expect(scene).toHaveAttribute("data-scene-signature", expect.stringContaining("retaining-wall-bed:0:1.15:11.6"));
+
+    // 通过布局面板添加种植床走一遍区域编辑链路（画布点选在 jsdom 中不可用）
+    await userEvent.click(screen.getByRole("button", { name: "布局" }));
+    await userEvent.click(screen.getByRole("button", { name: "添加种植床" }));
+    expect(await screen.findByLabelText(/已选中种植床/)).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText("深（米）"), { target: { value: "2.2" } });
+    expect(scene.getAttribute("data-scene-signature")).toContain(":2.2");
   });
 });

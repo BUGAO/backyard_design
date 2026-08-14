@@ -9,7 +9,8 @@ export default defineConfig({
   server: {
     port: 5173,
     proxy: {
-      "/api": "http://127.0.0.1:8080"
+      "/api": process.env.VITE_API_PROXY || "http://127.0.0.1:8791",
+      "/uploads": process.env.VITE_API_PROXY || "http://127.0.0.1:8791"
     }
   },
   test: {

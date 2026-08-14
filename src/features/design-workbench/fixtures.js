@@ -1,3 +1,38 @@
+// 与后端 catalog.DefaultGardenTemplate 对应的内置模板夹具（人工同步），
+// 含数据化的台地与硬景观结构。
+export function createBuiltinTemplate() {
+  return {
+    id: "south-backyard-v1",
+    name: "南向后院（李子树 + 挡土墙）",
+    builtin: true,
+    widthM: 12.8,
+    depthM: 8.6,
+    zones: [
+      { id: "sunny-side-beds", name: "向阳侧花床", light: "full-sun", water: "medium", ph: "neutral", constraints: [] },
+      { id: "plum-shade", name: "李子树半阴区", light: "partial-shade", water: "moist", ph: "slightly-acidic", constraints: [] },
+      { id: "retaining-wall-edge", name: "挡土墙沿", light: "full-sun", water: "dry-medium", ph: "neutral", constraints: [] }
+    ],
+    plantableAreas: [
+      { id: "sunny-west-bed", zoneId: "sunny-side-beds", name: "西侧向阳花床", shape: "rectangle", x: -3.9, z: -0.55, width: 3.4, depth: 1.9 },
+      { id: "retaining-wall-bed", zoneId: "retaining-wall-edge", name: "挡土墙沿种植带", shape: "rectangle", x: 0, z: 1.15, width: 11.6, depth: 1.1 }
+    ],
+    exclusionAreas: [
+      { id: "stair-path", name: "中央台阶与平台", shape: "rectangle", x: 0, z: 0.65, width: 1.9, depth: 2.3 },
+      { id: "plum-root-zone", name: "李子树根系保护区", shape: "circle", x: 0, z: -2, radius: 0.72 }
+    ],
+    terraces: [
+      { id: "upper-terrace", name: "上层种植台地", x: 0, z: -2.08, width: 12.8, depth: 4.45, elevation: 0.82 }
+    ],
+    structures: [
+      { id: "retaining-wall", kind: "retaining-wall", name: "灰色砌块挡土墙", x: 0, z: 0.15, width: 12.8, depth: 0.38, height: 0.78, color: "#8d8f86" },
+      { id: "central-stairs", kind: "stairs", name: "中央台阶", x: 0, z: -0.05, width: 1.55, depth: 1.9, height: 0.82, steps: 6, color: "#bdb7a8" },
+      { id: "rear-fence", kind: "fence", name: "后侧雪松栅栏", x: 0, z: -3.6, width: 12.8, depth: 0.15, height: 1.65, color: "#a86d3e" },
+      { id: "stair-landing", kind: "platform", name: "台阶下石板平台", x: 0, z: 2.0, width: 2.25, depth: 1.8, height: 0.06, color: "#d7c7aa" },
+      { id: "plum-tree", kind: "tree", name: "成年李子树", x: 0, z: -2.0, width: 2.9, depth: 2.9, height: 2.9, color: "#728c5a" }
+    ]
+  };
+}
+
 export function createDefaultState() {
   return {
     templateId: "south-backyard-v1",
@@ -12,14 +47,19 @@ export function createDefaultState() {
     customPlants: [
       {
         id: "custom-maple",
-        name: "Japanese maple",
-        type: "small tree",
+        name: "鸡爪槭",
+        type: "tree",
         zoneId: "plum-shade",
         count: 1,
         color: "#b34f5c",
-        light: "partial shade",
+        light: "partial-shade",
         water: "medium",
-        ph: "slightly acidic"
+        ph: "slightly-acidic",
+        maintenance: "low",
+        matureHeightM: 2.2,
+        matureSpreadM: 0.9,
+        spacingM: 0.9,
+        interestMonths: [4, 5, 6, 9, 10, 11]
       }
     ],
     style: {

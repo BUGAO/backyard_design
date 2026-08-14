@@ -8,10 +8,7 @@ import (
 )
 
 func BuildPack(state domain.DesignState, plants []domain.PlantProfile, template domain.GardenTemplate, evaluation domain.RuleEvaluation) domain.PlantingPack {
-	profiles := make(map[string]domain.PlantProfile)
-	for _, plant := range plants {
-		profiles[plant.ID] = plant
-	}
+	profiles := domain.MergedProfiles(state, plants)
 	pack := domain.PlantingPack{Advisory: len(evaluation.HardWarnings) > 0}
 	for _, warning := range evaluation.HardWarnings {
 		pack.Warnings = append(pack.Warnings, warning.Message)
@@ -28,11 +25,15 @@ func BuildPack(state domain.DesignState, plants []domain.PlantProfile, template 
 		if location := spatial.ResolvePosition(template, selection.X, selection.Z); location.ZoneID != "" {
 			zoneID = location.ZoneID
 		}
+		note := profile.Notes
+		if profile.Custom {
+			note = "自定义植物：请自行核对苗源、价格与种植要求。"
+		}
 		item := domain.PlantingPackItem{
 			PlantID: selection.PlantID, Name: profile.CommonName, Count: selection.Count, ZoneID: zoneID,
 			RecommendedSpacingM: profile.SpacingM, ActualSpacingM: averageNearestSpacing(selection.Specimens),
 			CostLow: float64(selection.Count) * profile.CostLow, CostHigh: float64(selection.Count) * profile.CostHigh,
-			InstallationNote: profile.Notes,
+			InstallationNote: note,
 		}
 		pack.Items = append(pack.Items, item)
 		pack.TotalCostLow += item.CostLow

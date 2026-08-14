@@ -93,6 +93,55 @@ func TestEvaluateReportsMatureSpreadOverlap(t *testing.T) {
 	}
 }
 
+func TestEvaluateIncludesCustomPlantsWithSelections(t *testing.T) {
+	plants := catalog.DefaultPlants()
+	template := catalog.DefaultGardenTemplate()
+	state := domain.DefaultDesignState()
+	state.CustomPlants = []domain.CustomPlant{
+		{ID: "custom-sun-lover", Name: "自定义向日植物", Type: "perennial", Light: "full-sun", Water: "medium", PH: "neutral", MatureSpreadM: 0.5, SpacingM: 0.5},
+	}
+	// Place the full-sun custom plant into the partial-shade plum bed.
+	state.Plants = []domain.PlantSelection{
+		{PlantID: "custom-sun-lover", ZoneID: "plum-shade", X: 0.9, Z: -2.4, Count: 1, Color: "#ffcc00", Enabled: true, Specimens: []domain.PlantSpecimen{{ID: "custom-sun-lover-1", X: 0.9, Z: -2.4}}},
+	}
+
+	result := rules.Evaluate(state, plants, template)
+
+	if !hasCode(result.HardWarnings, "light_mismatch") {
+		t.Fatalf("expected custom plant to trigger light mismatch, got %#v", result.HardWarnings)
+	}
+}
+
+func TestEvaluateWorksWithCustomTemplate(t *testing.T) {
+	template := domain.GardenTemplate{
+		ID: "custom-1", Name: "自定义花园", WidthM: 8, DepthM: 6,
+		Zones: []domain.GardenZone{{ID: "bed-1", Name: "向阳床", Light: "full-sun", Water: "medium", PH: "neutral"}},
+		PlantableAreas: []domain.SpatialArea{
+			{ID: "bed-1", ZoneID: "bed-1", Name: "向阳床", Shape: "rectangle", X: 0, Z: 0, Width: 4, Depth: 2},
+		},
+	}
+	state := domain.DesignState{
+		TemplateID: "custom-1",
+		Plants: []domain.PlantSelection{
+			{PlantID: "rose", ZoneID: "bed-1", X: 0.5, Z: 0.3, Count: 1, Color: "#d96f85", Enabled: true, Specimens: []domain.PlantSpecimen{{ID: "rose-1", X: 0.5, Z: 0.3}}},
+			{PlantID: "hosta", ZoneID: "bed-1", X: 5, Z: 2.8, Count: 1, Color: "#4f7344", Enabled: true, Specimens: []domain.PlantSpecimen{{ID: "hosta-1", X: 5, Z: 2.8}}},
+		},
+	}
+
+	result := rules.Evaluate(state, catalog.DefaultPlants(), template)
+
+	if !hasCode(result.HardWarnings, "outside_plantable_area") {
+		t.Fatalf("expected hosta outside the bed to warn, got %#v", result.HardWarnings)
+	}
+	for _, warning := range result.HardWarnings {
+		for _, plantID := range warning.RelatedPlantIDs {
+			if plantID == "rose" && warning.Code == "outside_plantable_area" {
+				t.Fatalf("rose inside the bed should not warn: %#v", warning)
+			}
+		}
+	}
+}
+
 func hasCode(messages []domain.RuleMessage, code string) bool {
 	for _, message := range messages {
 		if message.Code == code {

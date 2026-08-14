@@ -3,6 +3,7 @@ package store
 import (
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -10,6 +11,10 @@ import (
 	"backyard-design/internal/domain"
 	_ "modernc.org/sqlite"
 )
+
+// ErrBuiltinTemplate is returned when a caller tries to modify or delete a
+// builtin template.
+var ErrBuiltinTemplate = errors.New("builtin template is read-only")
 
 type Store struct {
 	db *sql.DB
@@ -64,6 +69,14 @@ CREATE TABLE IF NOT EXISTS image_validations (
 	verdict TEXT NOT NULL DEFAULT 'reference-only',
 	created_at TEXT NOT NULL,
 	FOREIGN KEY(version_id) REFERENCES design_versions(id)
+);
+CREATE TABLE IF NOT EXISTS garden_templates (
+	id TEXT PRIMARY KEY,
+	name TEXT NOT NULL,
+	template_json TEXT NOT NULL,
+	builtin INTEGER NOT NULL DEFAULT 0,
+	created_at TEXT NOT NULL,
+	updated_at TEXT NOT NULL
 );`)
 	if err != nil {
 		return err
@@ -226,6 +239,118 @@ func (s *Store) ListImageValidations(versionID string) ([]domain.ImageValidation
 		validations = append(validations, validation)
 	}
 	return validations, rows.Err()
+}
+
+// UpsertBuiltinTemplate refreshes a builtin template row so catalog updates
+// in code propagate to the database on startup.
+func (s *Store) UpsertBuiltinTemplate(template domain.GardenTemplate) error {
+	template.Builtin = true
+	templateJSON, err := json.Marshal(template)
+	if err != nil {
+		return err
+	}
+	now := time.Now().UTC().Format(time.RFC3339Nano)
+	_, err = s.db.Exec(`INSERT INTO garden_templates (id, name, template_json, builtin, created_at, updated_at) VALUES (?, ?, ?, 1, ?, ?)
+ON CONFLICT(id) DO UPDATE SET name = excluded.name, template_json = excluded.template_json, builtin = 1, updated_at = excluded.updated_at`, template.ID, template.Name, string(templateJSON), now, now)
+	return err
+}
+
+func (s *Store) CreateTemplate(template domain.GardenTemplate) (domain.GardenTemplate, error) {
+	if template.ID == "" {
+		template.ID = newID("template")
+	}
+	template.Builtin = false
+	if template.Name == "" {
+		template.Name = "自定义花园"
+	}
+	templateJSON, err := json.Marshal(template)
+	if err != nil {
+		return domain.GardenTemplate{}, err
+	}
+	now := time.Now().UTC().Format(time.RFC3339Nano)
+	_, err = s.db.Exec(`INSERT INTO garden_templates (id, name, template_json, builtin, created_at, updated_at) VALUES (?, ?, ?, 0, ?, ?)`, template.ID, template.Name, string(templateJSON), now, now)
+	return template, err
+}
+
+func (s *Store) UpdateTemplate(id string, template domain.GardenTemplate) (domain.GardenTemplate, error) {
+	existing, err := s.GetTemplate(id)
+	if err != nil {
+		return domain.GardenTemplate{}, err
+	}
+	if existing.Builtin {
+		return domain.GardenTemplate{}, ErrBuiltinTemplate
+	}
+	template.ID = id
+	template.Builtin = false
+	templateJSON, err := json.Marshal(template)
+	if err != nil {
+		return domain.GardenTemplate{}, err
+	}
+	now := time.Now().UTC().Format(time.RFC3339Nano)
+	_, err = s.db.Exec(`UPDATE garden_templates SET name = ?, template_json = ?, updated_at = ? WHERE id = ?`, template.Name, string(templateJSON), now, id)
+	return template, err
+}
+
+func (s *Store) DeleteTemplate(id string) error {
+	existing, err := s.GetTemplate(id)
+	if err != nil {
+		return err
+	}
+	if existing.Builtin {
+		return ErrBuiltinTemplate
+	}
+	_, err = s.db.Exec(`DELETE FROM garden_templates WHERE id = ?`, id)
+	return err
+}
+
+func (s *Store) GetTemplate(id string) (domain.GardenTemplate, error) {
+	row := s.db.QueryRow(`SELECT template_json FROM garden_templates WHERE id = ?`, id)
+	var templateJSON string
+	if err := row.Scan(&templateJSON); err != nil {
+		return domain.GardenTemplate{}, err
+	}
+	var template domain.GardenTemplate
+	if err := json.Unmarshal([]byte(templateJSON), &template); err != nil {
+		return domain.GardenTemplate{}, err
+	}
+	return template, nil
+}
+
+func (s *Store) ListTemplates() ([]domain.GardenTemplate, error) {
+	rows, err := s.db.Query(`SELECT template_json FROM garden_templates ORDER BY builtin DESC, updated_at DESC`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	templates := []domain.GardenTemplate{}
+	for rows.Next() {
+		var templateJSON string
+		if err := rows.Scan(&templateJSON); err != nil {
+			return nil, err
+		}
+		var template domain.GardenTemplate
+		if err := json.Unmarshal([]byte(templateJSON), &template); err != nil {
+			return nil, err
+		}
+		templates = append(templates, template)
+	}
+	return templates, rows.Err()
+}
+
+// DeleteDesign removes a design together with its versions and their
+// validation records.
+func (s *Store) DeleteDesign(id string) error {
+	if _, err := s.GetDesign(id); err != nil {
+		return err
+	}
+	if _, err := s.db.Exec(`DELETE FROM image_validations WHERE version_id IN (SELECT id FROM design_versions WHERE design_id = ?)`, id); err != nil {
+		return err
+	}
+	if _, err := s.db.Exec(`DELETE FROM design_versions WHERE design_id = ?`, id); err != nil {
+		return err
+	}
+	_, err := s.db.Exec(`DELETE FROM designs WHERE id = ?`, id)
+	return err
 }
 
 type rowScanner interface {

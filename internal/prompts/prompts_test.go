@@ -25,9 +25,9 @@ func TestBuildImagePromptIncludesStructuredDesignAndConstraints(t *testing.T) {
 	required := []string{
 		"front-facing backyard landscape concept rendering",
 		"retaining wall",
-		"central stairs",
-		"mature plum tree",
-		"Hydrangea",
+		"stairs with 6 treads",
+		"mature existing tree",
+		"绣球",
 		"Japanese maple",
 		"Rule-aware constraints",
 		"no people",
@@ -72,7 +72,7 @@ func TestBuildDesignBriefIncludesPlacementCoordinatesForAgentComposition(t *test
 	}
 
 	prompt := prompts.NewDeterministicComposer().Compose(brief)
-	for _, fragment := range []string{"Design brief summary", "west", "Shrub rose", "Rule-aware constraints"} {
+	for _, fragment := range []string{"Design brief summary", "west", "灌木月季", "Rule-aware constraints"} {
 		if !strings.Contains(prompt, fragment) {
 			t.Fatalf("expected composed prompt to contain %q\nprompt:\n%s", fragment, prompt)
 		}

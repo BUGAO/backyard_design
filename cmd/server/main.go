@@ -25,7 +25,7 @@ func main() {
 
 	addr := os.Getenv("GARDEN_API_ADDR")
 	if addr == "" {
-		addr = ":8080"
+		addr = ":8791"
 	}
 	log.Printf("garden API listening on %s", addr)
 	log.Fatal(http.ListenAndServe(addr, api.NewRouter(s)))

@@ -1,6 +1,9 @@
 package domain
 
-import "time"
+import (
+	"strings"
+	"time"
+)
 
 type PlantSelection struct {
 	PlantID   string          `json:"plantId"`
@@ -19,16 +22,78 @@ type PlantSpecimen struct {
 	Z  float64 `json:"z"`
 }
 
+// CustomPlant is a user-defined plant profile owned by a design. When a
+// PlantSelection references its ID, it participates in rule evaluation like a
+// catalog plant via Profile().
 type CustomPlant struct {
-	ID     string `json:"id"`
-	Name   string `json:"name"`
-	Type   string `json:"type"`
-	ZoneID string `json:"zoneId"`
-	Count  int    `json:"count"`
-	Color  string `json:"color"`
-	Light  string `json:"light"`
-	Water  string `json:"water"`
-	PH     string `json:"ph"`
+	ID             string  `json:"id"`
+	Name           string  `json:"name"`
+	Type           string  `json:"type"`
+	ZoneID         string  `json:"zoneId"`
+	Count          int     `json:"count"`
+	Color          string  `json:"color"`
+	Light          string  `json:"light"`
+	Water          string  `json:"water"`
+	PH             string  `json:"ph"`
+	Maintenance    string  `json:"maintenance"`
+	MatureHeightM  float64 `json:"matureHeightM"`
+	MatureSpreadM  float64 `json:"matureSpreadM"`
+	SpacingM       float64 `json:"spacingM"`
+	InterestMonths []int   `json:"interestMonths"`
+	Evergreen      bool    `json:"evergreen"`
+}
+
+func (c CustomPlant) Profile() PlantProfile {
+	profile := PlantProfile{
+		ID:             c.ID,
+		CommonName:     c.Name,
+		Label:          c.Name,
+		Type:           defaultValue(c.Type, "shrub"),
+		Light:          normalizeEnum(c.Light),
+		Water:          normalizeEnum(c.Water),
+		PH:             normalizeEnum(c.PH),
+		Maintenance:    defaultValue(c.Maintenance, "medium"),
+		InterestMonths: c.InterestMonths,
+		Evergreen:      c.Evergreen,
+		MatureHeightM:  c.MatureHeightM,
+		MatureSpreadM:  c.MatureSpreadM,
+		SpacingM:       c.SpacingM,
+		Custom:         true,
+		Notes:          "自定义植物：习性数据由用户提供，未经目录校验。",
+	}
+	if profile.MatureSpreadM <= 0 {
+		profile.MatureSpreadM = 0.6
+	}
+	if profile.SpacingM <= 0 {
+		profile.SpacingM = profile.MatureSpreadM
+	}
+	return profile
+}
+
+// MergedProfiles combines the catalog with the design's custom plants so a
+// PlantSelection can reference either by ID.
+func MergedProfiles(state DesignState, plants []PlantProfile) map[string]PlantProfile {
+	plantByID := make(map[string]PlantProfile, len(plants)+len(state.CustomPlants))
+	for _, plant := range plants {
+		plantByID[plant.ID] = plant
+	}
+	for _, custom := range state.CustomPlants {
+		plantByID[custom.ID] = custom.Profile()
+	}
+	return plantByID
+}
+
+// normalizeEnum maps legacy free-text habit values ("partial shade",
+// "slightly acidic") onto the dashed enum form used by rules.
+func normalizeEnum(value string) string {
+	return strings.ReplaceAll(strings.TrimSpace(strings.ToLower(value)), " ", "-")
+}
+
+func defaultValue(value, fallback string) string {
+	if value == "" {
+		return fallback
+	}
+	return value
 }
 
 type DesignState struct {
@@ -46,24 +111,38 @@ type DesignStyle struct {
 	HardscapeNote string `json:"hardscapeNote"`
 }
 
+// PlantProfile habit enums:
+//
+//	Light: full-sun | partial-sun | partial-shade | shade
+//	Water: low | dry-medium | medium | moist
+//	PH: acidic | slightly-acidic | neutral | alkaline
+//	Maintenance: low | medium | high
+//	Type: tree | shrub | perennial | grass | bulb | climber | groundcover
+//	Form (bloom/foliage silhouette for 3D rendering):
+//	  spike | daisy | globe | cup | plume | rosette | fan | mound | dome | blade
+//	  empty = generic silhouette derived from Type
+//	DisplayColor: characteristic bloom/foliage hex, used as the default
+//	selection color so newly added plants look recognizable immediately.
 type PlantProfile struct {
-	ID             string   `json:"id"`
-	CommonName     string   `json:"commonName"`
-	Label          string   `json:"label"`
-	Light          string   `json:"light"`
-	Water          string   `json:"water"`
-	PH             string   `json:"ph"`
-	HeightClass    string   `json:"heightClass"`
-	SpreadClass    string   `json:"spreadClass"`
-	InterestMonths []int    `json:"interestMonths"`
-	Maintenance    string   `json:"maintenance"`
-	SuitableZones  []string `json:"suitableZones"`
-	Notes          string   `json:"notes"`
-	MatureHeightM  float64  `json:"matureHeightM"`
-	MatureSpreadM  float64  `json:"matureSpreadM"`
-	SpacingM       float64  `json:"spacingM"`
-	CostLow        float64  `json:"costLow"`
-	CostHigh       float64  `json:"costHigh"`
+	ID             string  `json:"id"`
+	CommonName     string  `json:"commonName"`
+	Label          string  `json:"label"`
+	Type           string  `json:"type"`
+	Form           string  `json:"form,omitempty"`
+	DisplayColor   string  `json:"displayColor,omitempty"`
+	Light          string  `json:"light"`
+	Water          string  `json:"water"`
+	PH             string  `json:"ph"`
+	InterestMonths []int   `json:"interestMonths"`
+	Maintenance    string  `json:"maintenance"`
+	Evergreen      bool    `json:"evergreen"`
+	Custom         bool    `json:"custom,omitempty"`
+	Notes          string  `json:"notes"`
+	MatureHeightM  float64 `json:"matureHeightM"`
+	MatureSpreadM  float64 `json:"matureSpreadM"`
+	SpacingM       float64 `json:"spacingM"`
+	CostLow        float64 `json:"costLow"`
+	CostHigh       float64 `json:"costHigh"`
 }
 
 type SpatialArea struct {
@@ -92,13 +171,50 @@ type GardenZone struct {
 	Constraints []string `json:"constraints"`
 }
 
+// Terrace is a raised flat ground region (rectangle centred at X/Z). Ground
+// height inside the terrace is Elevation metres; outside all terraces it is 0.
+// Later terraces in the slice win where terraces overlap.
+type Terrace struct {
+	ID        string  `json:"id"`
+	Name      string  `json:"name"`
+	X         float64 `json:"x"`
+	Z         float64 `json:"z"`
+	Width     float64 `json:"width"`
+	Depth     float64 `json:"depth"`
+	Elevation float64 `json:"elevation"`
+}
+
+// Structure is a parametric hardscape object placed in the garden, editable
+// like a plant. Kind enum: retaining-wall | stairs | fence | platform | tree.
+// Width runs along local X, Depth along local Z, RotationDeg rotates around Y.
+// Stairs rise from the south (+Z) edge to the north (-Z) edge across Steps
+// treads, climbing Height metres. Tree uses Width as canopy spread.
+type Structure struct {
+	ID          string  `json:"id"`
+	Kind        string  `json:"kind"`
+	Name        string  `json:"name"`
+	X           float64 `json:"x"`
+	Z           float64 `json:"z"`
+	Width       float64 `json:"width"`
+	Depth       float64 `json:"depth"`
+	Height      float64 `json:"height"`
+	RotationDeg float64 `json:"rotationDeg,omitempty"`
+	Steps       int     `json:"steps,omitempty"`
+	Color       string  `json:"color,omitempty"`
+}
+
 type GardenTemplate struct {
 	ID             string        `json:"id"`
 	Name           string        `json:"name"`
 	Description    string        `json:"description"`
+	WidthM         float64       `json:"widthM"`
+	DepthM         float64       `json:"depthM"`
+	Builtin        bool          `json:"builtin"`
 	Zones          []GardenZone  `json:"zones"`
 	PlantableAreas []SpatialArea `json:"plantableAreas"`
 	ExclusionAreas []SpatialArea `json:"exclusionAreas"`
+	Terraces       []Terrace     `json:"terraces,omitempty"`
+	Structures     []Structure   `json:"structures,omitempty"`
 }
 
 type RuleMessage struct {
@@ -182,7 +298,8 @@ func DefaultDesignState() DesignState {
 			{PlantID: "grass", ZoneID: "lower-lawn-edge", X: -0.05, Z: 3.2, Count: 10, Color: "#c5a36b", Enabled: true, Specimens: []PlantSpecimen{{ID: "grass-1", X: -5, Z: 3.2}, {ID: "grass-2", X: -3.9, Z: 3.2}, {ID: "grass-3", X: -2.8, Z: 3.2}, {ID: "grass-4", X: -1.7, Z: 3.2}, {ID: "grass-5", X: -0.6, Z: 3.2}, {ID: "grass-6", X: 0.5, Z: 3.2}, {ID: "grass-7", X: 1.6, Z: 3.2}, {ID: "grass-8", X: 2.7, Z: 3.2}, {ID: "grass-9", X: 3.8, Z: 3.2}, {ID: "grass-10", X: 4.9, Z: 3.2}}},
 		},
 		CustomPlants: []CustomPlant{
-			{ID: "custom-maple", Name: "Japanese maple", Type: "small tree", ZoneID: "plum-shade", Count: 1, Color: "#b34f5c", Light: "partial shade", Water: "medium", PH: "slightly acidic"},
+			// 幼年鸡爪槭：冠幅按当前株型而非极限成年冠幅，避免示例设计自带重叠警告
+			{ID: "custom-maple", Name: "鸡爪槭", Type: "tree", ZoneID: "plum-shade", Count: 1, Color: "#b34f5c", Light: "partial-shade", Water: "medium", PH: "slightly-acidic", Maintenance: "low", MatureHeightM: 2.2, MatureSpreadM: 0.9, SpacingM: 0.9, InterestMonths: []int{4, 5, 6, 9, 10, 11}},
 		},
 		Style: DesignStyle{
 			Mood:          "warm, cozy, four-season cottage garden",

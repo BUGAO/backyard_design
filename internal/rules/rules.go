@@ -15,10 +15,7 @@ type specimenRef struct {
 }
 
 func Evaluate(state domain.DesignState, plants []domain.PlantProfile, template domain.GardenTemplate) domain.RuleEvaluation {
-	plantByID := make(map[string]domain.PlantProfile)
-	for _, plant := range plants {
-		plantByID[plant.ID] = plant
-	}
+	plantByID := domain.MergedProfiles(state, plants)
 	zoneByID := make(map[string]domain.GardenZone)
 	for _, zone := range template.Zones {
 		zoneByID[zone.ID] = zone
@@ -38,13 +35,13 @@ func Evaluate(state domain.DesignState, plants []domain.PlantProfile, template d
 		enabledPlantCount += selection.Count
 		plant, ok := plantByID[selection.PlantID]
 		if !ok {
-			result.SoftSuggestions = append(result.SoftSuggestions, message("unknown_plant", "soft", fmt.Sprintf("Plant %s is not in the catalog, so rules cannot fully evaluate it.", selection.PlantID), selection.PlantID, "", ""))
+			result.SoftSuggestions = append(result.SoftSuggestions, message("unknown_plant", "soft", fmt.Sprintf("植物 %s 不在植物库中，无法完整评估其习性。", selection.PlantID), selection.PlantID, "", ""))
 			continue
 		}
 		if plant.Maintenance == "high" {
 			highMaintenanceUnits += selection.Count
 		}
-		if plant.ID == "evergreen" {
+		if plant.Evergreen {
 			winterStructureUnits += selection.Count
 		}
 		for _, month := range plant.InterestMonths {
@@ -62,24 +59,24 @@ func Evaluate(state domain.DesignState, plants []domain.PlantProfile, template d
 				zoneID = selection.ZoneID
 			}
 			if location.FeatureID != "" {
-				code, text := exclusionMessage(location.FeatureID, plant.CommonName)
+				code, text := exclusionMessage(template, location.FeatureID, plant.CommonName)
 				result.HardWarnings = append(result.HardWarnings, message(code, "hard", text, selection.PlantID, specimen.ID, location.FeatureID))
 			}
 			zone, zoneKnown := zoneByID[zoneID]
 			if !zoneKnown {
-				result.HardWarnings = append(result.HardWarnings, message("outside_plantable_area", "hard", fmt.Sprintf("%s is outside a defined planting zone.", plant.CommonName), selection.PlantID, specimen.ID, ""))
+				result.HardWarnings = append(result.HardWarnings, message("outside_plantable_area", "hard", fmt.Sprintf("%s 落在种植床之外。", plant.CommonName), selection.PlantID, specimen.ID, ""))
 				result.CategoryScores["structureLayering"] -= 20
 			} else {
-				if !contains(plant.SuitableZones, zoneID) || !lightCompatible(plant.Light, zone.Light) {
-					result.HardWarnings = append(result.HardWarnings, message("light_mismatch", "hard", fmt.Sprintf("%s prefers %s but this location resolves to %s (%s).", plant.CommonName, plant.Light, zone.Name, zone.Light), selection.PlantID, specimen.ID, ""))
+				if !lightCompatible(plant.Light, zone.Light) {
+					result.HardWarnings = append(result.HardWarnings, message("light_mismatch", "hard", fmt.Sprintf("%s 需要%s，但当前位置属于「%s」（%s）。", plant.CommonName, lightLabel(plant.Light), zone.Name, lightLabel(zone.Light)), selection.PlantID, specimen.ID, ""))
 					result.CategoryScores["lightFit"] -= 25
 				}
 				if !waterCompatible(plant.Water, zone.Water) {
-					result.SoftSuggestions = append(result.SoftSuggestions, message("water_grouping", "soft", fmt.Sprintf("%s has %s water needs; check irrigation grouping in %s.", plant.CommonName, plant.Water, zone.Name), selection.PlantID, specimen.ID, ""))
+					result.SoftSuggestions = append(result.SoftSuggestions, message("water_grouping", "soft", fmt.Sprintf("%s 的需水量为%s，与「%s」的供水条件不匹配，检查灌溉分组。", plant.CommonName, waterLabel(plant.Water), zone.Name), selection.PlantID, specimen.ID, ""))
 					result.CategoryScores["waterFit"] -= 12
 				}
 				if !phCompatible(plant.PH, zone.PH) {
-					result.SoftSuggestions = append(result.SoftSuggestions, message("ph_mismatch", "soft", fmt.Sprintf("%s prefers %s pH; amend soil carefully in %s.", plant.CommonName, plant.PH, zone.Name), selection.PlantID, specimen.ID, ""))
+					result.SoftSuggestions = append(result.SoftSuggestions, message("ph_mismatch", "soft", fmt.Sprintf("%s 偏好%s土壤，在「%s」种植需谨慎改良土壤。", plant.CommonName, phLabel(plant.PH), zone.Name), selection.PlantID, specimen.ID, ""))
 					result.CategoryScores["soilFit"] -= 12
 				}
 			}
@@ -91,22 +88,22 @@ func Evaluate(state domain.DesignState, plants []domain.PlantProfile, template d
 		for j := i + 1; j < len(specimens); j++ {
 			left, right := specimens[i], specimens[j]
 			if math.Hypot(left.specimen.X-right.specimen.X, left.specimen.Z-right.specimen.Z) < (left.plant.MatureSpreadM+right.plant.MatureSpreadM)/2 {
-				result.HardWarnings = append(result.HardWarnings, domain.RuleMessage{Code: "mature_spread_overlap", Severity: "hard", Message: fmt.Sprintf("%s and %s overlap at mature spread; increase their spacing.", left.plant.CommonName, right.plant.CommonName), RelatedPlantIDs: []string{left.plantID, right.plantID}, RelatedSpecimenIDs: []string{left.specimen.ID, right.specimen.ID}})
+				result.HardWarnings = append(result.HardWarnings, domain.RuleMessage{Code: "mature_spread_overlap", Severity: "hard", Message: fmt.Sprintf("%s 与 %s 的成年冠幅将互相重叠，请加大株距。", left.plant.CommonName, right.plant.CommonName), RelatedPlantIDs: []string{left.plantID, right.plantID}, RelatedSpecimenIDs: []string{left.specimen.ID, right.specimen.ID}})
 				result.CategoryScores["structureLayering"] -= 15
 			}
 		}
 	}
 
 	if winterStructureUnits < 4 {
-		result.SoftSuggestions = append(result.SoftSuggestions, message("winter_structure", "soft", "Add more evergreen structure so the garden does not collapse visually in winter.", "", "", ""))
+		result.SoftSuggestions = append(result.SoftSuggestions, message("winter_structure", "soft", "常绿骨架不足，冬季花园会显得空洞，建议增加常绿植物。", "", "", ""))
 		result.CategoryScores["structureLayering"] -= 18
 	}
 	if highMaintenanceUnits > enabledPlantCount/3 && enabledPlantCount > 0 {
-		result.SoftSuggestions = append(result.SoftSuggestions, message("maintenance_load", "soft", "High-maintenance plants dominate the design; reserve extra time for pruning, feeding, and disease checks.", "", "", ""))
+		result.SoftSuggestions = append(result.SoftSuggestions, message("maintenance_load", "soft", "高维护植物占比过高，需预留额外时间修剪、施肥和防病。", "", "", ""))
 		result.CategoryScores["maintenance"] -= 18
 	}
 	if len(monthCoverage) < 8 {
-		result.SoftSuggestions = append(result.SoftSuggestions, message("seasonal_gap", "soft", "Seasonal interest is concentrated; add foliage, grasses, or evergreens for broader coverage.", "", "", ""))
+		result.SoftSuggestions = append(result.SoftSuggestions, message("seasonal_gap", "soft", "观赏期过于集中，建议补充观叶植物、观赏草或常绿植物拉长季相。", "", "", ""))
 		result.CategoryScores["seasonalInterest"] -= 22
 	}
 	for key, score := range result.CategoryScores {
@@ -114,9 +111,9 @@ func Evaluate(state domain.DesignState, plants []domain.PlantProfile, template d
 	}
 	result.OverallScore = clamp((result.CategoryScores["lightFit"]+result.CategoryScores["waterFit"]+result.CategoryScores["soilFit"]+result.CategoryScores["seasonalInterest"]+result.CategoryScores["maintenance"]+result.CategoryScores["structureLayering"])/6-(len(result.HardWarnings)*8), 0, 100)
 	if len(result.HardWarnings) == 0 {
-		result.Summary = "The design is broadly garden-ready: plant placements fit the fixed backyard zones, with useful seasonal structure and manageable maintenance."
+		result.Summary = "设计基本达到可落地状态：植物位置与分区条件匹配，季相结构和维护量均可控。"
 	} else {
-		result.Summary = "The design needs adjustment before planting: resolve hard placement warnings first, then tune water, soil, and seasonal coverage."
+		result.Summary = "设计尚需调整：请先解决硬性位置警告，再优化水分、土壤与季相覆盖。"
 	}
 	return result
 }
@@ -128,16 +125,23 @@ func effectiveSpecimens(selection domain.PlantSelection) []domain.PlantSpecimen 
 	return []domain.PlantSpecimen{{ID: selection.PlantID + "-cluster", X: selection.X, Z: selection.Z}}
 }
 
-func exclusionMessage(featureID, plantName string) (string, string) {
+func exclusionMessage(template domain.GardenTemplate, featureID, plantName string) (string, string) {
+	name := featureID
+	for _, area := range template.ExclusionAreas {
+		if area.ID == featureID {
+			name = area.Name
+			break
+		}
+	}
 	switch featureID {
 	case "stair-path":
-		return "path_clearance", fmt.Sprintf("%s blocks the central stair and landing clearance.", plantName)
+		return "path_clearance", fmt.Sprintf("%s 阻挡了「%s」的通行净空。", plantName, name)
 	case "plum-root-zone":
-		return "root_zone_conflict", fmt.Sprintf("%s is inside the plum tree root protection zone.", plantName)
+		return "root_zone_conflict", fmt.Sprintf("%s 位于「%s」内，禁止在此深挖种植。", plantName, name)
 	case "retaining-wall-setback":
-		return "wall_setback", fmt.Sprintf("%s is too close to the retaining wall edge.", plantName)
+		return "wall_setback", fmt.Sprintf("%s 过于靠近「%s」。", plantName, name)
 	default:
-		return "spatial_conflict", fmt.Sprintf("%s conflicts with a protected site feature.", plantName)
+		return "spatial_conflict", fmt.Sprintf("%s 与受保护区域「%s」冲突。", plantName, name)
 	}
 }
 
@@ -155,23 +159,50 @@ func message(code, severity, text, plantID, specimenID, featureID string) domain
 	return value
 }
 
-func contains(values []string, target string) bool {
-	for _, value := range values {
+// Habit scales, ordered. A plant fits a zone when its value is within one
+// step of the zone's value, so evaluation stays data-driven for custom
+// plants and custom templates alike.
+var lightScale = []string{"full-sun", "partial-sun", "partial-shade", "shade"}
+var waterScale = []string{"low", "dry-medium", "medium", "moist"}
+var phScale = []string{"acidic", "slightly-acidic", "neutral", "alkaline"}
+
+func scaleCompatible(scale []string, plant, zone string) bool {
+	plantIndex, zoneIndex := indexOf(scale, plant), indexOf(scale, zone)
+	if plantIndex < 0 || zoneIndex < 0 {
+		return true // unknown values never generate warnings
+	}
+	diff := plantIndex - zoneIndex
+	return diff >= -1 && diff <= 1
+}
+
+func lightCompatible(plant, zone string) bool { return scaleCompatible(lightScale, plant, zone) }
+func waterCompatible(plant, zone string) bool { return scaleCompatible(waterScale, plant, zone) }
+func phCompatible(plant, zone string) bool    { return scaleCompatible(phScale, plant, zone) }
+
+func indexOf(values []string, target string) int {
+	for index, value := range values {
 		if value == target {
-			return true
+			return index
 		}
 	}
-	return false
+	return -1
 }
-func lightCompatible(plant, zone string) bool {
-	return plant == zone || plant == "partial-sun" && (zone == "full-sun" || zone == "partial-shade") || plant == "partial-shade" && zone == "partial-sun" || plant == "full-sun" && zone == "partial-sun"
+
+var lightLabels = map[string]string{"full-sun": "全日照", "partial-sun": "半日照", "partial-shade": "半阴", "shade": "全阴"}
+var waterLabels = map[string]string{"low": "耐旱少水", "dry-medium": "偏干", "medium": "中等", "moist": "湿润"}
+var phLabels = map[string]string{"acidic": "酸性", "slightly-acidic": "微酸性", "neutral": "中性", "alkaline": "碱性"}
+
+func lightLabel(value string) string { return labelOr(lightLabels, value) }
+func waterLabel(value string) string { return labelOr(waterLabels, value) }
+func phLabel(value string) string    { return labelOr(phLabels, value) }
+
+func labelOr(labels map[string]string, value string) string {
+	if label, ok := labels[value]; ok {
+		return label
+	}
+	return value
 }
-func waterCompatible(plant, zone string) bool {
-	return plant == zone || plant == "medium" && (zone == "moist" || zone == "dry-medium") || plant == "dry-medium" && zone == "medium"
-}
-func phCompatible(plant, zone string) bool {
-	return plant == zone || plant == "neutral" && zone == "slightly-acidic" || plant == "slightly-acidic" && zone == "neutral"
-}
+
 func clamp(value, min, max int) int {
 	if value < min {
 		return min

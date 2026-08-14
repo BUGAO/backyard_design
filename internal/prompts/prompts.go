@@ -68,22 +68,57 @@ func NewDeterministicComposer() DeterministicComposer {
 	return DeterministicComposer{}
 }
 
-func BuildDesignBrief(state domain.DesignState, plants []domain.PlantProfile, template domain.GardenTemplate, evaluation domain.RuleEvaluation) DesignBrief {
-	plantByID := make(map[string]domain.PlantProfile)
-	for _, plant := range plants {
-		plantByID[plant.ID] = plant
+// describeTerrain composes a deterministic English terrain sentence from the
+// template's terraces and structures, so custom hardscape edits flow into the
+// image prompt without template-id special cases.
+func describeTerrain(template domain.GardenTemplate) string {
+	base := fmt.Sprintf("Rectangular garden, %.1f m wide by %.1f m deep, with raised soil planting beds laid out exactly as specified in the planting plan.", template.WidthM, template.DepthM)
+	var features []string
+	for _, terrace := range template.Terraces {
+		features = append(features, fmt.Sprintf("a raised earth terrace %.1f m wide and %.1f m deep elevated %.2f m", terrace.Width, terrace.Depth, terrace.Elevation))
 	}
+	for _, structure := range template.Structures {
+		switch structure.Kind {
+		case "retaining-wall":
+			features = append(features, fmt.Sprintf("a %.2f m tall block retaining wall spanning %.1f m", structure.Height, structure.Width))
+		case "stairs":
+			steps := structure.Steps
+			if steps <= 0 {
+				steps = 5
+			}
+			features = append(features, fmt.Sprintf("garden stairs with %d treads climbing %.2f m", steps, structure.Height))
+		case "fence":
+			features = append(features, fmt.Sprintf("a %.2f m tall wooden fence running %.1f m", structure.Height, structure.Width))
+		case "platform":
+			features = append(features, fmt.Sprintf("a stone platform %.1f m by %.1f m", structure.Width, structure.Depth))
+		case "tree":
+			features = append(features, fmt.Sprintf("a mature existing tree about %.1f m tall with a %.1f m canopy", structure.Height, structure.Width))
+		}
+	}
+	if len(features) > 0 {
+		base += " Hardscape and terrain: " + strings.Join(features, "; ") + "."
+	}
+	if template.Description != "" {
+		base += " " + template.Description
+	}
+	return base
+}
+
+func BuildDesignBrief(state domain.DesignState, plants []domain.PlantProfile, template domain.GardenTemplate, evaluation domain.RuleEvaluation) DesignBrief {
+	plantByID := domain.MergedProfiles(state, plants)
 	zoneByID := make(map[string]domain.GardenZone)
 	for _, zone := range template.Zones {
 		zoneByID[zone.ID] = zone
 	}
+
+	terrain := describeTerrain(template)
 
 	brief := DesignBrief{
 		Site: BriefSite{
 			Name:        template.Name,
 			Description: template.Description,
 		},
-		Terrain: "Two-level south-facing backyard: lower lawn in front, gray block retaining wall, raised upper terrace soil held behind the wall, central stairs connecting levels, cedar fence at the rear, and a mature plum tree in the upper bed.",
+		Terrain: terrain,
 		Style:   state.Style,
 		Rules:   BriefRules{Summary: evaluation.Summary},
 	}
@@ -118,8 +153,14 @@ func BuildDesignBrief(state domain.DesignState, plants []domain.PlantProfile, te
 		}
 		brief.Placements = append(brief.Placements, placement)
 	}
+	// Custom plants placed through selections are already covered above;
+	// legacy custom plants without a selection keep their decorative spot.
+	selectedIDs := make(map[string]bool)
+	for _, selection := range state.Plants {
+		selectedIDs[selection.PlantID] = true
+	}
 	for _, custom := range state.CustomPlants {
-		if custom.Count <= 0 {
+		if custom.Count <= 0 || selectedIDs[custom.ID] {
 			continue
 		}
 		zone := zoneByID[custom.ZoneID]

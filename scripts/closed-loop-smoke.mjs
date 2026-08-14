@@ -7,23 +7,50 @@ const browser = await chromium.launch({ headless: true });
 try {
   const page = await browser.newPage({ viewport: { width: 1440, height: 1100 } });
   await page.goto(baseUrl, { waitUntil: "networkidle" });
-  await page.getByRole("heading", { name: "Garden Design Workbench" }).waitFor({ state: "visible", timeout: 10000 });
+  await page.getByRole("heading", { name: "花境设计工作台" }).waitFor({ state: "visible", timeout: 10000 });
 
-  await page.getByRole("button", { name: "Save version" }).click();
-  await page.getByRole("button", { name: "Copy design brief" }).waitFor({ state: "visible", timeout: 10000 });
-  await page.getByRole("heading", { name: "Planting pack" }).waitFor({ state: "visible", timeout: 10000 });
+  // 版本：右侧「版本」页保存版本
+  await page.getByRole("button", { name: "版本", exact: true }).click();
+  await page.getByRole("button", { name: "保存版本" }).click();
+  await page.getByText("版本 1").first().waitFor({ state: "visible", timeout: 10000 });
 
-  await page.getByLabel("Validation image URL").fill("https://example.test/garden-validation.png");
-  await page.getByRole("button", { name: "Matches design" }).click();
-  await page.getByRole("button", { name: "Layout tag" }).click();
-  await page.getByRole("button", { name: "Attach reviewed image" }).click();
+  // 效果图：brief / 人工评审 / mock 生成链路
+  await page.getByRole("button", { name: "效果图", exact: true }).click();
+  await page.getByRole("button", { name: "复制设计 brief" }).waitFor({ state: "visible", timeout: 10000 });
+  await page.getByLabel("验证图片 URL").fill("https://example.test/garden-validation.png");
+  await page.getByRole("button", { name: "符合设计" }).click();
+  await page.getByRole("button", { name: "布局标签" }).click();
+  await page.getByRole("button", { name: "保存评审记录" }).click();
   await page.locator(".validation-card").first().waitFor({ state: "visible", timeout: 10000 });
 
-  await page.getByRole("button", { name: "Edit planting positions" }).click();
-  const editState = await page.getByLabel("Interactive 3D garden scene").getAttribute("data-constraint-overlay");
-  if (editState !== "visible") throw new Error(`expected constraint overlay in edit mode, got ${editState}`);
+  const providerSelect = page.getByLabel("选择图像服务");
+  await providerSelect.waitFor({ state: "visible", timeout: 10000 });
+  await providerSelect.selectOption("mock");
+  await page.getByRole("button", { name: "生成效果图" }).click();
+  await page.locator(".validation-card img").first().waitFor({ state: "visible", timeout: 30000 });
 
-  console.log("closed-loop smoke: version, brief, validation, planting pack, and edit constraints verified");
+  // 清单
+  await page.getByRole("button", { name: "清单", exact: true }).click();
+  await page.getByRole("heading", { name: "种植清单" }).waitFor({ state: "visible", timeout: 10000 });
+
+  // 无模式交互：选中植物 → 上下文卡出现 → 整组微调 → 场景签名变化
+  const scene = page.getByLabel("交互式 3D 花园场景");
+  const before = await scene.getAttribute("data-scene-signature");
+  await page.getByRole("button", { name: "选择灌木月季" }).click();
+  await page.getByLabel(/已选中灌木月季/).waitFor({ state: "visible", timeout: 10000 });
+  await page.getByRole("button", { name: "整组向东移动" }).click();
+  const after = await scene.getAttribute("data-scene-signature");
+  if (before === after) throw new Error("expected scene signature to change after nudging plant");
+
+  // 布局编辑：加平台 → 未保存提示 → 另存自定义副本
+  await page.getByRole("button", { name: "布局", exact: true }).click();
+  await page.getByRole("button", { name: "添加平台" }).click();
+  await page.getByLabel(/已选中平台/).waitFor({ state: "visible", timeout: 10000 });
+  await page.getByText("布局已修改但尚未保存", { exact: false }).waitFor({ state: "visible", timeout: 10000 });
+  await page.locator("header").getByRole("button", { name: "保存布局" }).click();
+  await page.getByText(/花园布局「.*」已保存/).waitFor({ state: "visible", timeout: 10000 });
+
+  console.log("closed-loop smoke: 版本、brief、评审记录、效果图、清单、无模式植物编辑与布局另存链路全部通过");
 } finally {
   await browser.close();
 }

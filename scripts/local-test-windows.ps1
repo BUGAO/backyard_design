@@ -3,7 +3,7 @@ $ErrorActionPreference = "Stop"
 $RootDir = Resolve-Path (Join-Path $PSScriptRoot "..")
 Set-Location $RootDir
 
-$ApiAddr = if ($env:GARDEN_API_ADDR) { $env:GARDEN_API_ADDR } else { ":8080" }
+$ApiAddr = if ($env:GARDEN_API_ADDR) { $env:GARDEN_API_ADDR } else { ":8791" }
 $FrontendHost = if ($env:GARDEN_FRONTEND_HOST) { $env:GARDEN_FRONTEND_HOST } else { "127.0.0.1" }
 $FrontendPort = if ($env:GARDEN_FRONTEND_PORT) { $env:GARDEN_FRONTEND_PORT } else { "5173" }
 $DbPath = if ($env:GARDEN_DB_PATH) { $env:GARDEN_DB_PATH } else { "data/garden.db" }

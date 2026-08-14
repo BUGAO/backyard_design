@@ -4,7 +4,7 @@ set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT_DIR"
 
-API_ADDR="${GARDEN_API_ADDR:-:8080}"
+API_ADDR="${GARDEN_API_ADDR:-:8791}"
 FRONTEND_HOST="${GARDEN_FRONTEND_HOST:-127.0.0.1}"
 FRONTEND_PORT="${GARDEN_FRONTEND_PORT:-5173}"
 DB_PATH="${GARDEN_DB_PATH:-data/garden.db}"

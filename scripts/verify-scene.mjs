@@ -38,12 +38,12 @@ try {
   for (const testCase of cases) {
     const page = await browser.newPage({ viewport: testCase.viewport, isMobile: Boolean(testCase.isMobile) });
     await page.goto(baseUrl, { waitUntil: "networkidle" });
-    await page.getByLabel("Interactive 3D garden scene").waitFor({ state: "visible", timeout: 10000 });
+    await page.getByLabel("交互式 3D 花园场景").waitFor({ state: "visible", timeout: 10000 });
     await page.locator("canvas").first().waitFor({ state: "visible", timeout: 10000 });
     await page.waitForTimeout(900);
 
     const canvasBox = await page.locator("canvas").first().boundingBox();
-    const buttons = await page.getByLabel("3D camera controls").locator("button").count();
+    const buttons = await page.getByLabel("3D 视角控制").locator("button").count();
     if (!canvasBox || canvasBox.width < 250 || canvasBox.height < 250) {
       throw new Error(`${testCase.name}: canvas is not properly sized: ${JSON.stringify(canvasBox)}`);
     }

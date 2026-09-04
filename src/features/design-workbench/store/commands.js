@@ -89,6 +89,11 @@ function withState(doc, state) {
   return { ...doc, state };
 }
 
+function sameSpecimens(a, b) {
+  if (!Array.isArray(a) || a.length !== b.length) return false;
+  return a.every((specimen, index) => specimen?.id === b[index].id && specimen.x === b[index].x && specimen.z === b[index].z);
+}
+
 // —— 植物 ——
 
 export function updatePlantCommand(doc, { template, plantsById }, plantId, patch) {
@@ -106,34 +111,36 @@ export function updatePlantCommand(doc, { template, plantsById }, plantId, patch
   });
 }
 
+// 夹紧 / 取整后落在原坐标（贴着边界拖、原地按下松开）时返回原 doc：不入历史、不触发评估。
 export function movePlantCommand(doc, { template, plantsById }, plantId, x, z, options = {}) {
   const current = doc.state;
-  return withState(doc, {
-    ...current,
-    plants: current.plants.map((plant) => {
-      if (plant.plantId !== plantId) return plant;
-      if (Number.isInteger(options.specimenIndex)) {
-        const specimens = resolveSpecimenPositions(template, plant, plantsById[plantId]?.spacingM);
-        const clamped = clampPlantPosition(template, x, z);
-        specimens[options.specimenIndex] = {
-          ...(specimens[options.specimenIndex] || { id: `${plant.plantId}-${options.specimenIndex + 1}` }),
-          x: clamped.x,
-          z: clamped.z
-        };
-        return { ...plant, specimens };
-      }
-      const next = clampPlantPosition(template, x, z);
-      const currentX = Number.isFinite(plant.x) ? plant.x : next.x;
-      const currentZ = Number.isFinite(plant.z) ? plant.z : next.z;
-      const dx = next.x - currentX;
-      const dz = next.z - currentZ;
-      const specimens = resolveSpecimenPositions(template, plant, plantsById[plantId]?.spacingM).map((specimen) => {
-        const moved = clampPlantPosition(template, specimen.x + dx, specimen.z + dz);
-        return { ...specimen, x: moved.x, z: moved.z };
-      });
-      return { ...plant, x: next.x, z: next.z, specimens };
-    })
-  });
+  const plant = current.plants.find((candidate) => candidate.plantId === plantId);
+  if (!plant) return doc;
+  let moved;
+  if (Number.isInteger(options.specimenIndex)) {
+    const specimens = resolveSpecimenPositions(template, plant, plantsById[plantId]?.spacingM);
+    const clamped = clampPlantPosition(template, x, z);
+    specimens[options.specimenIndex] = {
+      ...(specimens[options.specimenIndex] || { id: `${plant.plantId}-${options.specimenIndex + 1}` }),
+      x: clamped.x,
+      z: clamped.z
+    };
+    if (sameSpecimens(plant.specimens, specimens)) return doc;
+    moved = { ...plant, specimens };
+  } else {
+    const next = clampPlantPosition(template, x, z);
+    const currentX = Number.isFinite(plant.x) ? plant.x : next.x;
+    const currentZ = Number.isFinite(plant.z) ? plant.z : next.z;
+    const dx = next.x - currentX;
+    const dz = next.z - currentZ;
+    const specimens = resolveSpecimenPositions(template, plant, plantsById[plantId]?.spacingM).map((specimen) => {
+      const moved = clampPlantPosition(template, specimen.x + dx, specimen.z + dz);
+      return { ...specimen, x: moved.x, z: moved.z };
+    });
+    if (next.x === plant.x && next.z === plant.z && sameSpecimens(plant.specimens, specimens)) return doc;
+    moved = { ...plant, x: next.x, z: next.z, specimens };
+  }
+  return withState(doc, { ...current, plants: current.plants.map((candidate) => (candidate === plant ? moved : candidate)) });
 }
 
 export function removePlantCommand(doc, ctx, plantId) {
@@ -203,8 +210,11 @@ export function addCustomPlantCommand(doc, { template }, custom, at) {
 export function editTemplateCommand(doc, { template }, mutate) {
   if (!template) return doc;
   // ctx.template 已是 templateDraft || savedTemplate
-  const next = cloneTemplate(template);
+  const serialized = JSON.stringify(template);
+  const next = JSON.parse(serialized);
   mutate(next);
+  // 没有实际变化（步进到下限、同值输入、移到同一坐标）返回原 doc：不入历史、不置脏。
+  if (JSON.stringify(next) === serialized) return doc;
   return { ...doc, templateDraft: next, layoutDirty: true };
 }
 

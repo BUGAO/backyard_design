@@ -1,11 +1,15 @@
 import { LayoutGrid, Maximize2, RotateCcw, ScanEye, ZoomIn } from "lucide-react";
 
+import { useInteraction } from "../interaction/interactionStore.js";
+
 // 相机操作提示：按视角给出一行文案（工具条同一行左侧，不可点）。
 export const VIEW_HINTS = {
   top: "左键拖动平移 · 滚轮缩放 · 拖对象即移动",
   orbit: "左键拖空白转视角 · 右键 / 双指拖动平移 · 滚轮缩放",
   front: "左键拖空白转视角 · 右键 / 双指拖动平移 · 滚轮缩放"
 };
+// 点击库按钮后对象吸附在指针上（attach 模式）时替换视角提示：状态栏放不下整句操作说明。
+export const ATTACH_HINT = "移动指针定位 · 点击落下 · Esc 取消";
 
 // 视角工具条：aria-label（3D 视角控制 / 环绕视角 / 正面视角 / 俯视视角 / 重置视角）被测试与脚本使用，必须保留。
 //   - 俯视视角 = 正交平面模式，显示文案改为「平面」，aria-label 不变；
@@ -13,9 +17,10 @@ export const VIEW_HINTS = {
 //   - 重置视角：回到环绕视角并总是重新施加预设（已在环绕视角时也会归位）。
 export function SceneToolbar({ view, onView, onFit, onReset }) {
   const plan = view === "top";
+  const attaching = useInteraction((state) => state.drag?.mode === "attach");
   return (
     <div className="scene-view-dock">
-      <p className="scene-view-hint">{VIEW_HINTS[view] || VIEW_HINTS.orbit}</p>
+      <p className="scene-view-hint">{attaching ? ATTACH_HINT : VIEW_HINTS[view] || VIEW_HINTS.orbit}</p>
       <div className="scene-view-toolbar" aria-label="3D 视角控制">
         <button type="button" className={view === "orbit" ? "active" : ""} onClick={() => onView("orbit")} aria-label="环绕视角">
           <ScanEye size={15} /> 环绕
@@ -31,7 +36,7 @@ export function SceneToolbar({ view, onView, onFit, onReset }) {
             <Maximize2 size={15} /> 适应
           </button>
         ) : null}
-        <button type="button" onClick={() => onReset()} aria-label="重置视角">
+        <button type="button" onClick={() => onReset()} aria-label="重置视角" title="重置视角（回到环绕视角）">
           <RotateCcw size={15} />
         </button>
       </div>

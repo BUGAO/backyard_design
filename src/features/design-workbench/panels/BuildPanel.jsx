@@ -61,7 +61,7 @@ export function BuildPanel({ template, layoutDirty, onMeta, onAddBed, onAddExclu
       <button type="button" className="reset-terrain" onClick={onReset} aria-label="恢复默认后院地形">
         <RotateCcw size={14} /> 恢复默认后院地形（挡土墙/台阶/栅栏/台地）
       </button>
-      <p className="summary-text">俯视视角最适合整理平面布局；误删了地形随时用上面按钮找回。</p>
+      <p className="summary-text">「平面」视角最适合整理平面布局；误删了地形随时用上面按钮找回。</p>
     </section>
   );
 }

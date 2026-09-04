@@ -1,11 +1,25 @@
-import { groundYAt, templateSize } from "../geometry.js";
+import { BED_SLAB_HEIGHT, groundYAt, templateSize } from "../geometry.js";
 import { HoverFootprint, useHoverable } from "../interaction/HitProxy.jsx";
+import { DRAG_MOVE_THRESHOLD_PX, shouldIgnorePointerMissed } from "../interaction/useDragTool.js";
 import { SelectionFootprint, isSelected } from "./markers.jsx";
 
 // —— 数据驱动地形 ——
 // 草坪底座 + 台地（terraces）+ 种植床/禁植区（plantable/exclusionAreas），
 // 全部来自模板数据，建造模式下可点选、可悬停、可拖拽。
 // beginDrag(event, target)：交互层 useDragTool 的入口，target = { kind, id }。
+
+// 草坪底座收到的 click 是否算「点空」（清除选中）。用 click 而不是 pointerdown：plan 模式左键拖空白是平移、
+// 环绕模式是旋转，按下时就清选中会让每次导航都丢掉选中。r3f 的 click 带 delta（按下到松开移动的像素）：
+//   - 移动超过阈值（平移 / 旋转 / 拖拽）不算；
+//   - 刚拖完对象或 attach 落下后的 click（点空守卫）不算；
+//   - 草坪必须是指针下最近的可交互对象：r3f 只按「按下时也命中」派发 click，不看前面有没有别的对象，
+//     所以按在植株 / 床位上再松开时草坪也会收到 click，不能把刚点选的对象又取消掉。
+export function isLawnMiss(event) {
+  if ((event?.delta ?? 0) > DRAG_MOVE_THRESHOLD_PX) return false;
+  if (shouldIgnorePointerMissed()) return false;
+  const nearest = event?.intersections?.[0];
+  return !nearest || nearest.eventObject === event.eventObject;
+}
 
 export function Terrain({ template, interactive, selection, beginDrag, onSelect }) {
   const { widthM, depthM } = templateSize(template);
@@ -14,7 +28,8 @@ export function Terrain({ template, interactive, selection, beginDrag, onSelect 
       <mesh
         receiveShadow
         position={[0, -0.04, 0]}
-        onPointerDown={(event) => {
+        onClick={(event) => {
+          if (!isLawnMiss(event)) return;
           event.stopPropagation();
           onSelect(null);
         }}
@@ -100,14 +115,14 @@ function BedSlab({ area, y, interactive, selected, beginDrag }) {
       <mesh
         receiveShadow
         castShadow
-        position={[area.x, y + 0.045, area.z]}
+        position={[area.x, y + BED_SLAB_HEIGHT / 2, area.z]}
         onPointerDown={interactive ? (event) => beginDrag(event, { kind: "area", id: area.id }) : undefined}
         {...bind}
       >
         {area.shape === "circle" ? (
-          <cylinderGeometry args={[area.radius, area.radius, 0.09, 32]} />
+          <cylinderGeometry args={[area.radius, area.radius, BED_SLAB_HEIGHT, 32]} />
         ) : (
-          <boxGeometry args={[area.width, 0.09, area.depth]} />
+          <boxGeometry args={[area.width, BED_SLAB_HEIGHT, area.depth]} />
         )}
         <meshStandardMaterial color="#8a6f4d" roughness={0.98} />
       </mesh>
@@ -118,7 +133,7 @@ function BedSlab({ area, y, interactive, selected, beginDrag }) {
         z={area.z}
         width={area.width || area.radius * 2}
         depth={area.depth || area.radius * 2}
-        y={y + 0.1}
+        y={y + BED_SLAB_HEIGHT + 0.01}
       />
     </group>
   );

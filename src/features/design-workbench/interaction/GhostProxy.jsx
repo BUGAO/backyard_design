@@ -1,4 +1,4 @@
-import { groundYAt } from "../geometry.js";
+import { surfaceYAt } from "../geometry.js";
 import { selectGhost, useInteraction } from "./interactionStore.js";
 
 // 从库拖入时跟随指针的幽灵代理体（Canvas 内）：
@@ -17,7 +17,8 @@ export function GhostProxy({ template }) {
   const ghost = useInteraction(selectGhost);
   if (!ghost?.point || !ghost.footprint) return null;
   const { footprint, point } = ghost;
-  const y = Number.isFinite(point.y) ? point.y : groundYAt(template, point.x, point.z);
+  // 站在可站立表面上（床里是板面）：圆盘 / 盒底不会被种植床板遮住。
+  const y = Math.max(Number.isFinite(point.y) ? point.y : 0, surfaceYAt(template, point.x, point.z));
 
   if (Number.isFinite(footprint.radius)) {
     const radius = Math.max(footprint.radius, 0.1);

@@ -11,7 +11,9 @@
 // 阶段 1 验收标准（不满足时进程以非零退出）：
 //   - C 与 T1 两个跨高差用例的 underCursorAfter.dragging 必须为 "true"；
 //   - E（初始状态抓绣球花头顶部平移 150px）松手后同一点仍抓到绣球（抓取偏移），点「撤销」回到初始签名；
-//   - F（建造模式拖台地 30 步）落点序列沿拖拽方向单调、无回跳。
+//   - F（建造模式拖台地 30 步）落点序列沿拖拽方向单调、无回跳；
+//   - G（撤销 F 回到干净布局后进入平面模式再拖台地 30 步）落点单调，且 data-camera 的 zoom 全程不变
+//     （拖拽第一帧置脏挂出提示条，不能因此重新拟合相机）。
 // 注意：探测只改内存状态，不调用任何保存接口。
 
 import { mkdirSync } from "node:fs";
@@ -126,11 +128,63 @@ if (terrace) {
   results.F = { error: "no terrace found in build mode" };
 }
 
+// —— G：撤销 F 回到干净布局，进入平面（正交）模式再拖台地 30 步（向南 120px）：
+//        每步读选中卡的中心 Z 与 data-camera 的 zoom，序列必须单调、zoom 全程不变 ——
+if (terrace) {
+  await page.getByRole("button", { name: "撤销" }).click();
+  await page.waitForTimeout(200);
+  await page.getByRole("button", { name: "俯视视角" }).click();
+  await page.waitForFunction(() => { const raw = document.querySelector(".scene-panel")?.dataset.camera; return Boolean(raw) && JSON.parse(raw).kind === "orthographic"; }, null, { timeout: 10000 });
+  await page.waitForTimeout(600);
+  const readCamera = () => page.evaluate(() => JSON.parse(document.querySelector(".scene-panel").dataset.camera));
+  const cam = await readCamera();
+  const canvas = await page.locator(".scene-panel canvas").boundingBox();
+  const toScreen = (x, z) => ({ x: canvas.x + canvas.width / 2 + (x - cam.target[0]) * cam.zoom, y: canvas.y + canvas.height / 2 + (z - cam.target[2]) * cam.zoom });
+  // 台地上避开床位 / 结构 / 禁植区的候选点（它们会先于台地被命中）
+  let planTerrace = null;
+  for (const [wx, wz] of [[-2.4, -3.0], [2.4, -3.0], [-2.4, -1.7], [2.4, -1.7], [-5.9, -3.0], [5.9, -3.0]]) {
+    const point = toScreen(wx, wz);
+    const r = await probeAt(point.x, point.y);
+    if (r.dragging === "true" && (r.head || "").includes("台地")) { planTerrace = { ...point, wx, wz, head: r.head }; break; }
+  }
+  console.log("plan terrace found at", JSON.stringify(planTerrace));
+  if (planTerrace) {
+    const startZ = await field("中心 Z");
+    const g = await drag("G plan mode: terrace 30 steps south", planTerrace.x, planTerrace.y, planTerrace.x, planTerrace.y + 120, 30, "p2-8-plan-terrace-drag", {
+      onStep: async () => ({ z: await field("中心 Z"), zoom: (await readCamera()).zoom })
+    });
+    const zs = g.trace.map((step) => step.z).filter((z) => Number.isFinite(z));
+    const backJumps = [];
+    for (let i = 1; i < zs.length; i++) if (zs[i] < zs[i - 1] - 1e-9) backJumps.push({ step: i + 1, from: zs[i - 1], to: zs[i] });
+    const zooms = g.trace.map((step) => step.zoom);
+    g.startZ = startZ;
+    g.landing = zs;
+    g.backJumps = backJumps;
+    g.zooms = [...new Set(zooms)];
+    g.zoomConstant = zooms.length === g.trace.length && zooms.every((zoom) => Math.abs(zoom - cam.zoom) < 1e-6);
+    g.monotonic = zs.length === g.trace.length && backJumps.length === 0 && zs[zs.length - 1] > startZ;
+    // 松手点上通常压着没跟着动的床位 / 结构（它们先于台地被命中），所以 stillTerrace 只记录、不验收（与 F 一致）。
+    g.stillTerrace = g.underCursorAfter.dragging === "true" && (g.underCursorAfter.head || "").includes("台地");
+    console.log(JSON.stringify({ startZ, landing: zs, backJumps, zooms: g.zooms, fitZoom: cam.zoom, monotonic: g.monotonic, zoomConstant: g.zoomConstant, stillTerrace: g.stillTerrace }));
+  } else {
+    results.G = { error: "no terrace found in plan mode" };
+  }
+} else {
+  results.G = { error: "skipped: F found no terrace" };
+}
+
 await page.screenshot({ path: `${S}/p2-5-final.png` });
 await browser.close();
 
 const under = (key) => results[key]?.underCursorAfter?.dragging === "true";
-const acceptance = { C: under("C"), T1: under("T1"), E: under("E") && results.E?.stillHydrangea === true, undoAfterE: results.E?.undoRestores === true, F: results.F?.monotonic === true };
+const acceptance = {
+  C: under("C"),
+  T1: under("T1"),
+  E: under("E") && results.E?.stillHydrangea === true,
+  undoAfterE: results.E?.undoRestores === true,
+  F: results.F?.monotonic === true,
+  G: results.G?.monotonic === true && results.G?.zoomConstant === true
+};
 const passed = Object.values(acceptance).every(Boolean);
 console.log(`ACCEPTANCE ${passed ? "PASS" : "FAIL"} ${JSON.stringify(acceptance)}`);
 if (!passed) process.exitCode = 1;

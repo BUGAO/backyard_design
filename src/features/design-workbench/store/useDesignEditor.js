@@ -4,7 +4,6 @@ import { useShallow } from "zustand/react/shallow";
 
 import { createDefaultState } from "../fixtures.js";
 import { findTemplateItem, withNormalizedState } from "../geometry.js";
-import { interactionStore } from "../interaction/interactionStore.js";
 import { STRUCTURE_KIND_LABELS } from "../labels.js";
 import { cloneTemplate, templateItemName } from "./commands.js";
 import { createEditorStore } from "./editorStore.js";
@@ -129,16 +128,8 @@ export function useDesignEditor(api) {
     return () => window.clearTimeout(timeout);
   }, [api, design, state]);
 
-  // 窗口失焦时 pointerup 可能丢失：把未关闭的拖拽批次结算掉，防止后续提交被吞进批次
-  // （拖拽工具自己的 blur 监听注册得更晚，这里按进行中的拖拽给出同样的标签）。
-  useEffect(() => {
-    const settle = () => {
-      const drag = interactionStore.getState().drag;
-      actions.endBatch(drag ? batchLabel(drag.target, drag.mode) : undefined);
-    };
-    window.addEventListener("blur", settle);
-    return () => window.removeEventListener("blur", settle);
-  }, [actions]);
+  // 窗口失焦（pointerup 可能丢失）由拖拽工具自己收尾：它的 blur 监听会落地最后一帧并经 onDragEnd 关闭批次。
+  // 这里不再另挂 blur 监听——它注册得更早、先把批次关掉，随后拖拽工具落地的那一帧就会多记一条历史。
 
   // —— 目标 / 标签 ——
   // target: { kind: "plant", id, index?, scope? } | { kind: "structure"|"terrace"|"area"|"exclusion", id }
@@ -185,7 +176,7 @@ export function useDesignEditor(api) {
       actions.endBatch(target ? batchLabel(target, "attach") : "添加");
       return changed;
     }
-    setStatus(`已添加${targetName(target)}：在画布上移动指针定位，点击落下，Esc 取消`);
+    setStatus(`已添加${targetName(target)}：移动指针定位，点击落下，Esc 取消`);
     return changed;
   }
 

@@ -4,10 +4,13 @@
 //   1. 进入「俯视视角」→ data-camera.kind === "orthographic"，用 zoom/target 反算花园投影矩形，
 //      断言它完整落在左栏右缘 / 右栏左缘 / 顶部浮层下缘 / 底部工具条上缘之间；矩形内四角采样
 //      不是纸底色，矩形外 0.55m 处是纸底色（≈#eef1ea）。
-//   2. 在空白草坪左键拖 200px：仍是 top/orthographic、target.x 变化≈ −200/zoom（±10%）、
-//      data-scene-signature 不变（没有对象被移动）、之前采样的草坪像素随之右移 200px。
+//      栅栏前一排常绿灌木（z=-3.5）在正上方也要有足迹：株心采样与株间床面采样不同色。
+//   2. 先在左栏选中灌木月季，再在空白草坪左键拖 200px：仍是 top/orthographic、target.x 变化≈ −200/zoom（±10%）、
+//      data-scene-signature 不变（没有对象被移动）、之前采样的草坪像素随之右移 200px、选中不丢；
+//      原地点一下空白草坪才清除选中。
 //   3. 滚轮 → zoom 变化且在 [fit×0.5, fit×6] 内；点「适应花园」→ 回到 fit。
-//   4. 切「环绕视角」→ kind=perspective，右栏恢复；空白左拖后 target 不变而 position 变（旋转恢复）。
+//   4. 切「环绕视角」→ kind=perspective，右栏恢复；空白左拖后 target 不变而 position 变（旋转恢复）；
+//      随后切右栏页签、收起 / 展开左栏，data-camera 不变（UI 变化不能把转过的相机拉回预设）。
 // 用法：GARDEN_VERIFY_URL=http://127.0.0.1:5173/ GARDEN_VERIFY_OUT=/tmp/garden-plan-verify node scripts/verify-plan-mode.mjs
 // 只改内存中的相机状态，不调用任何保存接口。
 
@@ -160,7 +163,21 @@ try {
   const swColor = samplePatch(shot1.png, swCorner.x, swCorner.y);
   console.log(`plan fit: zoom=${fit.zoom} target=${JSON.stringify(fit.target)} garden=${Math.round(garden.right - garden.left)}x${Math.round(garden.bottom - garden.top)}px free=[${Math.round(free.left)},${Math.round(free.top)}]-[${Math.round(free.right)},${Math.round(free.bottom)}] screenshot=${shot1.path}`);
 
-  // —— 2. 空白草坪左键拖 200px：平移，不旋转，不动对象 ——
+  // —— 1b. 常绿灌木行（默认设计 z=-3.5，跳过李子树冠下的 x=0）在正上方有足迹：
+  //        株心（z=-3.45，避开 z∈[-3.675,-3.525] 的栅栏）与同一床面上的株间点不同色 ——
+  const evergreenXs = [-5.4, -4, -2.5, 1.5, 3, 4.3, 5.6];
+  const evergreenVisible = evergreenXs.filter((x) => {
+    const body = toScreen(x, -3.45);
+    const gap = toScreen(x + 0.7 <= 5.9 ? x + 0.7 : x - 0.65, -3.45);
+    return colorDistance(samplePatch(shot1.png, body.x, body.y), samplePatch(shot1.png, gap.x, gap.y)) > 30;
+  });
+  assert(evergreenVisible.length >= 5, `evergreen row has no top-down footprint: only ${evergreenVisible.length}/${evergreenXs.length} specimens differ from the bed between them`);
+  console.log(`plan evergreens: ${evergreenVisible.length}/${evergreenXs.length} specimens visible from above`);
+
+  // —— 2. 选中一株植物后在空白草坪左键拖 200px：平移，不旋转，不动对象，不丢选中 ——
+  await page.getByRole("button", { name: "选择灌木月季" }).click();
+  await page.waitForTimeout(200);
+  assert((await page.locator(".selection-card").count()) === 1, "selecting 灌木月季 from the plant panel should show the selection card");
   const signatureBefore = await readSignature();
   const panStart = toScreen(-3.0, 2.35); // 下层草坪：远离观赏草带（z=3.2）与挡土墙沿种植带（z≤1.7）
   const panPx = 200;
@@ -186,7 +203,13 @@ try {
   const shot2 = await screenshot(page, "plan-pan");
   const shifted = samplePatch(shot2.png, swCorner.x + panPx, swCorner.y);
   assert(colorDistance(shifted, swColor) <= 20, `lawn pixel did not follow the pan: ${hex(swColor)} → ${hex(shifted)}`);
-  console.log(`plan pan: target.x ${fit.target[0]} → ${afterPan.target[0]} (expected Δ≈${expectedDx.toFixed(3)}), signature unchanged, screenshot=${shot2.path}`);
+  assert((await page.locator(".selection-card").count()) === 1, "panning on the empty lawn must not clear the selection");
+  // 原地点一下同一块草坪（随平移右移了 200px）：这才是点空
+  await page.mouse.click(panStart.x + panPx, panStart.y);
+  await page.waitForTimeout(250);
+  assert((await page.locator(".selection-card").count()) === 0, "a plain click on the empty lawn should clear the selection");
+  assert((await readSignature()) === signatureBefore, "clicking the empty lawn must not move any object");
+  console.log(`plan pan: target.x ${fit.target[0]} → ${afterPan.target[0]} (expected Δ≈${expectedDx.toFixed(3)}), signature unchanged, selection kept through pan and cleared by a plain click, screenshot=${shot2.path}`);
 
   // —— 3. 滚轮缩放在界内；「适应花园」回到 fit ——
   await page.mouse.move(canvas.x + canvas.width / 2, canvas.y + canvas.height / 2);
@@ -255,7 +278,20 @@ try {
   const shot3 = await screenshot(page, "orbit-restored");
   console.log(`orbit restored: position moved ${positionMoved.toFixed(2)}m, target moved ${targetMoved.toFixed(3)}m, screenshot=${shot3.path}`);
 
-  console.log("verify-plan-mode: 正交拟合、平移不旋转、缩放界内、适应花园、回到透视 全部通过");
+  // —— 4b. UI 变化（右栏页签、左栏开合）不能把转过的环绕相机拉回预设 ——
+  const rotatedRaw = await scene.getAttribute("data-camera");
+  await page.getByRole("button", { name: "版本", exact: true }).click();
+  await page.waitForTimeout(300);
+  assert((await scene.getAttribute("data-camera")) === rotatedRaw, `switching a right-panel tab reset the orbit camera: ${rotatedRaw} → ${await scene.getAttribute("data-camera")}`);
+  await page.getByRole("button", { name: "收起左侧面板" }).click();
+  await page.waitForTimeout(400);
+  assert((await scene.getAttribute("data-camera")) === rotatedRaw, `collapsing the left panel reset the orbit camera: ${rotatedRaw} → ${await scene.getAttribute("data-camera")}`);
+  await page.getByRole("button", { name: "展开左侧面板" }).click();
+  await page.waitForTimeout(400);
+  assert((await scene.getAttribute("data-camera")) === rotatedRaw, `expanding the left panel reset the orbit camera: ${rotatedRaw} → ${await scene.getAttribute("data-camera")}`);
+  console.log("orbit camera survives right-tab switch and left-panel toggle");
+
+  console.log("verify-plan-mode: 正交拟合、常绿足迹、平移不旋转且不丢选中、缩放界内、适应花园、回到透视、UI 变化不重置相机 全部通过");
 } finally {
   await browser.close();
 }

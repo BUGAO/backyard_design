@@ -1,6 +1,7 @@
 import { describe, expect, test } from "vitest";
 
 import {
+  BED_SLAB_HEIGHT,
   clampPlantPosition,
   clampTemplateItemPosition,
   groundYAt,
@@ -8,6 +9,7 @@ import {
   roundTo,
   specimenFootprint,
   structureBaseY,
+  surfaceYAt,
   templateBounds,
   withNormalizedState
 } from "./geometry.js";
@@ -23,6 +25,25 @@ describe("数据驱动地形几何", () => {
     expect(groundYAt(presetTemplate, 0, 3.2)).toBe(0);
     expect(groundYAt(presetTemplate, 99, -1.8)).toBe(0);
     expect(groundYAt(customTemplate, 0, -1.8)).toBe(0);
+  });
+
+  test("surfaceYAt：床里站在 9cm 板面上（台地上的床 = 标高 + 板厚），床外等于地面，圆形床按半径判定", () => {
+    const terrace = presetTemplate.terraces[0];
+    // 挡土墙沿种植带（草坪上）：板面 0.09；西侧向阳花床（台地上）：0.82 + 0.09
+    expect(surfaceYAt(presetTemplate, 0, 1.15)).toBeCloseTo(BED_SLAB_HEIGHT);
+    expect(surfaceYAt(presetTemplate, -3.9, -0.55)).toBeCloseTo(terrace.elevation + BED_SLAB_HEIGHT);
+    // 床外：草坪 0、台地标高、绣球所在的台地空地也不抬
+    expect(surfaceYAt(presetTemplate, 0, 3.2)).toBe(0);
+    expect(surfaceYAt(presetTemplate, 0, -3.0)).toBeCloseTo(terrace.elevation);
+    expect(surfaceYAt(presetTemplate, -1.3, -1.15)).toBeCloseTo(terrace.elevation);
+    // 圆形床：半径内抬升、半径外不抬；跨台地边缘的床以床中心的地面为准
+    const circleTemplate = { ...customTemplate, plantableAreas: [{ id: "round", shape: "circle", x: 1, z: 1, radius: 0.8 }] };
+    expect(surfaceYAt(circleTemplate, 1.5, 1.5)).toBeCloseTo(BED_SLAB_HEIGHT);
+    expect(surfaceYAt(circleTemplate, 1.8, 1.8)).toBe(0);
+    const straddling = { ...presetTemplate, plantableAreas: [{ id: "edge", shape: "rectangle", x: 3, z: 0.1, width: 2, depth: 1 }] };
+    expect(surfaceYAt(straddling, 3, 0.5)).toBeCloseTo(terrace.elevation + BED_SLAB_HEIGHT);
+    expect(surfaceYAt(straddling, 3, -0.3)).toBeCloseTo(terrace.elevation + BED_SLAB_HEIGHT);
+    expect(surfaceYAt(customTemplate, 0, 0)).toBe(0);
   });
 
   test("上层台地标高不低于挡土墙顶（数据保证不穿模）", () => {

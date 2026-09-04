@@ -86,12 +86,17 @@ export function DomeShrub({ color, height, spread, index }) {
   );
 }
 
-// 塔形常绿（松柏类背景）：层叠枝层贴图卡
+// 塔形常绿（松柏类背景）：实心内锥 + 层叠枝层贴图卡。
+// 内锥撑起体积并给正交俯视一个圆形足迹：叶卡是竖直面片，从正上方看全部侧对相机而消失，
+// 平面模式里整排常绿灌木就只剩冲突标记；轮廓仍由叶卡剪影决定。
 export function EvergreenCone({ color, height, index }) {
   const coneHeight = Math.max(Math.min(height, 2.2), 0.8) * 0.95;
   const coneWidth = coneHeight * 0.62;
   return (
     <group>
+      <mesh castShadow position={[0, coneHeight * 0.46, 0]} material={getFillMaterial(shade(color, 0.92))}>
+        <coneGeometry args={[coneWidth * 0.42, coneHeight * 0.92, 10]} />
+      </mesh>
       <FoliageCards kind="conifer" color={color} width={coneWidth} height={coneHeight} y={coneHeight / 2} seed={index * 0.5} cards={3} horizontal={false} />
     </group>
   );

@@ -34,6 +34,28 @@ export function groundYAt(template, x, z) {
   return elevation;
 }
 
+// Thickness of the solid planting-bed slab rendered by Terrain (BedSlab is a
+// box occupying groundY..groundY+BED_SLAB_HEIGHT under the bed centre).
+export const BED_SLAB_HEIGHT = 0.09;
+
+function insideArea(area, x, z) {
+  if (area.shape === "circle") return Math.hypot(x - area.x, z - area.z) <= (area.radius || 0);
+  return Math.abs(x - area.x) <= (area.width || 0) / 2 && Math.abs(z - area.z) <= (area.depth || 0) / 2;
+}
+
+// Height of the surface a plant stands on: the ground, raised by the slab of
+// every planting bed covering the point. The slab rests on the ground under the
+// bed centre (exactly as Terrain renders it), so a bed straddling a terrace edge
+// has one slab top everywhere. Used for plant bases, hit proxies and the
+// hover / selection rings so they are not hidden inside the opaque slab.
+export function surfaceYAt(template, x, z) {
+  let y = groundYAt(template, x, z);
+  for (const area of template?.plantableAreas || []) {
+    if (insideArea(area, x, z)) y = Math.max(y, groundYAt(template, area.x, area.z) + BED_SLAB_HEIGHT);
+  }
+  return y;
+}
+
 // Base height a structure rests on. Stairs rest on the ground at their south
 // (low) edge; everything else rests on the ground under its centre.
 export function structureBaseY(template, structure) {

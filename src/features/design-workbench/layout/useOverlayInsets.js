@@ -36,9 +36,11 @@ function sameInsets(a, b) {
 }
 
 // 量出浮层在画布四边占掉的像素，只在数值变化时 setState（对象引用稳定，方便下游 memo）。
-// deps 是会改变浮层布局的状态（面板开合、编辑目标、脏提示、视角…）；ResizeObserver 负责
+// deps 是会改变浮层布局的状态（面板开合、编辑目标、视角…）；ResizeObserver 负责
 // 尺寸变化，window resize 负责视口变化；jsdom 下没有 ResizeObserver 且 rect 全 0 → 全 0 插入量。
-export function useOverlayInsets(shellRef, { leftRef, rightRef, topbarRef, modeRef, hintRef } = {}, deps = []) {
+// 「布局已修改」提示条不参与测量：它随文档编辑出现 / 消失（建造模式拖拽的第一帧就会挂上），
+// 若计入顶部占位，插入量会在拖拽中途变化并重设相机；它落在模式切换条下方的 1m 拟合留白里，不遮花园。
+export function useOverlayInsets(shellRef, { leftRef, rightRef, topbarRef, modeRef } = {}, deps = []) {
   const [insets, setInsets] = useState(NO_INSETS);
 
   useLayoutEffect(() => {
@@ -48,7 +50,7 @@ export function useOverlayInsets(shellRef, { leftRef, rightRef, topbarRef, modeR
         shell: rect(shellRef),
         left: rect(leftRef),
         right: rect(rightRef),
-        top: [rect(topbarRef), rect(modeRef), rect(hintRef)]
+        top: [rect(topbarRef), rect(modeRef)]
       });
       setInsets((current) => (sameInsets(current, next) ? current : next));
     };

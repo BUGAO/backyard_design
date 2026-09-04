@@ -118,7 +118,6 @@ export function Workbench({ api }) {
   const rightRef = useRef(null);
   const topbarRef = useRef(null);
   const modeRef = useRef(null);
-  const hintRef = useRef(null);
   const planMode = view === "top";
   function changeView(next) {
     if (next === view) return;
@@ -131,10 +130,11 @@ export function Workbench({ api }) {
     }
     setView(next);
   }
+  // 脏提示条（layoutDirty）不参与测量：文档编辑不能改变插入量，否则建造模式拖拽的第一帧就会重设相机。
   const insets = useOverlayInsets(
     shellRef,
-    { leftRef, rightRef, topbarRef, modeRef, hintRef },
-    [leftOpen, rightOpen, editTarget, layoutDirty, view, Boolean(error)]
+    { leftRef, rightRef, topbarRef, modeRef },
+    [leftOpen, rightOpen, editTarget, view, Boolean(error)]
   );
   // SEAM:selection-card-dock —— 左栏打开时选中卡停靠进左栏（面板之后），收起时仍浮在左下。
   const selectionCard = (
@@ -247,7 +247,7 @@ export function Workbench({ api }) {
         </header>
 
         {error ? <p className="error-banner studio-error">{error}</p> : null}
-        {layoutDirty ? <p ref={hintRef} className="layout-dirty-hint">布局已修改但尚未保存 —— 评分仍基于已保存布局。</p> : null}
+        {layoutDirty ? <p className="layout-dirty-hint">布局已修改但尚未保存 —— 评分仍基于已保存布局。</p> : null}
 
         <aside ref={leftRef} className={`studio-panel studio-left${leftOpen ? "" : " collapsed"}`}>
           <button type="button" className="panel-collapse" onClick={() => setLeftOpen((current) => !current)} aria-label={leftOpen ? "收起左侧面板" : "展开左侧面板"}>

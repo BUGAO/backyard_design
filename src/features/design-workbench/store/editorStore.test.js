@@ -291,6 +291,40 @@ describe("editorStore", () => {
     expect(store.getState().editTarget).toBe("plants");
   });
 
+  test("无变化的编辑不入历史、不置脏：同值模板项 / 布局元数据、移到同一坐标的模板项与植株", () => {
+    const { store } = setup();
+    const { updateTemplateItem, moveTemplateItem, setTemplateMeta, movePlant, updateZone } = store.getState();
+    const terrace = selectTemplate(store.getState()).terraces[0];
+    const before = store.getState().doc;
+
+    // 高度步进到下限：HeightField 夹紧后仍是同一个值
+    expect(updateTemplateItem("terrace", "upper-terrace", { elevation: terrace.elevation }, { coalesce: false })).toBe(false);
+    expect(moveTemplateItem("terrace", "upper-terrace", terrace.x, terrace.z)).toBe(false);
+    expect(setTemplateMeta({ widthM: 12.8 })).toBe(false);
+    expect(updateZone("sunny-side-beds", { light: "full-sun" })).toBe(false);
+    expect(store.getState().doc).toBe(before);
+    expect(store.getState().doc.layoutDirty).toBe(false);
+    expect(store.getState().doc.templateDraft).toBeNull();
+
+    const roseBefore = rose(store);
+    expect(movePlant("rose", roseBefore.x, roseBefore.z, { moveSpecimens: true })).toBe(false);
+    expect(movePlant("rose", roseBefore.specimens[0].x, roseBefore.specimens[0].z, { specimenIndex: 0 })).toBe(false);
+    // 贴着边界再往外拖：夹紧后落在原坐标
+    const bounds = templateBounds(selectTemplate(store.getState()));
+    expect(movePlant("rose", bounds.minX, roseBefore.z, { moveSpecimens: true })).toBe(true);
+    const clamped = rose(store);
+    expect(movePlant("rose", bounds.minX - 5, roseBefore.z, { moveSpecimens: true })).toBe(false);
+    expect(rose(store)).toBe(clamped);
+    expect(movePlant("nope", 0, 0, { moveSpecimens: true })).toBe(false);
+    expect(past(store)).toHaveLength(1);
+    expect(selectCanUndo(store.getState())).toBe(true);
+
+    // 真正的变化照常记录
+    expect(updateTemplateItem("terrace", "upper-terrace", { elevation: terrace.elevation + 0.1 }, { coalesce: false })).toBe(true);
+    expect(store.getState().doc.layoutDirty).toBe(true);
+    expect(past(store)).toHaveLength(2);
+  });
+
   test("没有内置模板时 resetTerrain 不入历史；placement 槽位可取消", () => {
     const { store } = setup({ catalog: { templates: [{ ...createBuiltinTemplate(), builtin: false }], plants: PLANTS } });
     expect(store.getState().resetTerrain()).toBe(false);

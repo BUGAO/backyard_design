@@ -5,7 +5,8 @@ import {
   plantCenter,
   resolveSpecimenPositions,
   roundTo,
-  structureBaseY
+  structureBaseY,
+  surfaceYAt
 } from "../geometry.js";
 
 // 拖拽数学（纯函数）：拖拽目标中心、抓取偏移、取整。
@@ -31,7 +32,7 @@ export function dragTargetCenter(state, template, target, plantsById = {}) {
   return { x: item.x, z: item.z };
 }
 
-// 拖拽目标基座的地面高度：抓取高度 = 指针命中点 y − 基座 y。
+// 拖拽目标基座的高度：抓取高度 = 指针命中点 y − 基座 y。植株站在种植床板面上（与 Planting 一致）。
 export function dragTargetBaseY(template, target, center) {
   if (!target || !center) return 0;
   if (target.kind === "terrace") return 0;
@@ -39,6 +40,7 @@ export function dragTargetBaseY(template, target, center) {
     const structure = findTemplateItem(template, "structure", target.id);
     return structure ? structureBaseY(template, structure) : groundYAt(template, center.x, center.z);
   }
+  if (target.kind === "plant") return surfaceYAt(template, center.x, center.z);
   return groundYAt(template, center.x, center.z);
 }
 

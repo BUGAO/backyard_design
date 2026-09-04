@@ -24,6 +24,22 @@
   grid-template-columns: repeat(2, minmax(0, 1fr));
 }
 
+/* 变窄的左栏里植物行只留两列（数量 / 颜色换到第二行），名字不再一字一行 */
+.studio-shell.plan-mode .plant-row {
+  grid-template-columns: auto 1fr;
+}
+
+.plant-select span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.plant-select small {
+  white-space: nowrap;
+}
+
 /* —— 选中卡停靠进左栏：面板可收缩滚动，卡固定在面板下方 —— */
 .studio-left > .panel {
   flex: 1 1 auto;
@@ -33,10 +49,15 @@
 .studio-left > .selection-card {
   flex: 0 0 auto;
   margin-top: 8px;
-  max-height: 40vh;
+  max-height: 32vh;
   max-width: none;
   position: static;
   width: 100%;
+}
+
+/* 卡停靠时把已选植物列表压短，搜索框与植物库（添加入口）留在面板可见区内 */
+.studio-left:has(> .selection-card) .plant-list {
+  max-height: 150px;
 }
 
 /* —— 视角工具条一行：左侧相机操作提示（不可点）+ 右侧按钮 —— */
@@ -86,7 +107,7 @@
   .studio-left > .selection-card {
     bottom: 64px;
     left: 14px;
-    max-height: 40vh;
+    max-height: 32vh;
     position: fixed;
     right: 14px;
     width: auto;

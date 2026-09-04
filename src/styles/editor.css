@@ -5,6 +5,10 @@
   align-items: center;
   display: inline-flex;
   gap: 4px;
+}
+
+/* 快捷键说明以整个右侧动作组为定位基准：贴着顶栏右缘展开，不会盖住画布顶部居中的种植 / 建造切换条 */
+.topbar-actions {
   position: relative;
 }
 
@@ -29,7 +33,7 @@
   color: #fff;
 }
 
-/* 快捷键说明：挂在按钮组下方的弹层 */
+/* 快捷键说明：挂在右侧动作组下方、右对齐的弹层 */
 .shortcut-legend {
   background: rgba(255, 254, 251, 0.97);
   border: 1px solid var(--line);

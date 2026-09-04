@@ -18,9 +18,13 @@ export function NumberField({ label, value, step = 0.1, min, onChange }) {
 
 // 带 +/− 步进按钮的高度控件：解决"数字输入不好发现、拖拽改不了高度"的问题。
 // onChange(value, opts)：步进按钮每次点击独立成一条历史（{ coalesce: false }），键入走默认合并。
+// 夹到下限后与当前值相同时不再上报（在最小值上按「降低」不产生幻影历史 / 脏标记）。
 export function HeightField({ label, value, step = 0.1, min = 0, onChange }) {
   const current = Number.isFinite(value) ? value : 0;
-  const apply = (next, opts) => onChange(Math.max(Math.round(next * 100) / 100, min), opts);
+  const apply = (next, opts) => {
+    const clamped = Math.max(Math.round(next * 100) / 100, min);
+    if (clamped !== current) onChange(clamped, opts);
+  };
   return (
     <div className="height-field">
       <span>{label}</span>

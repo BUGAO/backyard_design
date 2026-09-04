@@ -1,7 +1,11 @@
 import { act, renderHook, waitFor } from "@testing-library/react";
-import { describe, expect, test, vi } from "vitest";
+import { afterEach, describe, expect, test, vi } from "vitest";
 
 import { createBuiltinTemplate, createDefaultState } from "../fixtures.js";
+import { CANVAS_RECT, clientOf, orbitCamera } from "../interaction/cameras.testkit.js";
+import { resetCursorLayers } from "../interaction/cursor.js";
+import { resetInteraction } from "../interaction/interactionStore.js";
+import { useDragTool } from "../interaction/useDragTool.js";
 import { selectTemplate } from "./selectors.js";
 import { useDesignEditor } from "./useDesignEditor.js";
 
@@ -37,6 +41,15 @@ async function setup({ scene = true } = {}) {
   }
   return { ...hook, beginAttach, endDrag };
 }
+
+afterEach(async () => {
+  vi.unstubAllGlobals();
+  resetInteraction();
+  resetCursorLayers();
+  document.body.innerHTML = "";
+  window.dispatchEvent(new Event("click", { bubbles: true }));
+  await new Promise((resolve) => setTimeout(resolve, 0));
+});
 
 const camellia = () => PLANTS[1];
 const plantIds = (result) => result.current.state.plants.map((plant) => plant.plantId);
@@ -119,6 +132,73 @@ describe("useDesignEditor：库按钮的 attach 模式", () => {
     });
     expect(endDrag).toHaveBeenCalledTimes(1);
     expect(beginAttach).toHaveBeenCalledWith({ kind: "area", id: result.current.selection.id });
+  });
+});
+
+describe("useDesignEditor：拖拽批次接缝", () => {
+  test("拖拽中窗口失焦：拖拽工具落地最后一帧并经 onDragEnd 关批次，只产生一条历史", async () => {
+    const { result } = await setup({ scene: false });
+    // 把真实拖拽工具接到 editor 上（与 GardenWorld 的接线一致）；它的 blur 监听在拖拽开始时才注册，
+    // 比 editor 装载晚——editor 自己不能再挂一个先关批次的 blur 监听。
+    const template = selectTemplate(result.current.store.getState());
+    const camera = orbitCamera(template, "front");
+    const canvas = document.createElement("canvas");
+    canvas.getBoundingClientRect = () => ({ ...CANVAS_RECT, right: CANVAS_RECT.width, bottom: CANVAS_RECT.height });
+    document.body.appendChild(canvas);
+    const bridgeRef = { current: { get: () => ({ camera, gl: { domElement: canvas }, size: { width: 1440, height: 900 } }) } };
+    const frames = [];
+    vi.stubGlobal("requestAnimationFrame", (callback) => {
+      frames.push(callback);
+      return frames.length;
+    });
+    vi.stubGlobal("cancelAnimationFrame", vi.fn());
+    const tool = renderHook(() =>
+      useDragTool({
+        bridgeRef,
+        controlsRef: { current: { enabled: true } },
+        templateRef: { current: template },
+        stateRef: { current: result.current.state },
+        plantsById: result.current.plantsById,
+        sceneElementRef: { current: canvas },
+        onMovePlant: result.current.movePlant,
+        onMoveTemplateItem: result.current.moveTemplateItem,
+        onSelect: result.current.setSelection,
+        onDragStart: result.current.onDragStart,
+        onDragEnd: result.current.onDragEnd,
+        setDragging: vi.fn()
+      })
+    );
+    const rose = result.current.state.plants.find((plant) => plant.plantId === "rose");
+    const start = [rose.specimens[0].x, template.terraces[0].elevation, rose.specimens[0].z];
+    const move = (point) => {
+      const event = new Event("pointermove", { bubbles: true });
+      Object.assign(event, { pointerId: 7, ...clientOf(camera, point) });
+      window.dispatchEvent(event);
+    };
+    act(() => {
+      tool.result.current.beginDrag(
+        { button: 0, pointerId: 7, ...clientOf(camera, start), point: { x: start[0], y: start[1], z: start[2] }, stopPropagation() {} },
+        { kind: "plant", id: "rose", index: 0, scope: "single" }
+      );
+    });
+    expect(result.current.store.getState().history.batchDepth).toBe(1);
+    act(() => {
+      move([2, 0, 3]);
+      frames.splice(0).forEach((callback) => callback());
+      move([2.5, 0, 3]); // 未落地的一帧
+    });
+    act(() => window.dispatchEvent(new Event("blur")));
+
+    const { history, doc } = result.current.store.getState();
+    expect(history.batchDepth).toBe(0);
+    expect(history.past.map((entry) => entry.label)).toEqual(["拖动灌木月季第1株"]);
+    expect(doc.state.plants.find((plant) => plant.plantId === "rose").specimens[0]).toMatchObject({ x: 2.5, z: 3 });
+    act(() => {
+      result.current.undo();
+    });
+    expect(result.current.state.plants.find((plant) => plant.plantId === "rose").specimens[0]).toMatchObject({ x: rose.specimens[0].x, z: rose.specimens[0].z });
+    expect(result.current.canUndo).toBe(false);
+    tool.unmount();
   });
 });
 

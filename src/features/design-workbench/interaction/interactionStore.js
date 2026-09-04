@@ -1,7 +1,7 @@
 import { useStore } from "zustand";
 import { createStore } from "zustand/vanilla";
 
-// 交互层的外部 store（zustand/vanilla）：拖拽 / 悬停 / 幽灵。
+// 交互层的外部 store（zustand/vanilla）：拖拽 / 悬停 / 幽灵 / 吸附偏好 / 吸附引导线。
 //
 // 放在 React state 之外的原因：window 级原生监听器与 r3f handler 需要同步读取
 // 「是否正在拖拽 / 是否 attach 模式」，不能依赖闭包里的旧 state；每帧的 drag.last /
@@ -10,17 +10,30 @@ import { createStore } from "zustand/vanilla";
 // 形状：
 //   drag: null | {
 //     target: { kind: "plant", id, index, scope: "single" | "cluster" }
-//           | { kind: "structure" | "area" | "exclusion" | "terrace", id },
+//           | { kind: "structure" | "area" | "exclusion" | "terrace" | "surface", id }
+//           | { kind: "handle", itemKind, id, handle },
 //     mode: "pointer" | "attach",     // pointer = 按住拖；attach = 点击库按钮后吸在指针上
 //     offset: { dx, dz },             // 抓取偏移（物体中心 − 抓取点，水平）
 //     grabHeight: number,             // 抓取点离物体基座的高度
 //     last: { x, z, y } | null,       // 最近一次有效地面点（无命中时"粘住"）
-//     pointerId: number | null
+//     pointerId: number | null,
+//     handle?: string                 // 手柄会话（F2）
 //   }
 //   hover: null | { kind, id, index }
 //   ghost: null | { payload, footprint, point: { x, z, y } | null }   // 由从库拖入的 agent 使用
+//   snap: { enabled } | undefined      // 吸附偏好（F3）：首次写入前为 undefined，读取走 selectSnap
+//                                      // （缺省从 localStorage "garden.snap" 读，默认开）
+//   guides: [] | undefined             // 吸附引导线（F3）：{ axis: "x" | "z", value, from, to, id, edge }，只在拖拽中非空
+//
+// snap / guides 初始为 undefined 而不是默认值：初始形状测试断言 toEqual({ drag, hover, ghost })（toEqual 忽略
+// 值为 undefined 的键）。所有读取都经 selectSnap / selectGuides 拿到默认值，写入走 setSnapEnabled / setGuides；
+// 拖拽中第一次 setGuides 之后 getState().guides 就总是数组（Playwright 读 guides.length）。
 
-const initialState = { drag: null, hover: null, ghost: null };
+export const SNAP_STORAGE_KEY = "garden.snap";
+const DEFAULT_SNAP = Object.freeze({ enabled: true });
+const EMPTY_GUIDES = Object.freeze([]);
+
+const initialState = { drag: null, hover: null, ghost: null, snap: undefined, guides: undefined };
 
 export const interactionStore = createStore(() => ({ ...initialState }));
 
@@ -28,7 +41,40 @@ export function useInteraction(selector = (state) => state) {
   return useStore(interactionStore, selector);
 }
 
+// 缓存的吸附偏好：selector 必须返回稳定引用（useSyncExternalStore），也不必每次都读 localStorage。
+let cachedSnapPrefs = null;
+
+// 偏好的存储区。访问本身可能抛错（隐私模式 / 策略禁用、jsdom 的 opaque origin 抛 SecurityError）或拿到
+// undefined（Node ≥ 22 的实验性 localStorage 没给 --localstorage-file 时如此，并打一次 ExperimentalWarning），
+// 所以读写都放在 try/catch + 可选链里，退回默认值。
+function storageArea() {
+  return globalThis.localStorage || null;
+}
+
+// 读 localStorage("garden.snap")；隐私模式 / 禁用存储 / 损坏的 JSON 一律退回默认开。
+export function readSnapPrefs() {
+  try {
+    const raw = storageArea()?.getItem(SNAP_STORAGE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (parsed && typeof parsed === "object") return { enabled: parsed.enabled !== false };
+    }
+  } catch {
+    // 退回默认
+  }
+  return { ...DEFAULT_SNAP };
+}
+
+function writeSnapPrefs(snap) {
+  try {
+    storageArea()?.setItem(SNAP_STORAGE_KEY, JSON.stringify(snap));
+  } catch {
+    // 存不了就只在本次会话生效
+  }
+}
+
 export function resetInteraction() {
+  cachedSnapPrefs = null;
   interactionStore.setState({ ...initialState });
 }
 
@@ -39,3 +85,48 @@ export function isDragging() {
 export const selectDrag = (state) => state.drag;
 export const selectHover = (state) => state.hover;
 export const selectGhost = (state) => state.ghost;
+export const selectSnap = (state) => {
+  if (state.snap) return state.snap;
+  if (!cachedSnapPrefs) cachedSnapPrefs = readSnapPrefs();
+  return cachedSnapPrefs;
+};
+export const selectSnapEnabled = (state) => selectSnap(state).enabled;
+export const selectGuides = (state) => state.guides ?? EMPTY_GUIDES;
+
+export function isSnapEnabled() {
+  return selectSnapEnabled(interactionStore.getState());
+}
+
+// 工具条「吸附」开关：写 store 并持久化到 localStorage。
+export function setSnapEnabled(enabled) {
+  const snap = { enabled: Boolean(enabled) };
+  cachedSnapPrefs = snap;
+  interactionStore.setState({ snap });
+  writeSnapPrefs(snap);
+}
+
+export function toggleSnap() {
+  setSnapEnabled(!isSnapEnabled());
+}
+
+function guideEquals(a, b) {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  return a.axis === b.axis && a.value === b.value && a.from === b.from && a.to === b.to && a.id === b.id && a.edge === b.edge;
+}
+
+export function guidesEqual(a, b) {
+  const left = a || EMPTY_GUIDES;
+  const right = b || EMPTY_GUIDES;
+  if (left === right) return true;
+  if (left.length !== right.length) return false;
+  return left.every((guide, index) => guideEquals(guide, right[index]));
+}
+
+// 只在内容变化时写入（拖拽每帧都会调用，浅比较避免无谓的 setState / 重渲染）；空数组统一用同一个冻结实例。
+export function setGuides(next) {
+  const guides = Array.isArray(next) && next.length > 0 ? next : EMPTY_GUIDES;
+  const current = interactionStore.getState().guides;
+  if (current !== undefined && guidesEqual(current, guides)) return;
+  interactionStore.setState({ guides });
+}

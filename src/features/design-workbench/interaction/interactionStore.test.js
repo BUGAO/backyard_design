@@ -1,7 +1,24 @@
 import { act, renderHook } from "@testing-library/react";
-import { afterEach, describe, expect, test, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, test, vi } from "vitest";
 
-import { interactionStore, isDragging, resetInteraction, selectDrag, useInteraction } from "./interactionStore.js";
+import { blockedStorage, installStorage, memoryStorage } from "./storage.testkit.js";
+import {
+  SNAP_STORAGE_KEY,
+  guidesEqual,
+  interactionStore,
+  isDragging,
+  isSnapEnabled,
+  readSnapPrefs,
+  resetInteraction,
+  selectDrag,
+  selectGuides,
+  selectSnap,
+  selectSnapEnabled,
+  setGuides,
+  setSnapEnabled,
+  toggleSnap,
+  useInteraction
+} from "./interactionStore.js";
 
 afterEach(() => resetInteraction());
 
@@ -39,5 +56,107 @@ describe("interactionStore", () => {
     expect(result.current.mode).toBe("attach");
     act(() => interactionStore.setState({ drag: null }));
     expect(result.current).toBeNull();
+  });
+});
+
+describe("interactionStore：吸附偏好（snap）与引导线（guides）", () => {
+  // 这里的 jsdom（opaque origin）没有可用的 localStorage：把内存实现装到窗口上顶替，逐例清空。
+  const storage = memoryStorage();
+  let restoreStorage = () => {};
+  beforeAll(() => {
+    restoreStorage = installStorage(storage);
+  });
+  afterAll(() => restoreStorage());
+  afterEach(() => storage.clear());
+
+  test("默认开且 selector 引用稳定；setSnapEnabled 写 store 与 localStorage('garden.snap')；reset 后从 localStorage 恢复", () => {
+    expect(selectSnap(interactionStore.getState())).toEqual({ enabled: true });
+    expect(selectSnap(interactionStore.getState())).toBe(selectSnap(interactionStore.getState()));
+    expect(selectSnapEnabled(interactionStore.getState())).toBe(true);
+    expect(isSnapEnabled()).toBe(true);
+
+    setSnapEnabled(false);
+    expect(interactionStore.getState().snap).toEqual({ enabled: false });
+    expect(JSON.parse(localStorage.getItem(SNAP_STORAGE_KEY))).toEqual({ enabled: false });
+
+    resetInteraction();
+    expect(interactionStore.getState().snap).toBeUndefined();
+    expect(selectSnapEnabled(interactionStore.getState())).toBe(false);
+
+    toggleSnap();
+    expect(isSnapEnabled()).toBe(true);
+    expect(JSON.parse(localStorage.getItem(SNAP_STORAGE_KEY))).toEqual({ enabled: true });
+  });
+
+  test("useInteraction(selectSnapEnabled) 随开关重渲染", () => {
+    const { result } = renderHook(() => useInteraction(selectSnapEnabled));
+    expect(result.current).toBe(true);
+    act(() => setSnapEnabled(false));
+    expect(result.current).toBe(false);
+    act(() => toggleSnap());
+    expect(result.current).toBe(true);
+  });
+
+  test("localStorage 损坏 / 不可用时不抛错并退回默认开", () => {
+    localStorage.setItem(SNAP_STORAGE_KEY, "{not json");
+    resetInteraction();
+    expect(readSnapPrefs()).toEqual({ enabled: true });
+    localStorage.setItem(SNAP_STORAGE_KEY, JSON.stringify({ enabled: false }));
+    expect(readSnapPrefs()).toEqual({ enabled: false });
+
+    const restoreBlocked = installStorage(blockedStorage());
+    try {
+      resetInteraction();
+      expect(readSnapPrefs()).toEqual({ enabled: true });
+      expect(() => setSnapEnabled(false)).not.toThrow();
+      expect(isSnapEnabled()).toBe(false);
+    } finally {
+      restoreBlocked();
+    }
+
+    // 完全没有 localStorage（极简环境）也一样
+    const restoreMissing = installStorage(undefined);
+    try {
+      resetInteraction();
+      expect(readSnapPrefs()).toEqual({ enabled: true });
+      expect(() => toggleSnap()).not.toThrow();
+      expect(isSnapEnabled()).toBe(false);
+    } finally {
+      restoreMissing();
+    }
+    expect(globalThis.localStorage).toBe(storage);
+  });
+
+  test("setGuides 浅比较：内容相同不通知订阅者，空数组共用同一实例；selectGuides 缺省为空数组", () => {
+    expect(interactionStore.getState().guides).toBeUndefined();
+    expect(selectGuides(interactionStore.getState())).toEqual([]);
+    expect(selectGuides(interactionStore.getState())).toBe(selectGuides(interactionStore.getState()));
+
+    const listener = vi.fn();
+    const unsubscribe = interactionStore.subscribe(listener);
+    const guide = { axis: "x", value: -2.2, from: -1.8, to: 4.2, id: "bed", edge: "max" };
+    setGuides([guide]);
+    setGuides([{ ...guide }]);
+    expect(listener).toHaveBeenCalledTimes(1);
+    expect(selectGuides(interactionStore.getState())).toEqual([guide]);
+
+    setGuides([{ ...guide, value: -2.3 }]);
+    expect(listener).toHaveBeenCalledTimes(2);
+
+    setGuides([]);
+    expect(interactionStore.getState().guides).toEqual([]);
+    expect(listener).toHaveBeenCalledTimes(3);
+    setGuides(undefined);
+    setGuides([]);
+    expect(listener).toHaveBeenCalledTimes(3);
+    // 空数组与 selectGuides 的缺省值是同一个冻结实例（订阅者拿到稳定引用）
+    expect(interactionStore.getState().guides).toBe(selectGuides({ guides: undefined }));
+    expect(Object.isFrozen(interactionStore.getState().guides)).toBe(true);
+    unsubscribe();
+
+    expect(guidesEqual(undefined, [])).toBe(true);
+    expect(guidesEqual([guide], [guide])).toBe(true);
+    expect(guidesEqual([guide], [{ ...guide, id: "other" }])).toBe(false);
+    expect(guidesEqual([guide], [])).toBe(false);
   });
 });

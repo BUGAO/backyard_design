@@ -1,0 +1,56 @@
+/* 阶段 2 吸附与标注（工具条「吸附」开关 / 拖动尺寸标注）样式。所有者：F3 吸附标注 agent。 */
+
+/* —— 「吸附」开关：与视角工具条同一行、同一种胶囊外观；aria-pressed 决定按下态 —— */
+.scene-snap-toggle {
+  align-items: center;
+  background: rgba(255, 254, 251, 0.92);
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  box-shadow: var(--shadow-md);
+  color: var(--muted);
+  display: inline-flex;
+  font-size: 13px;
+  font-weight: 600;
+  gap: 5px;
+  min-height: 40px;
+  padding: 4px 12px;
+  white-space: nowrap;
+}
+
+.scene-snap-toggle:hover {
+  color: var(--primary-deep);
+  filter: none;
+}
+
+.scene-snap-toggle.active,
+.scene-snap-toggle[aria-pressed="true"] {
+  background: var(--primary);
+  border-color: var(--primary);
+  color: #fff;
+}
+
+/* —— 拖动尺寸标注：drei Html 的 DOM 盖在 canvas 上，必须不拦截指针 —— */
+.drag-dimension-wrap {
+  pointer-events: none;
+}
+
+.drag-dimension {
+  background: rgba(34, 48, 31, 0.86);
+  border-radius: 8px;
+  color: #fff;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.25;
+  padding: 4px 8px;
+  pointer-events: none;
+  text-align: center;
+  transform: translateY(-22px);
+  user-select: none;
+  white-space: nowrap;
+}
+
+.drag-dimension small {
+  color: rgba(255, 255, 255, 0.72);
+  display: block;
+  font-size: 10.5px;
+}

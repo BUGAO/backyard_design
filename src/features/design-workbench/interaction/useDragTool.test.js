@@ -5,6 +5,7 @@ import { createBuiltinTemplate, createDefaultState } from "../fixtures.js";
 import { withNormalizedState } from "../geometry.js";
 import { CANVAS_RECT, clientOf, orbitCamera } from "./cameras.testkit.js";
 import { resetCursorLayers } from "./cursor.js";
+import { handleTopY } from "./handleMath.js";
 import { interactionStore, resetInteraction } from "./interactionStore.js";
 import { shouldIgnorePointerMissed, useDragTool } from "./useDragTool.js";
 
@@ -21,7 +22,7 @@ function pointerEvent(type, init = {}) {
   return event;
 }
 
-function setup({ bridgeControls } = {}) {
+function setup({ bridgeControls, snapper } = {}) {
   // 正面视角：画面顶边在地平线以上，方便构造「射线朝天」的移动
   const camera = orbitCamera(template, "front");
   const canvas = document.createElement("canvas");
@@ -41,6 +42,7 @@ function setup({ bridgeControls } = {}) {
   const callbacks = {
     onMovePlant: vi.fn(),
     onMoveTemplateItem: vi.fn(),
+    onResizeTemplateItem: vi.fn(),
     onSelect: vi.fn(),
     onDragStart: vi.fn(),
     onDragEnd: vi.fn(),
@@ -54,6 +56,7 @@ function setup({ bridgeControls } = {}) {
       stateRef: { current: state },
       plantsById,
       sceneElementRef: { current: canvas },
+      snapper,
       ...callbacks
     })
   );
@@ -334,5 +337,226 @@ describe("useDragTool", () => {
     });
     expect(controlsRef.current.enabled).toBe(true);
     expect(bridgeControls.enabled).toBe(true);
+  });
+});
+
+describe("useDragTool：手柄缩放 / 旋转与吸附接缝", () => {
+  const bed = template.plantableAreas[0]; // 西侧向阳花床 (−3.9, −0.55) 3.4 × 1.9，在台地上
+  const bedY = handleTopY(template, "area", bed);
+  const eastHandle = { kind: "handle", itemKind: "area", id: bed.id, handle: "e" };
+  const east = [bed.x + bed.width / 2, bedY, bed.z];
+  const platform = template.structures.find((structure) => structure.kind === "platform");
+  const platformY = handleTopY(template, "structure", platform);
+  const altKey = (type, altKey) => new KeyboardEvent(type, { key: "Alt", altKey, bubbles: true, cancelable: true });
+
+  test("手柄会话：不选中、onDragStart 一次、每帧 onResizeTemplateItem（对边固定）、朝天粘住、松手同步落地并 onDragEnd；不碰移动回调", () => {
+    const { tool, controlsRef, tick, callbacks, at, downEvent } = setup();
+    const event = downEvent(east);
+    let began;
+    act(() => {
+      began = tool.beginDrag(event, eastHandle);
+    });
+    expect(began).toBe(true);
+    expect(event.stopPropagation).toHaveBeenCalled();
+    expect(controlsRef.current.enabled).toBe(false);
+    expect(callbacks.onSelect).not.toHaveBeenCalled();
+    expect(callbacks.onDragStart).toHaveBeenCalledTimes(1);
+    expect(callbacks.onDragStart).toHaveBeenCalledWith(eastHandle, { mode: "pointer" });
+    expect(callbacks.setDragging).toHaveBeenCalledWith(eastHandle);
+    expect(interactionStore.getState().drag).toMatchObject({ mode: "pointer", pointerId: 7, target: eastHandle, handle: "e" });
+    expect(interactionStore.getState().drag.last.y).toBeCloseTo(bedY, 9);
+    expect(document.body.style.cursor).toBe("ew-resize");
+
+    // 向东 1 m：宽 +1、中心东移 0.5（西边不动），只出 width 补丁
+    act(() => {
+      window.dispatchEvent(pointerEvent("pointermove", at([east[0] + 1, bedY, bed.z])));
+      tick();
+    });
+    expect(callbacks.onResizeTemplateItem).toHaveBeenCalledTimes(1);
+    const [kind, id, patch] = callbacks.onResizeTemplateItem.mock.calls[0];
+    expect(kind).toBe("area");
+    expect(id).toBe(bed.id);
+    expect(patch.width).toBeCloseTo(4.4, 9);
+    expect(patch.x).toBeCloseTo(-3.4, 9);
+    expect(patch.z).toBeCloseTo(bed.z, 9);
+    expect(patch).not.toHaveProperty("depth");
+    expect(interactionStore.getState().drag.last.x).toBeCloseTo(east[0] + 1, 6);
+    expect(callbacks.onMoveTemplateItem).not.toHaveBeenCalled();
+    expect(callbacks.onMovePlant).not.toHaveBeenCalled();
+
+    // 射线朝天：粘住，不分发
+    act(() => {
+      window.dispatchEvent(pointerEvent("pointermove", { clientX: 700, clientY: 0 }));
+      tick();
+    });
+    expect(callbacks.onResizeTemplateItem).toHaveBeenCalledTimes(1);
+
+    // 松手：未落地的最后一步同步 flush，再恢复一切
+    const final = at([east[0] - 0.5, bedY, bed.z]);
+    act(() => {
+      window.dispatchEvent(pointerEvent("pointermove", final));
+      window.dispatchEvent(pointerEvent("pointerup", final));
+    });
+    expect(callbacks.onResizeTemplateItem).toHaveBeenCalledTimes(2);
+    expect(callbacks.onResizeTemplateItem.mock.calls[1][2].width).toBeCloseTo(2.9, 9);
+    expect(callbacks.onDragEnd).toHaveBeenCalledWith(eastHandle, { cancelled: false, mode: "pointer" });
+    expect(controlsRef.current.enabled).toBe(true);
+    expect(interactionStore.getState().drag).toBeNull();
+    expect(callbacks.setDragging).toHaveBeenLastCalledWith(null);
+    expect(document.body.style.cursor).toBe("");
+    expect(shouldIgnorePointerMissed()).toBe(true);
+  });
+
+  test("旋转手柄：光标 grabbing，角度按指针方位；Escape 取消后不再变更", () => {
+    const target = { kind: "handle", itemKind: "structure", id: platform.id, handle: "rotate" };
+    const { tool, tick, callbacks, at, downEvent } = setup();
+    act(() => {
+      tool.beginDrag(downEvent([platform.x, platformY, platform.z - platform.depth / 2 - 0.6]), target);
+    });
+    expect(document.body.style.cursor).toBe("grabbing");
+    expect(interactionStore.getState().drag).toMatchObject({ handle: "rotate" });
+    act(() => {
+      window.dispatchEvent(pointerEvent("pointermove", at([platform.x + 2, platformY, platform.z])));
+      tick();
+    });
+    expect(callbacks.onResizeTemplateItem).toHaveBeenLastCalledWith("structure", platform.id, { rotationDeg: 90 });
+    act(() => {
+      window.dispatchEvent(pointerEvent("pointermove", at([platform.x, platformY, platform.z + 2])));
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+    });
+    expect(callbacks.onResizeTemplateItem).toHaveBeenCalledTimes(1);
+    expect(callbacks.onDragEnd).toHaveBeenCalledWith(target, { cancelled: true, mode: "pointer" });
+    expect(interactionStore.getState().drag).toBeNull();
+    expect(document.body.style.cursor).toBe("");
+  });
+
+  test("找不到手柄对应的模板项：不开始、不关 controls、不开批次", () => {
+    const { tool, controlsRef, callbacks, downEvent } = setup();
+    expect(tool.beginDrag(downEvent(east), { kind: "handle", itemKind: "area", id: "missing", handle: "e" })).toBe(false);
+    expect(controlsRef.current.enabled).toBe(true);
+    expect(callbacks.onDragStart).not.toHaveBeenCalled();
+    expect(interactionStore.getState().drag).toBeNull();
+  });
+
+  test("snapper 接缝：移动走 move(target, point, modifiers) 并采用返回值；Alt 按下 / 松开各重解一次；finish 调 end 一次", () => {
+    const snapper = {
+      move: vi.fn((target, point) => ({ x: point.x + 0.07, z: point.z })),
+      edge: vi.fn((target, axis, value) => value),
+      size: vi.fn((value) => value),
+      angle: vi.fn((deg) => deg),
+      end: vi.fn()
+    };
+    const { tool, tick, callbacks, at, downEvent } = setup({ snapper });
+    const target = { kind: "plant", id: "hydrangea", index: 0, scope: "single" };
+    act(() => {
+      tool.beginDrag(downEvent([specimen0.x, terrace.elevation, specimen0.z]), target);
+    });
+    act(() => {
+      window.dispatchEvent(pointerEvent("pointermove", at([2, 0, 3])));
+      tick();
+    });
+    expect(snapper.move).toHaveBeenCalledTimes(1);
+    const [moveTarget, movePoint, modifiers] = snapper.move.mock.calls[0];
+    expect(moveTarget).toBe(target);
+    expect(movePoint.x).toBeCloseTo(2, 2);
+    expect(movePoint.z).toBeCloseTo(3, 2);
+    expect(modifiers).toEqual({ alt: false, shift: false, meta: false });
+    expect(callbacks.onMovePlant).toHaveBeenCalledTimes(1);
+    expect(callbacks.onMovePlant.mock.calls[0][1]).toBeCloseTo(2.07, 2);
+    expect(callbacks.onMovePlant.mock.calls[0][2]).toBeCloseTo(3, 2);
+
+    // Alt 按下：指针不动也重解一次，modifiers.alt = true；同状态的重复键不重解；松开再重解一次
+    act(() => {
+      window.dispatchEvent(altKey("keydown", true));
+      tick();
+    });
+    expect(snapper.move).toHaveBeenCalledTimes(2);
+    expect(snapper.move.mock.calls[1][2]).toEqual({ alt: true, shift: false, meta: false });
+    expect(callbacks.onMovePlant).toHaveBeenCalledTimes(2);
+    act(() => {
+      window.dispatchEvent(altKey("keydown", true));
+      tick();
+    });
+    expect(snapper.move).toHaveBeenCalledTimes(2);
+    act(() => {
+      window.dispatchEvent(altKey("keyup", false));
+      tick();
+    });
+    expect(snapper.move).toHaveBeenCalledTimes(3);
+    expect(snapper.move.mock.calls[2][2].alt).toBe(false);
+
+    // 指针事件自带修饰键
+    act(() => {
+      window.dispatchEvent(pointerEvent("pointermove", { ...at([2, 0, 3]), shiftKey: true }));
+      tick();
+    });
+    expect(snapper.move.mock.calls[3][2]).toEqual({ alt: false, shift: true, meta: false });
+    expect(snapper.end).not.toHaveBeenCalled();
+    act(() => window.dispatchEvent(pointerEvent("pointerup", at([2, 0, 3]))));
+    expect(snapper.end).toHaveBeenCalledTimes(1);
+    expect(callbacks.onDragEnd).toHaveBeenCalledTimes(1);
+
+    // move 返回无效值 → 原样使用
+    snapper.move.mockImplementation(() => null);
+    act(() => {
+      tool.beginDrag(downEvent([specimen0.x, terrace.elevation, specimen0.z]), target);
+    });
+    act(() => {
+      window.dispatchEvent(pointerEvent("pointermove", at([2, 0, 3])));
+      tick();
+    });
+    expect(callbacks.onMovePlant.mock.calls.at(-1)[1]).toBeCloseTo(2, 2);
+    act(() => window.dispatchEvent(pointerEvent("pointerup", at([2, 0, 3]))));
+    expect(snapper.end).toHaveBeenCalledTimes(2);
+  });
+
+  test("手柄 + snapper：运动边走 edge(target, axis, value, modifiers)，返回值原样进补丁，Alt 重解；旋转走 angle；不调 move", () => {
+    const snapper = {
+      move: vi.fn(),
+      edge: vi.fn((target, axis, value) => value + 0.05),
+      size: vi.fn((value) => value),
+      angle: vi.fn(() => 45),
+      end: vi.fn()
+    };
+    const { tool, tick, callbacks, at, downEvent } = setup({ snapper });
+    act(() => {
+      tool.beginDrag(downEvent(east), eastHandle);
+    });
+    act(() => {
+      window.dispatchEvent(pointerEvent("pointermove", at([east[0] + 1, bedY, bed.z])));
+      tick();
+    });
+    expect(snapper.move).not.toHaveBeenCalled();
+    expect(snapper.edge).toHaveBeenCalledTimes(1);
+    const [edgeTarget, axis, value, modifiers] = snapper.edge.mock.calls[0];
+    expect(edgeTarget).toBe(eastHandle);
+    expect(axis).toBe("x");
+    expect(value).toBeCloseTo(-1.2, 6);
+    expect(modifiers).toEqual({ alt: false, shift: false, meta: false });
+    const patch = callbacks.onResizeTemplateItem.mock.calls[0][2];
+    expect(patch.width).toBeCloseTo(4.45, 9);
+    expect(patch.x).toBeCloseTo(-3.375, 9);
+    act(() => {
+      window.dispatchEvent(altKey("keydown", true));
+      tick();
+    });
+    expect(snapper.edge).toHaveBeenCalledTimes(2);
+    expect(snapper.edge.mock.calls[1][3]).toEqual({ alt: true, shift: false, meta: false });
+    expect(callbacks.onResizeTemplateItem).toHaveBeenCalledTimes(2);
+    act(() => window.dispatchEvent(pointerEvent("pointerup", at([east[0] + 1, bedY, bed.z]))));
+    expect(snapper.end).toHaveBeenCalledTimes(1);
+
+    const rotateTarget = { kind: "handle", itemKind: "structure", id: platform.id, handle: "rotate" };
+    act(() => {
+      tool.beginDrag(downEvent([platform.x, platformY, platform.z - platform.depth / 2 - 0.6]), rotateTarget);
+    });
+    act(() => {
+      window.dispatchEvent(pointerEvent("pointermove", at([platform.x + 2, platformY, platform.z])));
+      tick();
+    });
+    expect(snapper.angle).toHaveBeenCalledWith(expect.closeTo(90, 6), { alt: false, shift: false, meta: false });
+    expect(callbacks.onResizeTemplateItem).toHaveBeenLastCalledWith("structure", platform.id, { rotationDeg: 45 });
+    act(() => window.dispatchEvent(pointerEvent("pointerup", at([platform.x + 2, platformY, platform.z]))));
+    expect(snapper.end).toHaveBeenCalledTimes(2);
   });
 });

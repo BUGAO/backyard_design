@@ -4,6 +4,7 @@ import { groundHitFromClient, rayFromClient } from "./cameraRay.js";
 import { clearCursor, setCursor } from "./cursor.js";
 import { applyGrabOffset, computeGrabOffset, dragTargetBaseY, dragTargetCenter, roundTo } from "./dragMath.js";
 import { cancelFrame, requestFrame } from "./frame.js";
+import { beginHandleDrag, findHandleTarget, handleTopY, rayPlaneY, resizeCursorFor, resizeFromPointer } from "./handleMath.js";
 import { interactionStore } from "./interactionStore.js";
 import { groundHitAlongRay } from "./pointerToGround.js";
 
@@ -15,11 +16,25 @@ import { groundHitAlongRay } from "./pointerToGround.js";
 //   pointer  按住已有对象拖动（beginDrag）
 //   attach   点击库按钮添加后吸附在指针上跟随，画布内点击落下、画布外按下原地落下、Esc 取消（beginAttach）
 //
+// 目标种类：
+//   { kind: "plant", id, index, scope }、{ kind: "structure" | "area" | "exclusion" | "terrace" | "surface", id }
+//     —— 移动：地形射线 + 抓取偏移 → onMovePlant / onMoveTemplateItem
+//   { kind: "handle", itemKind, id, handle }
+//     —— 缩放 / 旋转（TransformHandles 的手柄按下）：不调用 onSelect（项已选中），指针与手柄所在水平面
+//        （handleTopY）求交而不是地形求解，每帧 resizeFromPointer(按下快照, 交点) → onResizeTemplateItem(kind, id, patch)
+//
+// 修饰键：session.modifiers = { alt, shift, meta } 随指针 / 键盘事件更新；变化时用最近一次指针位置重新求解，
+// 所以按住 Alt 临时反转吸附不用挪动指针就生效。
+// 吸附接缝（F3 的 snapper，可选）：opts().snapper = { move(target, point, modifiers) → { x, z },
+//   edge(target, axis, value, modifiers) → value, size(value, modifiers) → value, angle(deg, modifiers) → deg, end() }；
+//   没有 snapper 时行为与之前逐字一致。
+//
 // 回调：onDragStart(target, { mode })（仅 pointer 模式；attach 的批次由调用方在 beginAttach 前开启）、
 //      onDragEnd(target, { cancelled, mode })（两种模式都会调用）。
 
 export const DRAG_MOVE_THRESHOLD_PX = 3;
 const CURSOR_OWNER = "drag-tool";
+const NO_MODIFIERS = Object.freeze({ alt: false, shift: false, meta: false });
 
 // —— onPointerMissed 守卫 ——
 // 拖动超过阈值或 attach 落下后，紧随 pointerup 的 click 不算「点空」，否则会把刚拖完的对象取消选中。
@@ -59,6 +74,21 @@ export function useLatestRef(value) {
   return ref;
 }
 
+// 修饰键快照：r3f 事件把原生属性展开在自身上，nativeEvent 兜底；meta 同时覆盖 ⌘ 与 Ctrl。
+export function modifiersOf(event) {
+  const native = event?.nativeEvent;
+  const read = (key) => Boolean(event?.[key] ?? native?.[key]);
+  return { alt: read("altKey"), shift: read("shiftKey"), meta: read("metaKey") || read("ctrlKey") };
+}
+
+function sameModifiers(a, b) {
+  return a.alt === b.alt && a.shift === b.shift && a.meta === b.meta;
+}
+
+function clientPointOf(event) {
+  return Number.isFinite(event?.clientX) && Number.isFinite(event?.clientY) ? { x: event.clientX, y: event.clientY } : null;
+}
+
 export function useDragTool(options) {
   const optionsRef = useLatestRef(options);
   const sessionRef = useRef(null);
@@ -93,12 +123,37 @@ export function useDragTool(options) {
       const session = sessionRef.current;
       if (!session) return;
       const { target } = session;
+      const snapper = opts().snapper;
+      if (target.kind === "handle") {
+        const patch = resizeFromPointer(
+          session.handleState,
+          next,
+          snapper
+            ? {
+                snapEdge: (axis, value) => snapper.edge?.(target, axis, value, session.modifiers),
+                snapSize: (value) => snapper.size?.(value, session.modifiers),
+                snapAngle: (deg) => snapper.angle?.(deg, session.modifiers)
+              }
+            : undefined
+        );
+        if (patch) opts().onResizeTemplateItem?.(target.itemKind, target.id, patch);
+        return;
+      }
+      // 移动：吸附接缝给出吸附后的中心；没有 snapper 或返回无效值时原样使用。
+      const snapped = snapper?.move?.(target, next, session.modifiers);
+      const point = snapped && Number.isFinite(snapped.x) && Number.isFinite(snapped.z) ? { x: snapped.x, z: snapped.z, y: next.y } : next;
       if (target.kind === "plant") {
         const moveOptions = target.scope === "cluster" ? { moveSpecimens: true } : { specimenIndex: target.index };
-        opts().onMovePlant?.(target.id, next.x, next.z, moveOptions);
+        opts().onMovePlant?.(target.id, point.x, point.z, moveOptions);
       } else {
-        opts().onMoveTemplateItem?.(target.kind, target.id, roundTo(next.x), roundTo(next.z));
+        opts().onMoveTemplateItem?.(target.kind, target.id, roundTo(point.x), roundTo(point.z));
       }
+    }
+
+    // 手柄会话：指针射线 ∩ 手柄所在水平面（不走地形求解，跨台地不会不连续）。
+    function handlePlaneHit(session, clientX, clientY) {
+      const ray = rayFromClient(opts().bridgeRef?.current, clientX, clientY);
+      return ray ? rayPlaneY(ray.origin, ray.direction, session.handleState.y) : null;
     }
 
     function flush() {
@@ -108,22 +163,25 @@ export function useDragTool(options) {
       const pending = session.pending;
       if (!pending) return;
       session.pending = null;
-      const hit = groundHitFromClient(opts().bridgeRef?.current, opts().templateRef?.current, pending.clientX, pending.clientY, {
-        excludeTerraceId: session.excludeTerraceId,
-        grabHeight: session.grabHeight
-      });
+      const hit = session.handleState
+        ? handlePlaneHit(session, pending.clientX, pending.clientY)
+        : groundHitFromClient(opts().bridgeRef?.current, opts().templateRef?.current, pending.clientX, pending.clientY, {
+            excludeTerraceId: session.excludeTerraceId,
+            grabHeight: session.grabHeight
+          });
       // 无命中（射线朝天 / 近水平）：粘住上一有效点，不飞到边界。
       if (!hit) return;
       session.last = { x: hit.x, z: hit.z, y: hit.y };
       const drag = interactionStore.getState().drag;
       if (drag) interactionStore.setState({ drag: { ...drag, last: session.last } });
-      dispatch(applyGrabOffset(hit, session.offset));
+      dispatch(session.handleState ? session.last : applyGrabOffset(hit, session.offset));
     }
 
     function schedule(clientX, clientY) {
       const session = sessionRef.current;
       if (!session) return;
       session.pending = { clientX, clientY };
+      session.lastClient = { x: clientX, y: clientY };
       if (session.raf) return;
       // -1 = 正在申请帧；若 rAF 同步回调（测试桩）flush 已把它清零，就不要再记录句柄。
       session.raf = -1;
@@ -135,6 +193,15 @@ export function useDragTool(options) {
       const dx = (event.clientX ?? 0) - session.startX;
       const dy = (event.clientY ?? 0) - session.startY;
       session.movedPx = Math.max(session.movedPx, Math.hypot(dx, dy));
+    }
+
+    // 修饰键变化 → 记录，并用最近一次指针位置重新求解（Alt 反转吸附不用挪指针就生效）。返回是否变化。
+    function syncModifiers(session, event) {
+      const next = modifiersOf(event);
+      if (sameModifiers(session.modifiers, next)) return false;
+      session.modifiers = next;
+      if (session.lastClient) schedule(session.lastClient.x, session.lastClient.y);
+      return true;
     }
 
     function finish({ cancelled }) {
@@ -151,6 +218,7 @@ export function useDragTool(options) {
       session.removeListeners?.();
       setControlsEnabled(true);
       interactionStore.setState({ drag: null });
+      opts().snapper?.end?.();
       clearCursor("drag", CURSOR_OWNER);
       opts().setDragging?.(null);
       if (session.mode === "attach" || session.movedPx > DRAG_MOVE_THRESHOLD_PX) armPointerMissedGuard();
@@ -168,12 +236,22 @@ export function useDragTool(options) {
     }
 
     function start(config) {
-      const session = { ...config, movedPx: 0, pending: null, raf: 0, press: null, removeListeners: null };
+      const session = {
+        ...config,
+        modifiers: config.modifiers || { ...NO_MODIFIERS },
+        lastClient: config.lastClient || null,
+        movedPx: 0,
+        pending: null,
+        raf: 0,
+        press: null,
+        removeListeners: null
+      };
       sessionRef.current = session;
 
       const onMove = (event) => {
         if (session.pointerId != null && event.pointerId !== session.pointerId) return;
         trackMovement(session, event);
+        session.modifiers = modifiersOf(event);
         if (session.mode === "attach" && !isCanvasTarget(event)) return;
         schedule(event.clientX, event.clientY);
       };
@@ -198,11 +276,20 @@ export function useDragTool(options) {
       };
       const onBlur = () => finish({ cancelled: false });
       const onKeyDown = (event) => {
-        if (event.key !== "Escape") return;
-        event.preventDefault();
-        event.stopPropagation();
-        event.stopImmediatePropagation?.();
-        finish({ cancelled: true });
+        if (event.key === "Escape") {
+          event.preventDefault();
+          event.stopPropagation();
+          event.stopImmediatePropagation?.();
+          finish({ cancelled: true });
+          return;
+        }
+        // 拖拽中的 Alt 只用来反转吸附：阻止浏览器把它当成菜单栏快捷键。
+        if (event.key === "Alt") event.preventDefault?.();
+        syncModifiers(session, event);
+      };
+      const onKeyUp = (event) => {
+        if (event.key === "Alt") event.preventDefault?.();
+        syncModifiers(session, event);
       };
       // attach 模式：画布内按下 → 记录并吞掉（r3f 基座的取消选中 / OrbitControls 都看不到）；
       // 画布外按下 → 原地放下，事件照常传递给面板按钮。
@@ -222,6 +309,7 @@ export function useDragTool(options) {
       window.addEventListener("pointercancel", onCancel);
       window.addEventListener("blur", onBlur);
       window.addEventListener("keydown", onKeyDown, true);
+      window.addEventListener("keyup", onKeyUp, true);
       if (session.mode === "attach") window.addEventListener("pointerdown", onDown, true);
       session.removeListeners = () => {
         window.removeEventListener("pointermove", onMove);
@@ -229,6 +317,7 @@ export function useDragTool(options) {
         window.removeEventListener("pointercancel", onCancel);
         window.removeEventListener("blur", onBlur);
         window.removeEventListener("keydown", onKeyDown, true);
+        window.removeEventListener("keyup", onKeyUp, true);
         window.removeEventListener("pointerdown", onDown, true);
       };
 
@@ -239,12 +328,54 @@ export function useDragTool(options) {
           offset: session.offset,
           grabHeight: session.grabHeight,
           last: session.last,
-          pointerId: session.pointerId
+          pointerId: session.pointerId,
+          ...(session.handleState ? { handle: session.target.handle } : {})
         }
       });
       opts().setDragging?.(session.target);
-      setCursor("drag", "grabbing", CURSOR_OWNER);
+      setCursor("drag", session.cursor || "grabbing", CURSOR_OWNER);
       if (session.mode === "pointer") opts().onDragStart?.(session.target, { mode: "pointer" });
+    }
+
+    // 指针射线（相机桥缺席时退回 r3f 事件里的共享射线，必须拷贝）。
+    function pressRay(event) {
+      const ray = rayFromClient(opts().bridgeRef?.current, event?.clientX, event?.clientY);
+      if (ray) return ray;
+      if (event?.ray?.origin && event?.ray?.direction) {
+        const { origin, direction } = event.ray;
+        return { origin: [origin.x, origin.y, origin.z], direction: [direction.x, direction.y, direction.z] };
+      }
+      return null;
+    }
+
+    // 手柄按下：项已选中（手柄只为选中项渲染），不调 onSelect；按下点取射线与手柄水平面的交点
+    //（与后续每帧同一路径，第一帧不会跳），缺省用 r3f 的 event.point。
+    function beginHandle(event, target) {
+      const template = opts().templateRef?.current;
+      const item = findHandleTarget(template, target.itemKind, target.id);
+      if (!item) return false;
+      const y = handleTopY(template, target.itemKind, item);
+      const ray = pressRay(event);
+      let hit0 = ray ? rayPlaneY(ray.origin, ray.direction, y) : null;
+      if (!hit0 && event?.point) hit0 = { x: event.point.x, z: event.point.z, y };
+      const handleState = beginHandleDrag({ item, kind: target.itemKind, handle: target.handle, hit: hit0, y });
+      setControlsEnabled(false);
+      start({
+        target,
+        mode: "pointer",
+        pointerId: Number.isFinite(event?.pointerId) ? event.pointerId : null,
+        offset: { dx: 0, dz: 0 },
+        grabHeight: 0,
+        excludeTerraceId: undefined,
+        last: { x: handleState.press.x, z: handleState.press.z, y },
+        startX: event?.clientX ?? 0,
+        startY: event?.clientY ?? 0,
+        modifiers: modifiersOf(event),
+        lastClient: clientPointOf(event),
+        handleState,
+        cursor: target.handle === "rotate" ? "grabbing" : resizeCursorFor(target.handle, item.rotationDeg)
+      });
+      return true;
     }
 
     // r3f onPointerDown → 选中并开始拖拽。返回是否真的开始了。
@@ -257,6 +388,7 @@ export function useDragTool(options) {
       }
       if (event?.button != null && event.button !== 0) return false;
       event?.stopPropagation?.();
+      if (target.kind === "handle") return beginHandle(event, target);
       setControlsEnabled(false);
 
       const template = opts().templateRef?.current;
@@ -267,12 +399,7 @@ export function useDragTool(options) {
       const pointY = event?.point?.y;
       const grabHeight = Number.isFinite(pointY) ? Math.max(pointY - baseY, 0) : 0;
 
-      let ray = rayFromClient(opts().bridgeRef?.current, event?.clientX, event?.clientY);
-      if (!ray && event?.ray?.origin && event?.ray?.direction) {
-        // event.ray 是 r3f 共享的引用，必须拷贝
-        const { origin, direction } = event.ray;
-        ray = { origin: [origin.x, origin.y, origin.z], direction: [direction.x, direction.y, direction.z] };
-      }
+      const ray = pressRay(event);
       let hit0 = ray ? groundHitAlongRay(template, ray.origin, ray.direction, { excludeTerraceId, grabHeight }) : null;
       if (!hit0 && event?.point) hit0 = { x: event.point.x, z: event.point.z, y: event.point.y };
       const offset = center && hit0 ? computeGrabOffset(center, hit0) : { dx: 0, dz: 0 };
@@ -292,7 +419,9 @@ export function useDragTool(options) {
         excludeTerraceId,
         last: hit0 ? { x: hit0.x, z: hit0.z, y: hit0.y } : null,
         startX: event?.clientX ?? 0,
-        startY: event?.clientY ?? 0
+        startY: event?.clientY ?? 0,
+        modifiers: modifiersOf(event),
+        lastClient: clientPointOf(event)
       });
       return true;
     }

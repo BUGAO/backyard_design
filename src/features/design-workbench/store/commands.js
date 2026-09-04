@@ -1,11 +1,13 @@
 import {
   clampPlantPosition,
-  defaultDropPoint,
+  clampTemplateItemPosition,
   findTemplateItem,
+  nextDropPoint,
+  nextTemplateDropPoint,
   normalizePlantSpecimens,
   plantCenter,
   resolveSpecimenPositions,
-  templateBounds
+  roundTo
 } from "../geometry.js";
 import { structureKindLabel } from "../labels.js";
 
@@ -28,6 +30,16 @@ export const STRUCTURE_DEFAULTS = {
   tree: { width: 2.4, depth: 2.4, height: 2.8 }
 };
 
+// 台地 / 种植床 / 禁植区的默认体量（添加命令与拖入幽灵共用）。
+export const TEMPLATE_ITEM_DEFAULTS = {
+  terrace: { width: 4, depth: 2.5, elevation: 0.5 },
+  bed: { width: 2.4, depth: 1.4 },
+  exclusion: { circle: { radius: 0.8 }, rectangle: { width: 1.6, depth: 1.0 } }
+};
+
+// 模板项没有显式落点时的起始锚点：台地默认放在上层（z−），其余放园心。
+const TEMPLATE_ITEM_ANCHORS = { terrace: { x: 0, z: -1.5 }, default: { x: 0, z: 0 } };
+
 export function defaultColorFor(profile) {
   if (profile.displayColor) return profile.displayColor;
   const byType = {
@@ -44,9 +56,24 @@ export function defaultColorFor(profile) {
 }
 
 // 可选落点：只有形如 { x, z } 的有限坐标才生效，其他参数（如点击事件）一律忽略，
-// 走原来的默认落点。阶段 1 拖入源 agent 用它把库中对象放到指针处。
+// 走默认落点。拖入画布 / 点击库按钮都经这里：显式落点来自指针处的地面命中，
+// 缺省落点由 nextDropPoint / nextTemplateDropPoint 螺旋外推，新对象不再叠在同一点。
 export function dropPointOr(at, fallback) {
   return at && Number.isFinite(at.x) && Number.isFinite(at.z) ? { x: at.x, z: at.z } : fallback;
+}
+
+// 植物簇中心：显式落点或 nextDropPoint，再按花园边界夹紧（0.01 取整）。
+function plantDropPoint(template, state, profile, at) {
+  const point = dropPointOr(at, nextDropPoint(template, state, profile));
+  return clampPlantPosition(template, point.x, point.z);
+}
+
+// 模板项落点：显式落点或按种类锚点螺旋外推，夹紧到边界（±0.2m）并按 0.05 取整。
+function templateDropPoint(template, kind, footprint, at) {
+  const anchor = TEMPLATE_ITEM_ANCHORS[kind] || TEMPLATE_ITEM_ANCHORS.default;
+  const point = dropPointOr(at, nextTemplateDropPoint(template, anchor, footprint));
+  const clamped = clampTemplateItemPosition(template, point.x, point.z);
+  return { x: roundTo(clamped.x), z: roundTo(clamped.z) };
 }
 
 // 模板项的显示名（历史标签与状态栏用）。
@@ -136,7 +163,7 @@ export function removeSpecimenCommand(doc, ctx, plantId, index) {
 
 export function addPlantCommand(doc, { template }, profile, at) {
   const current = doc.state;
-  const drop = dropPointOr(at, defaultDropPoint(template));
+  const drop = plantDropPoint(template, current, profile, at);
   const selectionSeed = {
     plantId: profile.id,
     zoneId: "",
@@ -154,7 +181,7 @@ export function addPlantCommand(doc, { template }, profile, at) {
 
 export function addCustomPlantCommand(doc, { template }, custom, at) {
   const current = doc.state;
-  const drop = dropPointOr(at, defaultDropPoint(template));
+  const drop = plantDropPoint(template, current, custom, at);
   const selectionSeed = {
     plantId: custom.id,
     zoneId: "",
@@ -182,14 +209,12 @@ export function editTemplateCommand(doc, { template }, mutate) {
 }
 
 export function moveTemplateItemCommand(doc, ctx, kind, id, x, z) {
-  const bounds = templateBounds(ctx.template);
-  const clampedX = Math.min(bounds.maxX + 0.2, Math.max(bounds.minX - 0.2, x));
-  const clampedZ = Math.min(bounds.maxZ + 0.2, Math.max(bounds.minZ - 0.2, z));
+  const clamped = clampTemplateItemPosition(ctx.template, x, z);
   return editTemplateCommand(doc, ctx, (next) => {
     const item = findTemplateItem(next, kind, id);
     if (item) {
-      item.x = clampedX;
-      item.z = clampedZ;
+      item.x = clamped.x;
+      item.z = clamped.z;
     }
   });
 }
@@ -237,37 +262,40 @@ export function updateZoneCommand(doc, ctx, zoneId, patch) {
 
 // id 在命令外生成（Date.now()），redo 恢复的是同一份快照，id 不变。
 export function addBedCommand(doc, ctx, id, at) {
-  const drop = dropPointOr(at, { x: 0, z: 0 });
+  const size = TEMPLATE_ITEM_DEFAULTS.bed;
+  const drop = templateDropPoint(ctx.template, "bed", size, at);
   return editTemplateCommand(doc, ctx, (next) => {
     next.plantableAreas = next.plantableAreas || [];
     next.zones = next.zones || [];
-    next.plantableAreas.push({ id, zoneId: id, name: `种植床 ${next.plantableAreas.length + 1}`, shape: "rectangle", x: drop.x, z: drop.z, width: 2.4, depth: 1.4 });
+    next.plantableAreas.push({ id, zoneId: id, name: `种植床 ${next.plantableAreas.length + 1}`, shape: "rectangle", x: drop.x, z: drop.z, ...size });
     next.zones.push({ id, name: `种植床 ${next.plantableAreas.length}`, light: "full-sun", water: "medium", ph: "neutral", constraints: [] });
   });
 }
 
 export function addExclusionCommand(doc, ctx, id, shape, at) {
-  const drop = dropPointOr(at, { x: 0, z: 0 });
+  const size = shape === "circle" ? TEMPLATE_ITEM_DEFAULTS.exclusion.circle : TEMPLATE_ITEM_DEFAULTS.exclusion.rectangle;
+  const drop = templateDropPoint(ctx.template, "exclusion", size, at);
   return editTemplateCommand(doc, ctx, (next) => {
     next.exclusionAreas = next.exclusionAreas || [];
-    const base = { id, name: shape === "circle" ? "禁植圆区（如树根）" : "禁植区（如小径）", shape, x: drop.x, z: drop.z };
-    next.exclusionAreas.push(shape === "circle" ? { ...base, radius: 0.8 } : { ...base, width: 1.6, depth: 1.0 });
+    next.exclusionAreas.push({ id, name: shape === "circle" ? "禁植圆区（如树根）" : "禁植区（如小径）", shape, x: drop.x, z: drop.z, ...size });
   });
 }
 
 export function addTerraceCommand(doc, ctx, id, at) {
-  const drop = dropPointOr(at, { x: 0, z: -1.5 });
+  const size = TEMPLATE_ITEM_DEFAULTS.terrace;
+  const drop = templateDropPoint(ctx.template, "terrace", size, at);
   return editTemplateCommand(doc, ctx, (next) => {
     next.terraces = next.terraces || [];
-    next.terraces.push({ id, name: `台地 ${next.terraces.length + 1}`, x: drop.x, z: drop.z, width: 4, depth: 2.5, elevation: 0.5 });
+    next.terraces.push({ id, name: `台地 ${next.terraces.length + 1}`, x: drop.x, z: drop.z, ...size });
   });
 }
 
 export function addStructureCommand(doc, ctx, id, kind, at) {
-  const drop = dropPointOr(at, { x: 0, z: 0 });
+  const size = STRUCTURE_DEFAULTS[kind] || STRUCTURE_DEFAULTS.platform;
+  const drop = templateDropPoint(ctx.template, "structure", size, at);
   return editTemplateCommand(doc, ctx, (next) => {
     next.structures = next.structures || [];
-    next.structures.push({ id, kind, name: structureKindLabel(kind), x: drop.x, z: drop.z, ...STRUCTURE_DEFAULTS[kind] });
+    next.structures.push({ id, kind, name: structureKindLabel(kind), x: drop.x, z: drop.z, ...size });
   });
 }
 

@@ -26,6 +26,8 @@ import { VersionReview } from "./VersionReview.jsx";
 //   SEAM:selection-card-dock  左栏打开时选中卡停靠进左栏
 //   SEAM:drag-batch           GardenScene 的 onDragStart / onDragEnd ↔ store 的 beginBatch / endBatch / cancelBatch
 //                             （一次拖拽一条历史；Esc 取消拖拽回滚到批次起点）
+//   SEAM:drop-zone            从库拖入画布：GardenScene 的 onPlaceFromPalette ↔ editor.placeFromPalette；
+//                             点击库按钮走 attach 模式（editor 内部经 sceneApiRef.beginAttach 吸附到指针）
 export function Workbench({ api }) {
   const editor = useDesignEditor(api);
   // SEAM:shortcuts
@@ -98,16 +100,15 @@ export function Workbench({ api }) {
     deleteCurrentDesign,
     selectRule,
     onDragStart,
-    onDragEnd
+    onDragEnd,
+    placeFromPalette,
+    sceneApiRef,
+    bridgeRef
   } = editor;
   const [leftOpen, setLeftOpen] = useState(true);
   const [rightTab, setRightTab] = useState("score");
   const [rightOpen, setRightOpen] = useState(true);
   const captureRef = useRef(null);
-  // SEAM:drag-batch —— 场景 API（beginAttach / endDrag / groundHitFromClient…）与相机桥。阶段 4 的拖入源
-  // 通过 sceneApiRef.current.beginAttach(target) 进入吸附模式（先 beginBatch 再添加再吸附，落下时 endBatch）。
-  const sceneApiRef = useRef(null);
-  const bridgeRef = useRef(null);
   // SEAM:plan-layout —— 视角提升到这里：plan（俯视=正交平面）模式自动收起右栏（离开时恢复）、
   // 左栏变窄，并把各浮层量出的 insets 交给场景相机做"按自由矩形拟合"。
   const [view, setView] = useState("orbit");
@@ -168,6 +169,7 @@ export function Workbench({ api }) {
             onMoveTemplateItem={moveTemplateItem}
             onDragStart={onDragStart}
             onDragEnd={onDragEnd}
+            onPlaceFromPalette={placeFromPalette}
             sceneApiRef={sceneApiRef}
             bridgeRef={bridgeRef}
             captureRef={captureRef}

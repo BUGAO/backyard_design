@@ -1,5 +1,7 @@
 import { useState } from "react";
 
+import { specimenFootprint } from "../geometry.js";
+import { paletteDragProps } from "../interaction/paletteDrag.js";
 import {
   LIGHT_OPTIONS,
   MAINTENANCE_OPTIONS,
@@ -12,6 +14,7 @@ import {
 } from "../labels.js";
 
 // —— 植物面板（种植模式的左侧抽屉）：已选植物列表、植物库、自定义植物表单 ——
+// 植物库按钮：点击 → 添加后吸附到指针（attach 模式，Workbench 负责）；按钮内的 <span> 可直接拖到画布。
 
 export function PlantEditor({ state, plants, plantsById, selection, onSelectPlant, updatePlant, removePlant, addPlant, addCustomPlant }) {
   const [search, setSearch] = useState("");
@@ -86,11 +89,14 @@ export function PlantEditor({ state, plants, plantsById, selection, onSelectPlan
           ))}
         </select>
       </div>
+      <p className="summary-text">点击加入设计后对象会跟着指针走，在画布上点击落下（Esc 取消）；也可以直接拖到画布。</p>
       <div className="plant-palette" aria-label="植物库">
         {available.map((profile) => (
           <button type="button" key={profile.id} onClick={() => addPlant(profile)} aria-label={`添加${profile.commonName}`} title={`${profile.label} · ${lightLabel(profile.light)} · ${waterLabel(profile.water)} · ¥${profile.costLow}-${profile.costHigh}/株`}>
-            + {profile.commonName}
-            <small>{plantTypeLabel(profile.type)}</small>
+            <span className="palette-handle" {...paletteDragProps({ kind: "plant", plantId: profile.id }, specimenFootprint(profile))}>
+              + {profile.commonName}
+              <small>{plantTypeLabel(profile.type)}</small>
+            </span>
           </button>
         ))}
         {available.length === 0 ? <p className="summary-text">没有匹配的植物。</p> : null}

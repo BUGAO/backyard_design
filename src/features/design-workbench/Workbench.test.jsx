@@ -1,10 +1,11 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { createEvent, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, test, vi } from "vitest";
 
 import { Workbench } from "./Workbench.jsx";
 import { createBuiltinTemplate, createDefaultState } from "./fixtures.js";
 import { interactionStore, resetInteraction } from "./interaction/interactionStore.js";
+import { PALETTE_MIME, encodePalettePayload } from "./interaction/paletteDrag.js";
 
 function createApi(overrides = {}) {
   const state = createDefaultState();
@@ -577,5 +578,89 @@ describe("撤销 / 重做与快捷键", () => {
     await userEvent.click(undoButton);
     expect(nameInput).toHaveValue("南向后院（李子树 + 挡土墙）");
     expect(undoButton).toBeDisabled();
+  });
+});
+
+describe("从库拖入画布（SEAM:drop-zone）与不叠放的落点", () => {
+  const signature = (scene) => scene.getAttribute("data-scene-signature");
+  // jsdom 没有 DataTransfer：testing-library 会把这个对象原样挂到事件上
+  const transfer = (payload) => ({
+    types: [PALETTE_MIME],
+    getData: (type) => (type === PALETTE_MIME ? encodePalettePayload(payload) : ""),
+    dropEffect: "none"
+  });
+  const firstSpecimen = (scene, plantId) => signature(scene).match(new RegExp(`${plantId}-1:(-?[\\d.]+):(-?[\\d.]+)`)).slice(1, 3);
+  const structureCenters = (scene, kind) =>
+    [...signature(scene).matchAll(new RegExp(`${kind}-\\d+:${kind}:(-?[\\d.]+):(-?[\\d.]+)`, "g"))].map((match) => match.slice(1, 3));
+
+  test("把植物库的灌木月季拖到画布：无相机桥时落在 nextDropPoint，数量输入与选中卡立即出现", async () => {
+    render(<Workbench api={createApi()} />);
+    const scene = await screen.findByLabelText("交互式 3D 花园场景");
+    await userEvent.click(screen.getByRole("button", { name: "移除灌木月季" }));
+    expect(signature(scene)).not.toContain("rose:");
+
+    const payload = { kind: "plant", plantId: "rose" };
+    fireEvent.dragEnter(scene, { dataTransfer: transfer(payload) });
+    fireEvent.dragOver(scene, { dataTransfer: transfer(payload) });
+    expect(scene).toHaveClass("is-drop-target");
+    fireEvent.drop(scene, { dataTransfer: transfer(payload) });
+
+    expect(scene).not.toHaveClass("is-drop-target");
+    expect(screen.getByLabelText("灌木月季数量")).toBeInTheDocument();
+    expect(screen.getByLabelText(/已选中灌木月季/)).toBeInTheDocument();
+    // 第一个种植床中心 (-3.9, -0.55) 没被占用 → 落在那里
+    expect(firstSpecimen(scene, "rose")).toEqual(["-3.9", "-0.55"]);
+    expect(screen.getByText("已把灌木月季放到画布上")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "撤销" })).toHaveAttribute("title", expect.stringContaining("添加灌木月季"));
+  });
+
+  test("拖入平台 payload：选中平台并进入未保存布局；不带本应用 MIME 的拖入不拦截", async () => {
+    render(<Workbench api={createApi()} />);
+    const scene = await screen.findByLabelText("交互式 3D 花园场景");
+    await userEvent.click(screen.getByRole("button", { name: "建造模式" }));
+
+    const foreign = createEvent.drop(scene, { dataTransfer: { types: ["Files"], getData: () => "" } });
+    fireEvent(scene, foreign);
+    expect(foreign.defaultPrevented).toBe(false);
+    expect(signature(scene)).not.toContain("platform-");
+
+    const drop = createEvent.drop(scene, { dataTransfer: transfer({ kind: "structure", structureKind: "platform" }) });
+    fireEvent(scene, drop);
+    expect(drop.defaultPrevented).toBe(true);
+    expect(await screen.findByLabelText(/已选中平台/)).toBeInTheDocument();
+    expect(signature(scene)).toContain("platform-");
+    expect(screen.getByText("布局已修改但尚未保存 —— 评分仍基于已保存布局。")).toBeInTheDocument();
+  });
+
+  test("连续点击两个植物库按钮：两组的第 1 株不再落在同一点", async () => {
+    render(<Workbench api={createApi()} />);
+    const scene = await screen.findByLabelText("交互式 3D 花园场景");
+    await userEvent.click(screen.getByRole("button", { name: "移除灌木月季" }));
+    await userEvent.click(screen.getByRole("button", { name: "移除绣球" }));
+
+    await userEvent.click(screen.getByRole("button", { name: "添加绣球" }));
+    expect(screen.getByLabelText("绣球数量")).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "添加灌木月季" }));
+    expect(screen.getByLabelText("灌木月季数量")).toBeInTheDocument();
+
+    const hydrangea = firstSpecimen(scene, "hydrangea");
+    const rose = firstSpecimen(scene, "rose");
+    expect(hydrangea).toEqual(["-3.9", "-0.55"]);
+    expect(rose).not.toEqual(hydrangea);
+    const distance = Math.hypot(Number(rose[0]) - Number(hydrangea[0]), Number(rose[1]) - Number(hydrangea[1]));
+    expect(distance).toBeGreaterThanOrEqual(1 - 1e-6);
+  });
+
+  test("连续添加两个平台：第二个不叠在第一个上，也不叠在既有结构中心", async () => {
+    render(<Workbench api={createApi()} />);
+    const scene = await screen.findByLabelText("交互式 3D 花园场景");
+    await userEvent.click(screen.getByRole("button", { name: "建造模式" }));
+    await userEvent.click(screen.getByRole("button", { name: "添加平台" }));
+    await userEvent.click(screen.getByRole("button", { name: "添加平台" }));
+
+    const centers = structureCenters(scene, "platform");
+    expect(centers).toHaveLength(2);
+    expect(centers[0]).not.toEqual(centers[1]);
+    expect(centers).not.toContainEqual(["0", "0"]);
   });
 });

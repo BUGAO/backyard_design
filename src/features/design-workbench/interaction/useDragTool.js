@@ -3,6 +3,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef } from "react";
 import { groundHitFromClient, rayFromClient } from "./cameraRay.js";
 import { clearCursor, setCursor } from "./cursor.js";
 import { applyGrabOffset, computeGrabOffset, dragTargetBaseY, dragTargetCenter, roundTo } from "./dragMath.js";
+import { cancelFrame, requestFrame } from "./frame.js";
 import { interactionStore } from "./interactionStore.js";
 import { groundHitAlongRay } from "./pointerToGround.js";
 
@@ -19,15 +20,6 @@ import { groundHitAlongRay } from "./pointerToGround.js";
 
 export const DRAG_MOVE_THRESHOLD_PX = 3;
 const CURSOR_OWNER = "drag-tool";
-
-function raf(callback) {
-  return typeof requestAnimationFrame === "function" ? requestAnimationFrame(callback) : setTimeout(callback, 16);
-}
-
-function caf(handle) {
-  if (typeof cancelAnimationFrame === "function") cancelAnimationFrame(handle);
-  else clearTimeout(handle);
-}
 
 // —— onPointerMissed 守卫 ——
 // 拖动超过阈值或 attach 落下后，紧随 pointerup 的 click 不算「点空」，否则会把刚拖完的对象取消选中。
@@ -135,7 +127,7 @@ export function useDragTool(options) {
       if (session.raf) return;
       // -1 = 正在申请帧；若 rAF 同步回调（测试桩）flush 已把它清零，就不要再记录句柄。
       session.raf = -1;
-      const handle = raf(flush);
+      const handle = requestFrame(flush);
       if (session.raf === -1) session.raf = handle;
     }
 
@@ -149,7 +141,7 @@ export function useDragTool(options) {
       const session = sessionRef.current;
       if (!session) return;
       if (session.raf) {
-        caf(session.raf);
+        cancelFrame(session.raf);
         session.raf = 0;
       }
       // 松手前先同步落地最后一步（3 步快拖的最后一步不丢）；取消时不再移动。

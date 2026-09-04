@@ -1,1 +1,32 @@
 /* 阶段 1 从库拖入画布（拖拽源 / 幽灵代理）样式。所有者：拖入源 agent。 */
+
+/* 库按钮内的拖拽把手：整块可拖到画布（HTML5 DnD）；点击仍由外层按钮处理（添加后吸附到指针）。 */
+.plant-palette button > .palette-handle,
+.layout-add-grid button > .palette-handle {
+  align-items: center;
+  cursor: grab;
+  display: inline-flex;
+  gap: 6px;
+}
+
+.plant-palette button > .palette-handle:active,
+.layout-add-grid button > .palette-handle:active {
+  cursor: grabbing;
+}
+
+.plant-palette button > .palette-handle small {
+  margin-left: 0;
+}
+
+/* 拖入目标：payload 悬在画布上时描一圈虚线框；落点由画布内的幽灵代理体标出。 */
+.scene-panel.is-drop-target {
+  outline: 2px dashed var(--primary);
+  outline-offset: -3px;
+}
+
+/* 选中卡停靠进左栏后面板要滚动，而不是把列表压成 0 高（overflow:auto 的 flex 子项 min-height 为 0）：
+   否则点一下库按钮，植物列表和植物库就一起消失。 */
+.plant-panel .plant-list,
+.plant-panel .plant-palette {
+  flex-shrink: 0;
+}

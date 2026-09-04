@@ -4,6 +4,7 @@ import {
   nextDropPoint,
   plantCenter,
   resolveSpecimenPositions,
+  roundTo,
   structureBaseY
 } from "../geometry.js";
 
@@ -50,10 +51,5 @@ export function applyGrabOffset(hit, offset) {
   return { x: hit.x + (offset?.dx || 0), z: hit.z + (offset?.dz || 0), y: hit.y };
 }
 
-export function roundTo(value, step = 0.05) {
-  const rounded = Math.round(value / step) * step;
-  // 消除 1.2500000000000002 这类浮点尾巴
-  return Number(rounded.toFixed(6));
-}
-
-export { nextDropPoint };
+// nextDropPoint / roundTo 归 geometry.js 所有（命令层也要用），这里再导出给拖拽层调用方。
+export { nextDropPoint, roundTo };

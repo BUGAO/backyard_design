@@ -1,9 +1,11 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useStore } from "zustand";
 import { useShallow } from "zustand/react/shallow";
 
 import { createDefaultState } from "../fixtures.js";
 import { findTemplateItem, withNormalizedState } from "../geometry.js";
+import { interactionStore } from "../interaction/interactionStore.js";
+import { STRUCTURE_KIND_LABELS } from "../labels.js";
 import { cloneTemplate, templateItemName } from "./commands.js";
 import { createEditorStore } from "./editorStore.js";
 import {
@@ -26,8 +28,16 @@ const selectHistoryView = (s) => ({
 // 设计编辑器门面：每个 Workbench 实例创建一份 editorStore，装载服务端生命周期
 // （设计/模板/版本、评估防抖），把 store 的动作与撤销/重做/批次/快捷键复合命令
 // 以稳定的名字暴露给 Workbench。Workbench 只负责把这里返回的对象接到面板与场景上。
+//
+// 与场景的接缝（sceneApiRef / bridgeRef 由这里创建，Workbench 透传给 GardenScene）：
+//   - 点击库按钮：add*() 先在 nextDropPoint 添加并选中，有相机桥时再 beginAttach 让对象吸附到指针上
+//     （画布内点击落下、画布外按下原地落下、Esc 取消）；beginBatch 在添加前、endBatch 在落下时，
+//     添加 + 定位合并成一条「添加并放置X」历史，Esc 的 cancelBatch 连同刚添加的对象一起回滚。
+//   - 从库拖入画布：placeFromPalette(payload, x, z) 分发到 add*(…, at)，无落点时命令退回 nextDropPoint。
 export function useDesignEditor(api) {
   const [store] = useState(() => createEditorStore());
+  const sceneApiRef = useRef(null);
+  const bridgeRef = useRef(null);
   const [designs, setDesigns] = useState([]);
   const [design, setDesign] = useState(null);
   const [evaluation, setEvaluation] = useState(null);
@@ -119,19 +129,129 @@ export function useDesignEditor(api) {
     return () => window.clearTimeout(timeout);
   }, [api, design, state]);
 
-  // 窗口失焦时 pointerup 可能丢失：把未关闭的拖拽批次结算掉，防止后续提交被吞进批次。
+  // 窗口失焦时 pointerup 可能丢失：把未关闭的拖拽批次结算掉，防止后续提交被吞进批次
+  // （拖拽工具自己的 blur 监听注册得更晚，这里按进行中的拖拽给出同样的标签）。
   useEffect(() => {
-    const settle = () => actions.endBatch();
+    const settle = () => {
+      const drag = interactionStore.getState().drag;
+      actions.endBatch(drag ? batchLabel(drag.target, drag.mode) : undefined);
+    };
     window.addEventListener("blur", settle);
     return () => window.removeEventListener("blur", settle);
   }, [actions]);
 
-  // —— 带状态栏反馈的包装 ——
+  // —— 目标 / 标签 ——
+  // target: { kind: "plant", id, index?, scope? } | { kind: "structure"|"terrace"|"area"|"exclusion", id }
+
+  function targetName(target) {
+    if (!target) return "对象";
+    if (target.kind === "plant") return selectPlantsById(store.getState())[target.id]?.commonName || target.id;
+    return templateItemName(target.kind, findTemplateItem(selectTemplate(store.getState()), target.kind, target.id));
+  }
+
+  function dragLabel(target) {
+    if (!target) return "拖动";
+    const name = targetName(target);
+    if (target.kind === "plant" && target.scope !== "cluster" && Number.isInteger(target.index)) return `拖动${name}第${target.index + 1}株`;
+    return `拖动${name}`;
+  }
+
+  function batchLabel(target, mode) {
+    return mode === "attach" ? `添加并放置${targetName(target)}` : dragLabel(target);
+  }
+
+  // add*() 之后 store 的 selection 就是新对象；转成拖拽工具的 target（植物按整组吸附）。
+  function attachTargetOf(selection) {
+    if (!selection) return null;
+    if (selection.kind === "plant") return { kind: "plant", id: selection.id, index: null, scope: "cluster" };
+    return { kind: selection.kind, id: selection.id };
+  }
+
+  // —— 库按钮点击：添加 → 吸附到指针（attach 模式） ——
+  // 没有场景 API / 相机桥（测试桩、场景未就绪）时只添加；显式给了落点（attach=false）也只添加。
+  function addAndAttach(add, attach = true) {
+    const scene = sceneApiRef.current;
+    if (!attach || !scene?.beginAttach || !bridgeRef.current) return add();
+    // 上一个 attach 还没落下（键盘触发按钮时不会经过画布外的 pointerdown）：先原地落下并结算它的批次。
+    if (scene.isActive?.()) scene.endDrag?.();
+    actions.beginBatch();
+    const changed = add();
+    if (!changed) {
+      actions.cancelBatch();
+      return false;
+    }
+    const target = attachTargetOf(store.getState().selection);
+    if (!target || !scene.beginAttach(target)) {
+      actions.endBatch(target ? batchLabel(target, "attach") : "添加");
+      return changed;
+    }
+    setStatus(`已添加${targetName(target)}：在画布上移动指针定位，点击落下，Esc 取消`);
+    return changed;
+  }
+
+  function addPlant(profile, at) {
+    return addAndAttach(() => actions.addPlant(profile, at), !at);
+  }
 
   function addCustomPlant(custom, at) {
-    actions.addCustomPlant(custom, at);
     setStatus(`已添加自定义植物「${custom.name}」，其习性将参与规则评估`);
+    return addAndAttach(() => actions.addCustomPlant(custom, at), !at);
   }
+
+  function addBed(at) {
+    return addAndAttach(() => actions.addBed(at), !at);
+  }
+
+  function addExclusion(shape, at) {
+    return addAndAttach(() => actions.addExclusion(shape, at), !at);
+  }
+
+  function addTerrace(at) {
+    return addAndAttach(() => actions.addTerrace(at), !at);
+  }
+
+  function addStructure(kind, at) {
+    return addAndAttach(() => actions.addStructure(kind, at), !at);
+  }
+
+  // —— 从库拖入画布：payload 来自 paletteDrag（已校验），x/z 是指针处的地面命中；无相机桥时为 undefined，
+  // 命令退回 nextDropPoint / nextTemplateDropPoint。落点的边界夹紧与取整在命令里做。 ——
+  function placeFromPalette(payload, x, z) {
+    const at = Number.isFinite(x) && Number.isFinite(z) ? { x, z } : undefined;
+    const snapshot = store.getState();
+    let changed = false;
+    switch (payload?.kind) {
+      case "plant": {
+        const profile = snapshot.catalog.plants.find((candidate) => candidate.id === payload.plantId);
+        if (!profile) return false;
+        if (snapshot.doc.state.plants.some((plant) => plant.plantId === profile.id)) {
+          setStatus(`${profile.commonName}已在设计中`);
+          return false;
+        }
+        changed = actions.addPlant(profile, at);
+        break;
+      }
+      case "structure":
+        if (!Object.hasOwn(STRUCTURE_KIND_LABELS, payload.structureKind)) return false;
+        changed = actions.addStructure(payload.structureKind, at);
+        break;
+      case "terrace":
+        changed = actions.addTerrace(at);
+        break;
+      case "bed":
+        changed = actions.addBed(at);
+        break;
+      case "exclusion":
+        changed = actions.addExclusion(payload.shape === "circle" ? "circle" : "rectangle", at);
+        break;
+      default:
+        return false;
+    }
+    if (changed) setStatus(`已把${targetName(attachTargetOf(store.getState().selection))}放到画布上`);
+    return changed;
+  }
+
+  // —— 带状态栏反馈的包装 ——
 
   function resetTerrain() {
     if (actions.resetTerrain()) setStatus("已恢复默认后院地形（记得保存布局）");
@@ -150,27 +270,23 @@ export function useDesignEditor(api) {
   }
 
   // —— 拖拽批次契约（GardenScene 的 onDragStart / onDragEnd 直接接这两个函数） ——
-  // target: { kind: "plant", id, index?, scope? } | { kind: "structure"|"terrace"|"area"|"exclusion", id }
-
-  function dragLabel(target) {
-    if (!target) return "拖动";
-    if (target.kind === "plant") {
-      const name = selectPlantsById(store.getState())[target.id]?.commonName || target.id;
-      return target.scope !== "cluster" && Number.isInteger(target.index) ? `拖动${name}第${target.index + 1}株` : `拖动${name}`;
-    }
-    return `拖动${templateItemName(target.kind, findTemplateItem(selectTemplate(store.getState()), target.kind, target.id))}`;
-  }
+  // pointer 模式：onDragStart 开批次、onDragEnd 关批次（一次拖拽一条历史）；attach 模式的批次在
+  // addAndAttach 里已开启，onDragEnd 落下时以「添加并放置X」关闭，Esc 取消则回滚（刚添加的对象一并消失）。
 
   function onDragStart() {
     actions.beginBatch();
   }
 
-  function onDragEnd(target, { cancelled = false } = {}) {
+  function onDragEnd(target, { cancelled = false, mode = "pointer" } = {}) {
+    // 名字要在回滚前取：Esc 取消 attach 后自定义植物已不在文档里
+    const name = targetName(target);
     if (cancelled) {
       actions.cancelBatch();
+      if (mode === "attach") setStatus(`已取消添加${name}`);
       return;
     }
-    actions.endBatch(dragLabel(target));
+    actions.endBatch(batchLabel(target, mode));
+    if (mode === "attach") setStatus(`已添加并放置${name}`);
   }
 
   // —— 布局保存（服务端往返；成功后整体装载、历史清空） ——
@@ -287,6 +403,9 @@ export function useDesignEditor(api) {
 
   return {
     store,
+    // 场景接缝（Workbench 透传给 GardenScene）
+    sceneApiRef,
+    bridgeRef,
     // 数据
     templates,
     plants,
@@ -326,7 +445,7 @@ export function useDesignEditor(api) {
     movePlant: actions.movePlant,
     removePlant: actions.removePlant,
     removeSpecimen: actions.removeSpecimen,
-    addPlant: actions.addPlant,
+    addPlant,
     addCustomPlant,
     editTemplate: actions.editTemplate,
     setTemplateMeta: actions.setTemplateMeta,
@@ -335,10 +454,11 @@ export function useDesignEditor(api) {
     renameArea: actions.renameArea,
     removeTemplateItem: actions.removeTemplateItem,
     updateZone: actions.updateZone,
-    addBed: actions.addBed,
-    addExclusion: actions.addExclusion,
-    addTerrace: actions.addTerrace,
-    addStructure: actions.addStructure,
+    addBed,
+    addExclusion,
+    addTerrace,
+    addStructure,
+    placeFromPalette,
     resetTerrain,
     switchEditTarget: actions.setEditTarget,
     saveLayout,

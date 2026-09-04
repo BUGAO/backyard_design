@@ -126,24 +126,19 @@ export function withNormalizedState(template, state) {
   };
 }
 
-// Suggested drop point for a newly added plant: the centre of the first
-// planting bed, falling back to the garden centre.
-export function defaultDropPoint(template) {
+// Anchor for a newly added plant: the centre of the first planting bed,
+// falling back to the garden centre.
+function defaultDropPoint(template) {
   const bed = (template?.plantableAreas || [])[0];
   if (bed) return { x: bed.x, z: bed.z };
   return { x: 0, z: 0 };
 }
 
-// Drop point for a newly added cluster that does not sit on top of an existing
-// one: start at defaultDropPoint and spiral outwards ring by ring (spaced by the
-// plant's spacing) until the point is at least one spacing away from every
-// enabled cluster centre. Falls back to the start point after 12 rings.
-export function nextDropPoint(template, state, profile) {
-  const base = defaultDropPoint(template);
-  const spacing = Math.max(profile?.spacingM || 0.5, 0.3);
-  const centers = (state?.plants || [])
-    .filter((plant) => plant.enabled !== false && (plant.count ?? 1) > 0)
-    .map(plantCenter);
+// Spiral search shared by the drop-point helpers: start at `base` and walk
+// outwards ring by ring (spaced by `spacing`) until the candidate is at least
+// one spacing away from every occupied centre. Falls back to the start point
+// after 12 rings.
+function spiralFreePoint(template, base, spacing, centers) {
   const isFree = (x, z) => centers.every(([cx, cz]) => Math.hypot(cx - x, cz - z) >= spacing - 1e-6);
   const start = clampPlantPosition(template, base.x, base.z);
   if (isFree(start.x, start.z)) return start;
@@ -157,6 +152,60 @@ export function nextDropPoint(template, state, profile) {
     }
   }
   return start;
+}
+
+// Drop point for a newly added cluster that does not sit on top of an existing
+// one: start at defaultDropPoint and spiral outwards (spaced by the plant's
+// spacing) until the point is at least one spacing away from every enabled
+// cluster centre.
+export function nextDropPoint(template, state, profile) {
+  const spacing = Math.max(profile?.spacingM || 0.5, 0.3);
+  const centers = (state?.plants || [])
+    .filter((plant) => plant.enabled !== false && (plant.count ?? 1) > 0)
+    .map(plantCenter);
+  return spiralFreePoint(template, defaultDropPoint(template), spacing, centers);
+}
+
+// Drop point for a new template item (structure / terrace / bed / exclusion)
+// that does not sit on top of an existing item: the same spiral, starting at
+// the kind's default anchor with every template item centre treated as
+// occupied. Spacing grows with the footprint (half its longer side, 1–2 m).
+export function nextTemplateDropPoint(template, base, footprint) {
+  const longest = Math.max(footprint?.width || 0, footprint?.depth || 0, (footprint?.radius || 0) * 2);
+  const spacing = Math.min(Math.max(longest / 2, 1), 2);
+  const centers = [
+    ...(template?.structures || []),
+    ...(template?.terraces || []),
+    ...(template?.plantableAreas || []),
+    ...(template?.exclusionAreas || [])
+  ].map((item) => [item.x, item.z]);
+  return spiralFreePoint(template, base, spacing, centers);
+}
+
+// Template items may overhang the garden edge by 0.2 m (walls and fences sit
+// on the boundary); used by moves and by drop points alike.
+export function clampTemplateItemPosition(template, x, z) {
+  const bounds = templateBounds(template);
+  return {
+    x: Math.min(bounds.maxX + 0.2, Math.max(bounds.minX - 0.2, x)),
+    z: Math.min(bounds.maxZ + 0.2, Math.max(bounds.minZ - 0.2, z))
+  };
+}
+
+// Footprint of one specimen — radius from the mature spread, height from the
+// mature height — shared by the hit proxies and the palette ghost.
+export function specimenFootprint(profile) {
+  return {
+    radius: Math.max((profile?.matureSpreadM || 0.5) / 2, 0.25),
+    height: Math.max(profile?.matureHeightM || 0.5, 0.4)
+  };
+}
+
+// Round to a step (0.05 m for template items); trims 1.2500000000000002-style
+// floating-point tails.
+export function roundTo(value, step = 0.05) {
+  const rounded = Math.round(value / step) * step;
+  return Number(rounded.toFixed(6));
 }
 
 // Look up a template item (terrace / structure / bed / exclusion) by kind and

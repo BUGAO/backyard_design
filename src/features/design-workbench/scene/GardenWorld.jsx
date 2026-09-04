@@ -1,6 +1,7 @@
 import { useRef } from "react";
 
 import { CameraBridge } from "../interaction/CameraBridge.jsx";
+import { GhostProxy } from "../interaction/GhostProxy.jsx";
 import { useSceneApi } from "../interaction/sceneApi.js";
 import { useDragTool, useLatestRef } from "../interaction/useDragTool.js";
 import { CameraRig } from "./cameras.jsx";
@@ -10,7 +11,7 @@ import { Planting } from "./Planting.jsx";
 import { Structures } from "./Structures.jsx";
 import { Terrain } from "./Terrain.jsx";
 
-// 场景组合根：相机桥 + 环境 + 地形 + 硬景观 + 种植 + 相机装置 + 平面符号槽。
+// 场景组合根：相机桥 + 环境 + 地形 + 硬景观 + 种植 + 幽灵代理体 + 相机装置 + 平面符号槽。
 // view / insets / fitToken / onCameraChange 从 GardenScene 透传到 CameraRig（正交平面模式与按自由矩形拟合）。
 // 拖拽：useDragTool（地形射线 + 抓取偏移 + window 级监听）取代了虚拟接收面；controlsRef 与 CameraRig 共用，
 // 按下时同步 controls.enabled=false，拖拽期间 OrbitControls enabled={!dragging} 兜底。
@@ -75,6 +76,7 @@ export function GardenWorld({
         conflictSpecimenIds={conflictSpecimenIds}
         beginDrag={dragTool.beginDrag}
       />
+      <GhostProxy template={template} />
       <CameraRig
         view={view}
         template={template}

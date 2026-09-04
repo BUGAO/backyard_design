@@ -1,6 +1,16 @@
 import { describe, expect, test } from "vitest";
 
-import { clampPlantPosition, groundYAt, structureBaseY, templateBounds, withNormalizedState } from "./geometry.js";
+import {
+  clampPlantPosition,
+  clampTemplateItemPosition,
+  groundYAt,
+  nextTemplateDropPoint,
+  roundTo,
+  specimenFootprint,
+  structureBaseY,
+  templateBounds,
+  withNormalizedState
+} from "./geometry.js";
 import { createBuiltinTemplate, createDefaultState } from "./fixtures.js";
 
 const presetTemplate = createBuiltinTemplate();
@@ -59,5 +69,37 @@ describe("数据驱动地形几何", () => {
     const maple = state.plants.find((plant) => plant.plantId === "custom-maple");
     expect(maple).toBeTruthy();
     expect(maple.specimens).toHaveLength(1);
+  });
+
+  test("nextTemplateDropPoint：连续添加同种结构不叠在同一点，且避开既有模板项中心", () => {
+    const footprint = { width: 2.4, depth: 1.8 };
+    let template = createBuiltinTemplate();
+    const points = [];
+    for (let index = 0; index < 3; index += 1) {
+      const point = nextTemplateDropPoint(template, { x: 0, z: 0 }, footprint);
+      points.push(point);
+      template = { ...template, structures: [...template.structures, { id: `p${index}`, kind: "platform", ...point, ...footprint }] };
+    }
+    const spacing = 1.2; // max(2.4 / 2, 1)
+    const occupied = [...presetTemplate.structures, ...presetTemplate.terraces, ...presetTemplate.plantableAreas, ...presetTemplate.exclusionAreas];
+    for (const point of points) {
+      for (const item of occupied) {
+        expect(Math.hypot(item.x - point.x, item.z - point.z)).toBeGreaterThanOrEqual(spacing - 1e-6);
+      }
+    }
+    expect(Math.hypot(points[0].x - points[1].x, points[0].z - points[1].z)).toBeGreaterThanOrEqual(spacing - 1e-6);
+    expect(Math.hypot(points[1].x - points[2].x, points[1].z - points[2].z)).toBeGreaterThanOrEqual(spacing - 1e-6);
+    // 空花园：锚点本身就空着
+    expect(nextTemplateDropPoint(customTemplate, { x: 0, z: -1.5 }, { width: 4, depth: 2.5 })).toEqual({ x: 0, z: -1.5 });
+  });
+
+  test("模板项坐标可出界 0.2m 并按 0.05 取整；单株足迹有下限", () => {
+    const bounds = templateBounds(presetTemplate);
+    expect(clampTemplateItemPosition(presetTemplate, 99, -99)).toEqual({ x: bounds.maxX + 0.2, z: bounds.minZ - 0.2 });
+    expect(roundTo(1.234)).toBe(1.25);
+    expect(roundTo(2.675, 0.01)).toBe(2.68);
+    expect(specimenFootprint({ matureSpreadM: 1.2, matureHeightM: 1.5 })).toEqual({ radius: 0.6, height: 1.5 });
+    expect(specimenFootprint({ matureSpreadM: 0.2, matureHeightM: 0.1 })).toEqual({ radius: 0.25, height: 0.4 });
+    expect(specimenFootprint(undefined)).toEqual({ radius: 0.25, height: 0.5 });
   });
 });

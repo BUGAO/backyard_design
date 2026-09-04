@@ -1,6 +1,6 @@
 import { memo } from "react";
 
-import { groundYAt, plantCenter, resolveSpecimenPositions } from "../geometry.js";
+import { groundYAt, plantCenter, resolveSpecimenPositions, specimenFootprint } from "../geometry.js";
 import { SpecimenHitProxy } from "../interaction/HitProxy.jsx";
 import { ConflictMarker, isSelected } from "./markers.jsx";
 import { GardenPlant } from "./plants/GardenPlant.jsx";
@@ -44,8 +44,7 @@ const PlantCluster = memo(function PlantCluster({
   if (!selection.enabled || selection.count <= 0) return null;
   const positions = resolveSpecimenPositions(template, selection, profile?.spacingM);
   const [centerX, centerZ] = plantCenter(selection);
-  const proxyRadius = Math.max((profile?.matureSpreadM || 0.5) / 2, 0.25);
-  const proxyHeight = Math.max(profile?.matureHeightM || 0.5, 0.4);
+  const { radius: proxyRadius, height: proxyHeight } = specimenFootprint(profile);
   const wholeGroupSelected = selected && selectedSpecimenIndex == null;
 
   return (

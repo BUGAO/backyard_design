@@ -1,9 +1,19 @@
 import { Plus, RotateCcw, Save } from "lucide-react";
 
 import { NumberField } from "../fields.jsx";
+import { paletteDragProps } from "../interaction/paletteDrag.js";
 import { STRUCTURE_KIND_LABELS, structureKindLabel } from "../labels.js";
 
 // —— 建造面板（建造模式的左侧抽屉）：结构库、花园尺寸、恢复默认地形、保存布局 ——
+// 结构库 / 种植区域按钮：点击 → 添加后吸附到指针（attach 模式，Workbench 负责）；按钮内的 <span> 可直接拖到画布。
+
+function PaletteHandle({ payload, children }) {
+  return (
+    <span className="palette-handle" {...paletteDragProps(payload)}>
+      <Plus size={14} /> {children}
+    </span>
+  );
+}
 
 export function BuildPanel({ template, layoutDirty, onMeta, onAddBed, onAddExclusion, onAddTerrace, onAddStructure, onReset, onSave }) {
   if (!template) return <p className="summary-text">布局加载中…</p>;
@@ -20,20 +30,28 @@ export function BuildPanel({ template, layoutDirty, onMeta, onAddBed, onAddExclu
         <p className="summary-text">当前是内置模板。地形/结构修改在保存时会另存为自定义布局，并自动应用到当前设计。</p>
       ) : null}
       {layoutDirty ? <p className="summary-text warning-text">有未保存的布局修改。</p> : null}
-      <h3 className="layout-subtitle">结构库（添加后在画布中拖到位置）</h3>
+      <h3 className="layout-subtitle">结构库（点击后跟着指针放置，或直接拖到画布）</h3>
       <div className="layout-add-grid">
         {Object.keys(STRUCTURE_KIND_LABELS).map((kind) => (
           <button type="button" key={kind} onClick={() => onAddStructure(kind)} aria-label={`添加${structureKindLabel(kind)}`}>
-            <Plus size={14} /> {structureKindLabel(kind)}
+            <PaletteHandle payload={{ kind: "structure", structureKind: kind }}>{structureKindLabel(kind)}</PaletteHandle>
           </button>
         ))}
-        <button type="button" onClick={() => onAddTerrace()} aria-label="添加台地"><Plus size={14} /> 台地</button>
+        <button type="button" onClick={() => onAddTerrace()} aria-label="添加台地">
+          <PaletteHandle payload={{ kind: "terrace" }}>台地</PaletteHandle>
+        </button>
       </div>
       <h3 className="layout-subtitle">种植区域</h3>
       <div className="layout-add-grid">
-        <button type="button" onClick={() => onAddBed()} aria-label="添加种植床"><Plus size={14} /> 种植床</button>
-        <button type="button" onClick={() => onAddExclusion("rectangle")} aria-label="添加矩形禁植区"><Plus size={14} /> 矩形禁植区</button>
-        <button type="button" onClick={() => onAddExclusion("circle")} aria-label="添加圆形禁植区"><Plus size={14} /> 圆形禁植区</button>
+        <button type="button" onClick={() => onAddBed()} aria-label="添加种植床">
+          <PaletteHandle payload={{ kind: "bed" }}>种植床</PaletteHandle>
+        </button>
+        <button type="button" onClick={() => onAddExclusion("rectangle")} aria-label="添加矩形禁植区">
+          <PaletteHandle payload={{ kind: "exclusion", shape: "rectangle" }}>矩形禁植区</PaletteHandle>
+        </button>
+        <button type="button" onClick={() => onAddExclusion("circle")} aria-label="添加圆形禁植区">
+          <PaletteHandle payload={{ kind: "exclusion", shape: "circle" }}>圆形禁植区</PaletteHandle>
+        </button>
       </div>
       <label><span>布局名称</span><input aria-label="布局名称" value={template.name || ""} onChange={(event) => onMeta({ name: event.target.value })} /></label>
       <div className="field-row">

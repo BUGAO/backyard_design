@@ -2,7 +2,8 @@ import { Canvas } from "@react-three/fiber";
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { plantCenter, resolveSpecimenPositions } from "./geometry.js";
-import { shouldIgnorePointerMissed } from "./interaction/useDragTool.js";
+import { useCanvasDropZone } from "./interaction/paletteDrag.js";
+import { shouldIgnorePointerMissed, useLatestRef } from "./interaction/useDragTool.js";
 import { cameraPresetsFor } from "./scene/cameras.jsx";
 import { GardenWorld } from "./scene/GardenWorld.jsx";
 import { SceneToolbar } from "./scene/SceneToolbar.jsx";
@@ -15,9 +16,11 @@ import { SceneToolbar } from "./scene/SceneToolbar.jsx";
 //
 // view / onViewChange：可选受控视角；不传时退回内部 state。insets 透传给场景相机。
 // onDragStart / onDragEnd：拖拽批次回调（Workbench 接 store 的 beginBatch/endBatch/cancelBatch）；
+// onPlaceFromPalette(payload, x, z)：从库拖入画布的落点回调（无相机桥时 x/z 为 undefined，调用方退回 nextDropPoint）；
 // sceneApiRef：场景 API（beginAttach / endDrag / groundHitFromClient…），bridgeRef：相机桥 —— 都可选，
 // 不传时场景内部自备 ref。data-view / data-dragging 走 React，data-camera 由 CameraRig 直写 DOM。
-// 阶段 1 接缝：SEAM:drop-zone（section 上的 onDragOver/onDrop）、SEAM:scene-api（Canvas onCreated 里暴露给外部的场景 API）。
+// 阶段 1 接缝：SEAM:drop-zone（section 上的 dragenter/dragover/dragleave/drop + .is-drop-target）、
+// SEAM:scene-api（Canvas onCreated 里暴露给外部的场景 API）。
 export function GardenScene({
   state,
   template,
@@ -34,12 +37,19 @@ export function GardenScene({
   insets,
   onDragStart,
   onDragEnd,
+  onPlaceFromPalette,
   sceneApiRef,
   bridgeRef
 }) {
   const sectionRef = useRef(null);
   const localSceneApiRef = useRef(null);
   const sceneApi = sceneApiRef || localSceneApiRef;
+  const localBridgeRef = useRef(null);
+  const bridge = bridgeRef || localBridgeRef;
+  const templateRef = useLatestRef(template);
+  // SEAM:drop-zone —— 从库拖入：MIME 门控的 dragover/drop（外部文件拖入不受影响），幽灵落点 rAF 节流更新；
+  // 测试桩模式（无 Canvas / 相机桥）下 section 仍是拖入目标，落点退回调用方的 nextDropPoint。
+  const { isDropTarget, dropZoneProps } = useCanvasDropZone({ bridgeRef: bridge, templateRef, onDrop: onPlaceFromPalette });
   const [internalView, setInternalView] = useState("orbit");
   const view = controlledView === undefined ? internalView : controlledView;
   function setView(next) {
@@ -86,11 +96,12 @@ export function GardenScene({
   return (
     <section
       ref={sectionRef}
-      className="scene-panel"
+      className={`scene-panel${isDropTarget ? " is-drop-target" : ""}`}
       aria-label="交互式 3D 花园场景"
       data-scene-signature={signature}
       data-view={view}
       data-dragging={dragging ? "true" : "false"}
+      {...dropZoneProps}
     >{/* SEAM:drop-zone */}
       {import.meta.env.MODE === "test" ? (
         <div className="scene-test-canvas" role="img" aria-label="3D 场景测试渲染器" />
@@ -107,7 +118,8 @@ export function GardenScene({
             }
           }}
           onPointerMissed={() => {
-            // 拖动超过 3px 松手 / attach 落下后的 click 不算点空，否则会取消刚拖完的选中
+            // 拖拽 / attach 进行中（interactionStore.drag 非空）、拖动超过 3px 松手或 attach 落下后的
+            // click 都不算点空，否则会取消刚放下的对象的选中
             if (shouldIgnorePointerMissed()) return;
             onSelect(null);
           }}
@@ -131,7 +143,7 @@ export function GardenScene({
               onMovePlant={onMovePlant}
               onMoveTemplateItem={onMoveTemplateItem}
               controlsRef={controlsRef}
-              bridgeRef={bridgeRef}
+              bridgeRef={bridge}
               sceneElementRef={sectionRef}
               sceneApiRef={sceneApi}
               onDragStart={onDragStart}

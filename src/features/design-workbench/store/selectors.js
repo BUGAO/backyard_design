@@ -1,4 +1,4 @@
-import { canRedo, canUndo, inBatch, redoLabel, undoLabel } from "./history.js";
+import { canRedo, canUndo, redoLabel, undoLabel } from "./history.js";
 
 // 编辑器 store 的派生读取。全部是 (storeState) => value 的纯函数，可直接传给 useStore。
 
@@ -53,4 +53,3 @@ export const selectCanUndo = (s) => canUndo(s.history);
 export const selectCanRedo = (s) => canRedo(s.history);
 export const selectUndoLabel = (s) => undoLabel(s.history);
 export const selectRedoLabel = (s) => redoLabel(s.history);
-export const selectInBatch = (s) => inBatch(s.history);

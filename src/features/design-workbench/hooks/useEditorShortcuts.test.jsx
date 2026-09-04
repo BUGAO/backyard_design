@@ -1,0 +1,175 @@
+import { fireEvent, renderHook } from "@testing-library/react";
+import { describe, expect, test, vi } from "vitest";
+
+import { dispatchShortcut, isTypingTarget, useEditorShortcuts } from "./useEditorShortcuts.js";
+
+function createHandlers(overrides = {}) {
+  return {
+    undo: vi.fn(),
+    redo: vi.fn(),
+    clearSelection: vi.fn(),
+    deleteSelection: vi.fn(() => true),
+    nudgeSelection: vi.fn(() => true),
+    rotateSelection: vi.fn(() => true),
+    cancelPlacement: vi.fn(() => false),
+    closeLegend: vi.fn(() => false),
+    toggleLegend: vi.fn(),
+    ...overrides
+  };
+}
+
+function press(key, init = {}) {
+  const event = new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true, ...init });
+  window.dispatchEvent(event);
+  return event;
+}
+
+describe("isTypingTarget", () => {
+  test("input/textarea/select/contenteditable 为 true，button 与非元素为 false", () => {
+    expect(isTypingTarget(document.createElement("input"))).toBe(true);
+    expect(isTypingTarget(document.createElement("textarea"))).toBe(true);
+    expect(isTypingTarget(document.createElement("select"))).toBe(true);
+    const editable = document.createElement("div");
+    Object.defineProperty(editable, "isContentEditable", { value: true });
+    expect(isTypingTarget(editable)).toBe(true);
+    expect(isTypingTarget(document.createElement("button"))).toBe(false);
+    expect(isTypingTarget(document.createElement("div"))).toBe(false);
+    expect(isTypingTarget(window)).toBe(false);
+    expect(isTypingTarget(null)).toBe(false);
+  });
+});
+
+describe("dispatchShortcut 键位表", () => {
+  test("⌘Z/⌃Z 撤销，⇧⌘Z/⌃Y 重做，Alt 组合不处理", () => {
+    const handlers = createHandlers();
+    expect(dispatchShortcut({ key: "z", metaKey: true }, handlers)).toBe(true);
+    expect(dispatchShortcut({ key: "Z", ctrlKey: true }, handlers)).toBe(true);
+    expect(handlers.undo).toHaveBeenCalledTimes(2);
+    expect(dispatchShortcut({ key: "z", metaKey: true, shiftKey: true }, handlers)).toBe(true);
+    expect(dispatchShortcut({ key: "y", ctrlKey: true }, handlers)).toBe(true);
+    expect(handlers.redo).toHaveBeenCalledTimes(2);
+    expect(dispatchShortcut({ key: "z", altKey: true }, handlers)).toBe(false);
+    expect(dispatchShortcut({ key: "Delete", metaKey: true }, handlers)).toBe(false);
+    expect(handlers.deleteSelection).not.toHaveBeenCalled();
+  });
+
+  test("Delete/Backspace 只在真的删除了对象时拦截", () => {
+    const handlers = createHandlers({ deleteSelection: vi.fn(() => false) });
+    expect(dispatchShortcut({ key: "Delete" }, handlers)).toBe(false);
+    expect(dispatchShortcut({ key: "Backspace" }, createHandlers())).toBe(true);
+  });
+
+  test("方向键微调：↑=北=z−、→=东=x+，Shift 为 0.5m", () => {
+    const handlers = createHandlers();
+    dispatchShortcut({ key: "ArrowRight" }, handlers);
+    expect(handlers.nudgeSelection).toHaveBeenLastCalledWith(0.1, 0);
+    dispatchShortcut({ key: "ArrowUp", shiftKey: true }, handlers);
+    expect(handlers.nudgeSelection).toHaveBeenLastCalledWith(0, -0.5);
+    dispatchShortcut({ key: "ArrowLeft" }, handlers);
+    expect(handlers.nudgeSelection).toHaveBeenLastCalledWith(-0.1, 0);
+    dispatchShortcut({ key: "ArrowDown" }, handlers);
+    expect(handlers.nudgeSelection).toHaveBeenLastCalledWith(0, 0.1);
+    expect(dispatchShortcut({ key: "ArrowDown" }, createHandlers({ nudgeSelection: vi.fn(() => false) }))).toBe(false);
+  });
+
+  test("R/⇧R 旋转 ±15°，按住重复时忽略", () => {
+    const handlers = createHandlers();
+    expect(dispatchShortcut({ key: "r" }, handlers)).toBe(true);
+    expect(handlers.rotateSelection).toHaveBeenLastCalledWith(15);
+    dispatchShortcut({ key: "R", shiftKey: true }, handlers);
+    expect(handlers.rotateSelection).toHaveBeenLastCalledWith(-15);
+    expect(dispatchShortcut({ key: "r", repeat: true }, handlers)).toBe(false);
+    expect(handlers.rotateSelection).toHaveBeenCalledTimes(2);
+  });
+
+  test("Esc 顺序：取消放置 → 关闭说明 → 取消选中；? 切换说明", () => {
+    const placing = createHandlers({ cancelPlacement: vi.fn(() => true) });
+    dispatchShortcut({ key: "Escape" }, placing);
+    expect(placing.closeLegend).not.toHaveBeenCalled();
+    expect(placing.clearSelection).not.toHaveBeenCalled();
+
+    const legend = createHandlers({ closeLegend: vi.fn(() => true) });
+    dispatchShortcut({ key: "Escape" }, legend);
+    expect(legend.clearSelection).not.toHaveBeenCalled();
+
+    const plain = createHandlers();
+    expect(dispatchShortcut({ key: "Escape" }, plain)).toBe(true);
+    expect(plain.clearSelection).toHaveBeenCalledTimes(1);
+
+    expect(dispatchShortcut({ key: "?", shiftKey: true }, plain)).toBe(true);
+    expect(plain.toggleLegend).toHaveBeenCalledTimes(1);
+    expect(dispatchShortcut({ key: "a" }, plain)).toBe(false);
+  });
+});
+
+describe("useEditorShortcuts 守卫", () => {
+  test("window keydown 触发并 preventDefault；卸载后不再响应", () => {
+    const handlers = createHandlers();
+    const { unmount } = renderHook(() => useEditorShortcuts(handlers));
+    const event = press("z", { metaKey: true });
+    expect(handlers.undo).toHaveBeenCalledTimes(1);
+    expect(event.defaultPrevented).toBe(true);
+
+    const untouched = press("Delete");
+    expect(handlers.deleteSelection).toHaveBeenCalledTimes(1);
+    expect(untouched.defaultPrevented).toBe(true);
+
+    unmount();
+    press("z", { metaKey: true });
+    expect(handlers.undo).toHaveBeenCalledTimes(1);
+  });
+
+  test("isComposing、isDragging()、enabled=false 时全部放行", () => {
+    const composing = createHandlers();
+    const composingHook = renderHook(() => useEditorShortcuts(composing));
+    press("z", { metaKey: true, isComposing: true });
+    expect(composing.undo).not.toHaveBeenCalled();
+    composingHook.unmount();
+
+    const dragging = createHandlers({ isDragging: () => true });
+    const draggingHook = renderHook(() => useEditorShortcuts(dragging));
+    const escape = press("Escape");
+    expect(dragging.clearSelection).not.toHaveBeenCalled();
+    expect(escape.defaultPrevented).toBe(false);
+    draggingHook.unmount();
+
+    const disabled = createHandlers({ enabled: false });
+    renderHook(() => useEditorShortcuts(disabled));
+    press("Delete");
+    expect(disabled.deleteSelection).not.toHaveBeenCalled();
+  });
+
+  test("焦点在输入控件时交给浏览器（Delete 只删字符，⌘Z 原生撤销）", () => {
+    const handlers = createHandlers();
+    renderHook(() => useEditorShortcuts(handlers));
+    const input = document.createElement("input");
+    document.body.appendChild(input);
+    fireEvent.keyDown(input, { key: "Delete" });
+    fireEvent.keyDown(input, { key: "z", metaKey: true });
+    fireEvent.keyDown(input, { key: "ArrowRight" });
+    expect(handlers.deleteSelection).not.toHaveBeenCalled();
+    expect(handlers.undo).not.toHaveBeenCalled();
+    expect(handlers.nudgeSelection).not.toHaveBeenCalled();
+    input.remove();
+
+    const button = document.createElement("button");
+    document.body.appendChild(button);
+    fireEvent.keyDown(button, { key: "ArrowRight" });
+    expect(handlers.nudgeSelection).toHaveBeenCalledWith(0.1, 0);
+    button.remove();
+  });
+
+  test("回调每次渲染更新，监听器不重绑", () => {
+    const addSpy = vi.spyOn(window, "addEventListener");
+    const first = createHandlers();
+    const { rerender } = renderHook((props) => useEditorShortcuts(props), { initialProps: first });
+    const bindings = addSpy.mock.calls.filter(([type]) => type === "keydown").length;
+    const second = createHandlers();
+    rerender(second);
+    press("?");
+    expect(first.toggleLegend).not.toHaveBeenCalled();
+    expect(second.toggleLegend).toHaveBeenCalledTimes(1);
+    expect(addSpy.mock.calls.filter(([type]) => type === "keydown").length).toBe(bindings);
+    addSpy.mockRestore();
+  });
+});

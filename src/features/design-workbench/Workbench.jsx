@@ -4,6 +4,7 @@ import { useRef, useState } from "react";
 import { SelectionCard } from "./cards/SelectionCard.jsx";
 import { GardenScene } from "./GardenScene.jsx";
 import { useEditorShortcuts } from "./hooks/useEditorShortcuts.js";
+import { isDragging } from "./interaction/interactionStore.js";
 import { useOverlayInsets } from "./layout/useOverlayInsets.js";
 import { BuildPanel } from "./panels/BuildPanel.jsx";
 import { DesignBar } from "./panels/DesignBar.jsx";
@@ -18,17 +19,20 @@ import { VersionReview } from "./VersionReview.jsx";
 
 // 工作台容器：编辑器状态来自 useDesignEditor，这里只保留面板开合等 UI 状态与布局 JSX。
 //
-// 阶段 1 接缝（各功能 agent 不改本文件，集成步按标记接线）：
-//   SEAM:shortcuts            useEditorShortcuts(...) 挂在组件体顶部
-//   SEAM:history-controls     顶栏撤销/重做按钮，放在「保存设计」之前
-//   SEAM:plan-layout          <main> 的 plan-mode class 与 data-view
-//   SEAM:selection-card-dock  plan 模式下选中卡停靠进左栏
+// 阶段 1 接线（按标记）：
+//   SEAM:shortcuts            useEditorShortcuts：⌘Z/⇧⌘Z、Delete、Esc、方向键、R；拖拽进行中全部放行
+//   SEAM:history-controls     顶栏撤销 / 重做 / 快捷键说明按钮
+//   SEAM:plan-layout          俯视 = 正交平面模式：<main> 的 plan-mode class 与 data-view、右栏自动收起、浮层 insets
+//   SEAM:selection-card-dock  左栏打开时选中卡停靠进左栏
+//   SEAM:drag-batch           GardenScene 的 onDragStart / onDragEnd ↔ store 的 beginBatch / endBatch / cancelBatch
+//                             （一次拖拽一条历史；Esc 取消拖拽回滚到批次起点）
 export function Workbench({ api }) {
   const editor = useDesignEditor(api);
   // SEAM:shortcuts
   const [legendOpen, setLegendOpen] = useState(false);
   useEditorShortcuts({
-    // isDragging：集成步接 interactionStore（拖拽进行中全部放行，Esc 交给拖拽工具）
+    // 拖拽进行中（interactionStore.drag 非空）不处理任何键：Esc 交给拖拽工具取消，其余键不改文档
+    isDragging,
     undo: editor.undo,
     redo: editor.redo,
     clearSelection: () => editor.setSelection(null),
@@ -74,7 +78,7 @@ export function Workbench({ api }) {
     removePlant,
     addPlant,
     addCustomPlant,
-    editTemplate,
+    setTemplateMeta,
     moveTemplateItem,
     updateTemplateItem,
     removeTemplateItem,
@@ -92,12 +96,18 @@ export function Workbench({ api }) {
     updateVersion,
     createNewDesign,
     deleteCurrentDesign,
-    selectRule
+    selectRule,
+    onDragStart,
+    onDragEnd
   } = editor;
   const [leftOpen, setLeftOpen] = useState(true);
   const [rightTab, setRightTab] = useState("score");
   const [rightOpen, setRightOpen] = useState(true);
   const captureRef = useRef(null);
+  // SEAM:drag-batch —— 场景 API（beginAttach / endDrag / groundHitFromClient…）与相机桥。阶段 4 的拖入源
+  // 通过 sceneApiRef.current.beginAttach(target) 进入吸附模式（先 beginBatch 再添加再吸附，落下时 endBatch）。
+  const sceneApiRef = useRef(null);
+  const bridgeRef = useRef(null);
   // SEAM:plan-layout —— 视角提升到这里：plan（俯视=正交平面）模式自动收起右栏（离开时恢复）、
   // 左栏变窄，并把各浮层量出的 insets 交给场景相机做"按自由矩形拟合"。
   const [view, setView] = useState("orbit");
@@ -144,178 +154,182 @@ export function Workbench({ api }) {
 
   return (
     <EditorStoreProvider store={editor.store}>
-    <main ref={shellRef} className={`studio-shell${planMode ? " plan-mode" : ""}`} data-view={view}>{/* SEAM:plan-layout */}
-      <div className="studio-canvas">
-        <GardenScene
-          state={state}
-          template={template}
-          plantsById={plantsById}
-          editTarget={editTarget}
-          selection={selection}
-          onSelect={setSelection}
-          conflictSpecimenIds={conflictSpecimenIds}
-          onMovePlant={movePlant}
-          onMoveTemplateItem={moveTemplateItem}
-          captureRef={captureRef}
-          view={view}
-          onViewChange={changeView}
-          insets={insets}
-        />
-      </div>
-
-      <div ref={modeRef} className="mode-toggle" role="tablist" aria-label="编辑目标切换">
-        <button
-          type="button"
-          className={editTarget === "plants" ? "active" : ""}
-          onClick={() => switchEditTarget("plants")}
-          aria-label="种植模式"
-        >
-          🌱 种植
-        </button>
-        <button
-          type="button"
-          className={editTarget === "build" ? "active" : ""}
-          onClick={() => switchEditTarget("build")}
-          aria-label="建造模式"
-        >
-          🧱 建造
-        </button>
-      </div>
-
-      <header ref={topbarRef} className="studio-topbar">
-        <h1>花境设计工作台</h1>
-        <DesignBar
-          designs={designs}
-          design={design}
-          templates={templates}
-          onSelect={(id) => {
-            const target = designs.find((candidate) => candidate.id === id);
-            if (target) openDesign(target).catch((openError) => setError(openError.message));
-          }}
-          onCreate={(payload) => createNewDesign(payload).catch((createError) => setError(createError.message))}
-          onDelete={() => deleteCurrentDesign().catch((deleteError) => setError(deleteError.message))}
-        />
-        <div className="topbar-actions">
-          {/* SEAM:history-controls */}
-          <HistoryControls
-            canUndo={editor.canUndo}
-            canRedo={editor.canRedo}
-            undoLabel={editor.undoLabel}
-            redoLabel={editor.redoLabel}
-            onUndo={editor.undo}
-            onRedo={editor.redo}
-            legendOpen={legendOpen}
-            setLegendOpen={setLegendOpen}
+      <main ref={shellRef} className={`studio-shell${planMode ? " plan-mode" : ""}`} data-view={view}>{/* SEAM:plan-layout */}
+        <div className="studio-canvas">
+          <GardenScene
+            state={state}
+            template={template}
+            plantsById={plantsById}
+            editTarget={editTarget}
+            selection={selection}
+            onSelect={setSelection}
+            conflictSpecimenIds={conflictSpecimenIds}
+            onMovePlant={movePlant}
+            onMoveTemplateItem={moveTemplateItem}
+            onDragStart={onDragStart}
+            onDragEnd={onDragEnd}
+            sceneApiRef={sceneApiRef}
+            bridgeRef={bridgeRef}
+            captureRef={captureRef}
+            view={view}
+            onViewChange={changeView}
+            insets={insets}
           />
-          <button type="button" onClick={() => saveDesign().catch((saveError) => setError(saveError.message))}>
-            <Save size={15} /> 保存设计
-          </button>
-          {layoutDirty ? (
-            <button type="button" className="accent" onClick={saveLayout} aria-label="保存布局">
-              <Save size={15} /> 保存布局
-            </button>
-          ) : null}
+        </div>
+
+        <div ref={modeRef} className="mode-toggle" role="tablist" aria-label="编辑目标切换">
           <button
             type="button"
-            className={`score-pill${(evaluation?.overallScore ?? 100) < 70 ? " low" : ""}`}
-            onClick={() => {
-              setRightTab("score");
-              setRightOpen(true);
-            }}
-            aria-label="查看规则评分"
+            className={editTarget === "plants" ? "active" : ""}
+            onClick={() => switchEditTarget("plants")}
+            aria-label="种植模式"
           >
-            评分 {evaluation?.overallScore ?? "--"}
+            🌱 种植
           </button>
-          <span className="status-pill">{status}</span>
+          <button
+            type="button"
+            className={editTarget === "build" ? "active" : ""}
+            onClick={() => switchEditTarget("build")}
+            aria-label="建造模式"
+          >
+            🧱 建造
+          </button>
         </div>
-      </header>
 
-      {error ? <p className="error-banner studio-error">{error}</p> : null}
-      {layoutDirty ? <p ref={hintRef} className="layout-dirty-hint">布局已修改但尚未保存 —— 评分仍基于已保存布局。</p> : null}
-
-      <aside ref={leftRef} className={`studio-panel studio-left${leftOpen ? "" : " collapsed"}`}>
-        <button type="button" className="panel-collapse" onClick={() => setLeftOpen((current) => !current)} aria-label={leftOpen ? "收起左侧面板" : "展开左侧面板"}>
-          {leftOpen ? <ChevronLeft size={16} /> : <ChevronRight size={16} />}
-          {leftOpen ? "" : editTarget === "build" ? "建造" : "植物"}
-        </button>
-        {leftOpen && editTarget === "plants" ? (
-          <PlantEditor
-            state={state}
-            plants={plants}
-            plantsById={plantsById}
-            selection={selection}
-            onSelectPlant={(plantId) => setSelection({ kind: "plant", id: plantId, index: null })}
-            updatePlant={updatePlant}
-            removePlant={removePlant}
-            addPlant={addPlant}
-            addCustomPlant={addCustomPlant}
+        <header ref={topbarRef} className="studio-topbar">
+          <h1>花境设计工作台</h1>
+          <DesignBar
+            designs={designs}
+            design={design}
+            templates={templates}
+            onSelect={(id) => {
+              const target = designs.find((candidate) => candidate.id === id);
+              if (target) openDesign(target).catch((openError) => setError(openError.message));
+            }}
+            onCreate={(payload) => createNewDesign(payload).catch((createError) => setError(createError.message))}
+            onDelete={() => deleteCurrentDesign().catch((deleteError) => setError(deleteError.message))}
           />
-        ) : null}
-        {leftOpen && editTarget === "build" ? (
-          <BuildPanel
-            template={template}
-            layoutDirty={layoutDirty}
-            onMeta={(patch) => editTemplate((next) => Object.assign(next, patch))}
-            onAddBed={addBed}
-            onAddExclusion={addExclusion}
-            onAddTerrace={addTerrace}
-            onAddStructure={addStructure}
-            onReset={resetTerrain}
-            onSave={saveLayout}
-          />
-        ) : null}
-        {leftOpen ? selectionCard : null}{/* SEAM:selection-card-dock */}
-      </aside>
-
-      <aside ref={rightRef} className={`studio-panel studio-right${rightOpen ? "" : " collapsed"}`}>
-        <div className="right-tabs" role="tablist" aria-label="工作台面板切换">
-          {[["score", "评分"], ["versions", "版本"], ["render", "效果图"], ["pack", "清单"]].map(([key, label]) => (
+          <div className="topbar-actions">
+            {/* SEAM:history-controls */}
+            <HistoryControls
+              canUndo={editor.canUndo}
+              canRedo={editor.canRedo}
+              undoLabel={editor.undoLabel}
+              redoLabel={editor.redoLabel}
+              onUndo={editor.undo}
+              onRedo={editor.redo}
+              legendOpen={legendOpen}
+              setLegendOpen={setLegendOpen}
+            />
+            <button type="button" onClick={() => saveDesign().catch((saveError) => setError(saveError.message))}>
+              <Save size={15} /> 保存设计
+            </button>
+            {layoutDirty ? (
+              <button type="button" className="accent" onClick={saveLayout} aria-label="保存布局">
+                <Save size={15} /> 保存布局
+              </button>
+            ) : null}
             <button
               type="button"
-              key={key}
-              className={rightTab === key && rightOpen ? "active" : ""}
+              className={`score-pill${(evaluation?.overallScore ?? 100) < 70 ? " low" : ""}`}
               onClick={() => {
-                if (rightTab === key && rightOpen) {
-                  setRightOpen(false);
-                } else {
-                  setRightTab(key);
-                  setRightOpen(true);
-                }
+                setRightTab("score");
+                setRightOpen(true);
               }}
+              aria-label="查看规则评分"
             >
-              {label}
+              评分 {evaluation?.overallScore ?? "--"}
             </button>
-          ))}
-        </div>
-        {rightOpen ? (
-          <div className="right-body">
-            {rightTab === "score" ? (
-              <RulePanel evaluation={evaluation} onSelectRule={selectRule} />
-            ) : null}
-            {rightTab === "versions" ? (
-              <VersionPanel
-                versions={versions}
-                selectedVersion={selectedVersion}
-                versionNotes={versionNotes}
-                setVersionNotes={setVersionNotes}
-                saveVersion={() => saveVersion().catch((saveError) => setError(saveError.message))}
-                restoreVersion={restoreVersion}
-                selectVersion={setSelectedVersion}
-                comparisonVersionId={comparisonVersionId}
-                setComparisonVersionId={setComparisonVersionId}
-              />
-            ) : null}
-            {rightTab === "render" ? (
-              <VersionReview api={api} version={selectedVersion} onVersionUpdate={updateVersion} onStatus={setStatus} captureRef={captureRef} />
-            ) : null}
-            {rightTab === "pack" ? <PlantingPack api={api} versionId={selectedVersion?.id} /> : null}
+            <span className="status-pill">{status}</span>
           </div>
-        ) : null}
-      </aside>
+        </header>
 
-      {/* SEAM:selection-card-dock */}
-      {leftOpen ? null : selectionCard}
-    </main>
+        {error ? <p className="error-banner studio-error">{error}</p> : null}
+        {layoutDirty ? <p ref={hintRef} className="layout-dirty-hint">布局已修改但尚未保存 —— 评分仍基于已保存布局。</p> : null}
+
+        <aside ref={leftRef} className={`studio-panel studio-left${leftOpen ? "" : " collapsed"}`}>
+          <button type="button" className="panel-collapse" onClick={() => setLeftOpen((current) => !current)} aria-label={leftOpen ? "收起左侧面板" : "展开左侧面板"}>
+            {leftOpen ? <ChevronLeft size={16} /> : <ChevronRight size={16} />}
+            {leftOpen ? "" : editTarget === "build" ? "建造" : "植物"}
+          </button>
+          {leftOpen && editTarget === "plants" ? (
+            <PlantEditor
+              state={state}
+              plants={plants}
+              plantsById={plantsById}
+              selection={selection}
+              onSelectPlant={(plantId) => setSelection({ kind: "plant", id: plantId, index: null })}
+              updatePlant={updatePlant}
+              removePlant={removePlant}
+              addPlant={addPlant}
+              addCustomPlant={addCustomPlant}
+            />
+          ) : null}
+          {leftOpen && editTarget === "build" ? (
+            <BuildPanel
+              template={template}
+              layoutDirty={layoutDirty}
+              onMeta={setTemplateMeta}
+              onAddBed={addBed}
+              onAddExclusion={addExclusion}
+              onAddTerrace={addTerrace}
+              onAddStructure={addStructure}
+              onReset={resetTerrain}
+              onSave={saveLayout}
+            />
+          ) : null}
+          {leftOpen ? selectionCard : null}{/* SEAM:selection-card-dock */}
+        </aside>
+
+        <aside ref={rightRef} className={`studio-panel studio-right${rightOpen ? "" : " collapsed"}`}>
+          <div className="right-tabs" role="tablist" aria-label="工作台面板切换">
+            {[["score", "评分"], ["versions", "版本"], ["render", "效果图"], ["pack", "清单"]].map(([key, label]) => (
+              <button
+                type="button"
+                key={key}
+                className={rightTab === key && rightOpen ? "active" : ""}
+                onClick={() => {
+                  if (rightTab === key && rightOpen) {
+                    setRightOpen(false);
+                  } else {
+                    setRightTab(key);
+                    setRightOpen(true);
+                  }
+                }}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+          {rightOpen ? (
+            <div className="right-body">
+              {rightTab === "score" ? (
+                <RulePanel evaluation={evaluation} onSelectRule={selectRule} />
+              ) : null}
+              {rightTab === "versions" ? (
+                <VersionPanel
+                  versions={versions}
+                  selectedVersion={selectedVersion}
+                  versionNotes={versionNotes}
+                  setVersionNotes={setVersionNotes}
+                  saveVersion={() => saveVersion().catch((saveError) => setError(saveError.message))}
+                  restoreVersion={restoreVersion}
+                  selectVersion={setSelectedVersion}
+                  comparisonVersionId={comparisonVersionId}
+                  setComparisonVersionId={setComparisonVersionId}
+                />
+              ) : null}
+              {rightTab === "render" ? (
+                <VersionReview api={api} version={selectedVersion} onVersionUpdate={updateVersion} onStatus={setStatus} captureRef={captureRef} />
+              ) : null}
+              {rightTab === "pack" ? <PlantingPack api={api} versionId={selectedVersion?.id} /> : null}
+            </div>
+          ) : null}
+        </aside>
+
+        {/* SEAM:selection-card-dock */}
+        {leftOpen ? null : selectionCard}
+      </main>
     </EditorStoreProvider>
   );
 }

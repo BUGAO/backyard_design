@@ -21,13 +21,15 @@ function pointerEvent(type, init = {}) {
   return event;
 }
 
-function setup() {
+function setup({ bridgeControls } = {}) {
   // 正面视角：画面顶边在地平线以上，方便构造「射线朝天」的移动
   const camera = orbitCamera(template, "front");
   const canvas = document.createElement("canvas");
   canvas.getBoundingClientRect = () => ({ ...CANVAS_RECT, right: CANVAS_RECT.width, bottom: CANVAS_RECT.height });
   document.body.appendChild(canvas);
-  const bridgeRef = { current: { get: () => ({ camera, gl: { domElement: canvas }, size: { width: 1440, height: 900 } }) } };
+  const bridgeRef = {
+    current: { get: () => ({ camera, gl: { domElement: canvas }, size: { width: 1440, height: 900 }, controls: bridgeControls }) }
+  };
   const controlsRef = { current: { enabled: true } };
   const frames = [];
   vi.stubGlobal("requestAnimationFrame", (callback) => {
@@ -314,5 +316,23 @@ describe("useDragTool", () => {
     unmount();
     expect(callbacks.onDragEnd).toHaveBeenCalledTimes(1);
     expect(interactionStore.getState().drag).toBeNull();
+  });
+
+  test("相机桥暴露的默认 controls 与 ref 不是同一实例时也同步禁用 / 恢复（相机切换后 ref 短暂指向旧实例）", () => {
+    const bridgeControls = { enabled: true };
+    const { tool, controlsRef, at, downEvent } = setup({ bridgeControls });
+    const start = [specimen0.x, terrace.elevation, specimen0.z];
+
+    act(() => {
+      tool.beginDrag(downEvent(start), { kind: "plant", id: "hydrangea", index: 0, scope: "single" });
+    });
+    expect(controlsRef.current.enabled).toBe(false);
+    expect(bridgeControls.enabled).toBe(false);
+
+    act(() => {
+      window.dispatchEvent(pointerEvent("pointerup", at(start)));
+    });
+    expect(controlsRef.current.enabled).toBe(true);
+    expect(bridgeControls.enabled).toBe(true);
   });
 });

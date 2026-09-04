@@ -14,6 +14,9 @@ import { SceneToolbar } from "./scene/SceneToolbar.jsx";
 // selection: { kind: "plant"|"area"|"exclusion"|"structure"|"terrace", id, index? }
 //
 // view / onViewChange：可选受控视角；不传时退回内部 state。insets 透传给场景相机。
+// onDragStart / onDragEnd：拖拽批次回调（Workbench 接 store 的 beginBatch/endBatch/cancelBatch）；
+// sceneApiRef：场景 API（beginAttach / endDrag / groundHitFromClient…），bridgeRef：相机桥 —— 都可选，
+// 不传时场景内部自备 ref。data-view / data-dragging 走 React，data-camera 由 CameraRig 直写 DOM。
 // 阶段 1 接缝：SEAM:drop-zone（section 上的 onDragOver/onDrop）、SEAM:scene-api（Canvas onCreated 里暴露给外部的场景 API）。
 export function GardenScene({
   state,
@@ -29,13 +32,14 @@ export function GardenScene({
   view: controlledView,
   onViewChange,
   insets,
-  // 交互层接缝：拖拽批次回调、场景 API（beginAttach 等）、相机桥（从库拖入的 drop zone 会用到）
   onDragStart,
   onDragEnd,
   sceneApiRef,
   bridgeRef
 }) {
   const sectionRef = useRef(null);
+  const localSceneApiRef = useRef(null);
+  const sceneApi = sceneApiRef || localSceneApiRef;
   const [internalView, setInternalView] = useState("orbit");
   const view = controlledView === undefined ? internalView : controlledView;
   function setView(next) {
@@ -47,13 +51,14 @@ export function GardenScene({
   const cameraPresets = useMemo(() => cameraPresetsFor(template), [template]);
   // SEAM:plan-mode —— 平面模式：fitToken 递增让 CameraRig 重新施加预设/拟合；
   // data-camera 直写 DOM（不走 React state），供 Playwright 读取相机快照。
-  const sectionRef = useRef(null);
   const [fitToken, setFitToken] = useState(0);
   const handleCameraChange = useCallback((snapshot) => {
     if (sectionRef.current) sectionRef.current.dataset.camera = JSON.stringify(snapshot);
   }, []);
-  // 视图切换中途的拖拽一律作废（相机换了，拖拽平面/射线都不再成立）。
+  // 视图切换中途的拖拽一律结束（相机换了，射线不再成立）：先让拖拽工具收尾
+  // （结算撤销批次、恢复 controls、清光标），再兜底清掉 data-dragging。
   useEffect(() => {
+    sceneApi.current?.endDrag?.();
     setDragging(null);
   }, [view]);
   function fitGarden() {
@@ -128,7 +133,7 @@ export function GardenScene({
               controlsRef={controlsRef}
               bridgeRef={bridgeRef}
               sceneElementRef={sectionRef}
-              sceneApiRef={sceneApiRef}
+              sceneApiRef={sceneApi}
               onDragStart={onDragStart}
               onDragEnd={onDragEnd}
             />

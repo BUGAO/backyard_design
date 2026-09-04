@@ -74,9 +74,14 @@ export function useDragTool(options) {
   const tool = useMemo(() => {
     const opts = () => optionsRef.current || {};
 
+    // 同步禁用 / 恢复 OrbitControls。controlsRef 是 CameraRig 上的 ref；默认相机切换后 drei 会重建
+    // controls，ref 在下一次 commit 前可能短暂指向旧实例，所以同时写 r3f 状态里的默认 controls
+    //（相机桥暴露；通常与 ref 是同一对象）。
     function setControlsEnabled(enabled) {
-      const controls = opts().controlsRef?.current;
-      if (controls) controls.enabled = enabled;
+      const fromRef = opts().controlsRef?.current;
+      const fromBridge = opts().bridgeRef?.current?.get?.()?.controls;
+      if (fromRef) fromRef.enabled = enabled;
+      if (fromBridge && fromBridge !== fromRef) fromBridge.enabled = enabled;
     }
 
     function canvasElement() {

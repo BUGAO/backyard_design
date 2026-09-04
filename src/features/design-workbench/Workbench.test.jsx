@@ -4,6 +4,7 @@ import { describe, expect, test, vi } from "vitest";
 
 import { Workbench } from "./Workbench.jsx";
 import { createBuiltinTemplate, createDefaultState } from "./fixtures.js";
+import { interactionStore, resetInteraction } from "./interaction/interactionStore.js";
 
 function createApi(overrides = {}) {
   const state = createDefaultState();
@@ -526,5 +527,55 @@ describe("撤销 / 重做与快捷键", () => {
     expect(screen.getByRole("button", { name: "撤销" })).toHaveAttribute("title", expect.stringContaining("恢复版本 1"));
     await userEvent.keyboard("{Meta>}z{/Meta}");
     expect(signature(scene)).toContain("rose:-3.93:-0.7");
+  });
+
+  test("拖拽进行中（interactionStore.drag 非空）快捷键全部放行；拖拽结束后恢复", async () => {
+    render(<Workbench api={createApi()} />);
+
+    const scene = await screen.findByLabelText("交互式 3D 花园场景");
+    await userEvent.click(screen.getByRole("button", { name: "选择灌木月季" }));
+    await userEvent.click(screen.getByRole("button", { name: "整组向东移动" }));
+    expect(signature(scene)).toContain("rose:-3.93:-0.7");
+
+    interactionStore.setState({
+      drag: {
+        target: { kind: "plant", id: "rose", index: 0, scope: "single" },
+        mode: "pointer",
+        offset: { dx: 0, dz: 0 },
+        grabHeight: 0,
+        last: null,
+        pointerId: 1
+      }
+    });
+    try {
+      await userEvent.keyboard("{Meta>}z{/Meta}");
+      expect(signature(scene)).toContain("rose:-3.93:-0.7");
+      await userEvent.keyboard("{Escape}");
+      expect(screen.getByLabelText(/已选中灌木月季/)).toBeInTheDocument();
+    } finally {
+      resetInteraction();
+    }
+
+    await userEvent.keyboard("{Meta>}z{/Meta}");
+    expect(signature(scene)).toContain("rose:-4.28:-0.7");
+    await userEvent.keyboard("{Escape}");
+    expect(screen.queryByLabelText(/已选中灌木月季/)).not.toBeInTheDocument();
+  });
+
+  test("布局名称连续键入合并为一条历史（onMeta 走 setTemplateMeta）", async () => {
+    render(<Workbench api={createApi()} />);
+
+    await screen.findByLabelText("交互式 3D 花园场景");
+    await userEvent.click(screen.getByRole("button", { name: "建造模式" }));
+    const nameInput = screen.getByLabelText("布局名称");
+    expect(nameInput).toHaveValue("南向后院（李子树 + 挡土墙）");
+    await userEvent.type(nameInput, "改版");
+    expect(nameInput).toHaveValue("南向后院（李子树 + 挡土墙）改版");
+
+    const undoButton = screen.getByRole("button", { name: "撤销" });
+    expect(undoButton).toHaveAttribute("title", expect.stringContaining("修改布局名称"));
+    await userEvent.click(undoButton);
+    expect(nameInput).toHaveValue("南向后院（李子树 + 挡土墙）");
+    expect(undoButton).toBeDisabled();
   });
 });

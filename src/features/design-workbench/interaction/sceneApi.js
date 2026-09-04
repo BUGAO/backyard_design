@@ -1,0 +1,27 @@
+import { useEffect } from "react";
+
+import { groundHitFromClient, rayFromClient } from "./cameraRay.js";
+import { interactionStore } from "./interactionStore.js";
+
+// 把拖拽工具与相机桥组合成场景 API，写入外部 sceneApiRef（Workbench 通过它调用 beginAttach），
+// dev 模式下同时挂到 window.__garden 供 Playwright 探测脚本读取 groundHitFromClient。
+export function useSceneApi({ sceneApiRef, dragTool, bridgeRef, templateRef }) {
+  useEffect(() => {
+    const api = {
+      ...dragTool,
+      bridgeRef,
+      interactionStore,
+      groundHitFromClient: (clientX, clientY, options) =>
+        groundHitFromClient(bridgeRef?.current, templateRef?.current, clientX, clientY, options),
+      rayFromClient: (clientX, clientY) => rayFromClient(bridgeRef?.current, clientX, clientY),
+      getCamera: () => bridgeRef?.current?.get?.()?.camera || null
+    };
+    if (sceneApiRef) sceneApiRef.current = api;
+    const debug = import.meta.env?.DEV && typeof window !== "undefined";
+    if (debug) window.__garden = api;
+    return () => {
+      if (sceneApiRef && sceneApiRef.current === api) sceneApiRef.current = null;
+      if (debug && window.__garden === api) delete window.__garden;
+    };
+  }, [sceneApiRef, dragTool, bridgeRef, templateRef]);
+}

@@ -1,0 +1,32 @@
+// 快捷键说明弹层：? 或顶栏按钮切换，Esc 关闭。
+
+const SHORTCUTS = [
+  ["⌘Z / Ctrl+Z", "撤销"],
+  ["⇧⌘Z / Ctrl+Y", "重做"],
+  ["Delete / ⌫", "删除选中（单株 / 整组 / 结构 / 区域）"],
+  ["Esc", "取消放置 → 关闭本说明 → 取消选中"],
+  ["↑ ↓ ← →", "微调 0.1 m，按住 Shift 为 0.5 m"],
+  ["R / ⇧R", "结构顺时针 / 逆时针旋转 15°"],
+  ["?", "显示 / 隐藏本说明"]
+];
+
+export function ShortcutLegend({ open, onClose }) {
+  if (!open) return null;
+  return (
+    <section className="shortcut-legend" role="dialog" aria-label="快捷键说明">
+      <div className="shortcut-legend-head">
+        <strong>快捷键</strong>
+        <button type="button" className="icon-button" onClick={onClose} aria-label="关闭快捷键说明">✕</button>
+      </div>
+      <dl>
+        {SHORTCUTS.map(([keys, action]) => (
+          <div key={keys}>
+            <dt><kbd>{keys}</kbd></dt>
+            <dd>{action}</dd>
+          </div>
+        ))}
+      </dl>
+      <p className="card-hint">焦点在输入框内时交给浏览器处理；拖拽进行中快捷键暂停。</p>
+    </section>
+  );
+}

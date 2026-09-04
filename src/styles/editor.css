@@ -1,1 +1,107 @@
 /* 阶段 1 状态层（撤销重做按钮 / 快捷键提示）样式。所有者：状态层 agent。 */
+
+/* 顶栏撤销 / 重做 / 快捷键按钮组 */
+.history-controls {
+  align-items: center;
+  display: inline-flex;
+  gap: 4px;
+  position: relative;
+}
+
+.topbar-actions .history-controls > button {
+  background: var(--surface);
+  border: 1px solid var(--line-strong);
+  box-shadow: none;
+  color: var(--primary-deep);
+  min-height: 32px;
+  min-width: 34px;
+  padding: 5px 8px;
+}
+
+.topbar-actions .history-controls > button:hover:not(:disabled) {
+  background: var(--primary-soft);
+  filter: none;
+}
+
+.topbar-actions .history-controls > button.active {
+  background: var(--primary);
+  border-color: var(--primary);
+  color: #fff;
+}
+
+/* 快捷键说明：挂在按钮组下方的弹层 */
+.shortcut-legend {
+  background: rgba(255, 254, 251, 0.97);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-md);
+  display: grid;
+  font-weight: 400;
+  gap: 10px;
+  padding: 12px 14px;
+  position: absolute;
+  right: 0;
+  text-align: left;
+  top: calc(100% + 10px);
+  width: min(320px, 90vw);
+  z-index: 50;
+}
+
+.shortcut-legend-head {
+  align-items: center;
+  display: flex;
+  gap: 8px;
+}
+
+.shortcut-legend-head strong {
+  font-size: 14.5px;
+}
+
+.topbar-actions .shortcut-legend-head .icon-button {
+  background: transparent;
+  box-shadow: none;
+  color: var(--muted);
+  margin-left: auto;
+  min-height: 26px;
+  padding: 2px 8px;
+}
+
+.shortcut-legend dl {
+  display: grid;
+  gap: 7px 12px;
+  grid-template-columns: auto 1fr;
+  margin: 0;
+}
+
+.shortcut-legend dl > div {
+  display: contents;
+}
+
+.shortcut-legend dt,
+.shortcut-legend dd {
+  align-self: center;
+  font-size: 12.5px;
+  margin: 0;
+}
+
+.shortcut-legend kbd,
+.card-shortcuts kbd {
+  background: var(--surface-3);
+  border: 1px solid var(--line-strong);
+  border-bottom-width: 2px;
+  border-radius: 5px;
+  color: var(--ink);
+  font-family: inherit;
+  font-size: 11.5px;
+  padding: 1px 6px;
+  white-space: nowrap;
+}
+
+/* 选中卡里的快捷键提示行 */
+.card-shortcuts {
+  color: var(--muted);
+  display: flex;
+  flex-wrap: wrap;
+  font-size: 12px;
+  gap: 4px 10px;
+}

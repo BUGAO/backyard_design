@@ -42,11 +42,13 @@ try {
   const after = await scene.getAttribute("data-scene-signature");
   if (before === after) throw new Error("expected scene signature to change after nudging plant");
 
-  // 布局编辑：加平台 → 未保存提示 → 另存自定义副本
-  await page.getByRole("button", { name: "布局", exact: true }).click();
+  // 建造模式：加平台 → 高度步进 → 恢复默认地形 → 保存布局
+  await page.getByRole("button", { name: "建造模式" }).click();
   await page.getByRole("button", { name: "添加平台" }).click();
   await page.getByLabel(/已选中平台/).waitFor({ state: "visible", timeout: 10000 });
+  await page.getByRole("button", { name: "增加高（米）" }).click();
   await page.getByText("布局已修改但尚未保存", { exact: false }).waitFor({ state: "visible", timeout: 10000 });
+  await page.getByRole("button", { name: "恢复默认后院地形" }).click();
   await page.locator("header").getByRole("button", { name: "保存布局" }).click();
   await page.getByText(/花园布局「.*」已保存/).waitFor({ state: "visible", timeout: 10000 });
 

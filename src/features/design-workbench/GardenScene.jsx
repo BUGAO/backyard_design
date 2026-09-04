@@ -1,4 +1,4 @@
-import { OrbitControls, Sky, SoftShadows } from "@react-three/drei";
+import { OrbitControls, Sky } from "@react-three/drei";
 import { Canvas, useThree } from "@react-three/fiber";
 import { RotateCcw, ScanEye, ZoomIn } from "lucide-react";
 import { Suspense, memo, useEffect, useMemo, useRef, useState } from "react";
@@ -32,13 +32,16 @@ function cameraPresetsFor(template) {
   };
 }
 
-// 无模式交互：指针按在什么上面就拖什么 —— 植物单株直接拖，Shift+拖整组，
-// 结构/床位/禁植区/台地在任何视角都可拖拽；空白处拖拽旋转视角，滚轮缩放。
+// 指针交互：按在什么上面就拖什么 —— 空白处拖拽旋转视角，滚轮缩放，任何
+// 模式下相机都不锁定。editTarget 决定"什么能被点选"：
+//   "plants" 种植模式：只有植物可选可拖（单株直接拖，Shift+拖整组）；
+//   "build"  建造模式：只有结构/床位/禁植区/台地可选可拖，植物不拦截点击。
 // selection: { kind: "plant"|"area"|"exclusion"|"structure"|"terrace", id, index? }
 export function GardenScene({
   state,
   template,
   plantsById = {},
+  editTarget = "plants",
   selection,
   onSelect = () => {},
   conflictSpecimenIds,
@@ -91,6 +94,7 @@ export function GardenScene({
               state={state}
               template={template}
               plantsById={plantsById}
+              editTarget={editTarget}
               view={view}
               cameraPresets={cameraPresets}
               selection={selection}
@@ -126,6 +130,7 @@ function GardenWorld({
   state,
   template,
   plantsById,
+  editTarget,
   view,
   cameraPresets,
   selection,
@@ -163,16 +168,18 @@ function GardenWorld({
     <>
       <color attach="background" args={["#e8eef0"]} />
       <fog attach="fog" args={["#e8eef0", maxDistance * 0.55, maxDistance * 1.5]} />
+      {/* 不用 drei SoftShadows：其 PCSS 着色器补丁在部分 GL 环境（软渲染）
+          编译失败会导致所有标准材质整体消失，普通 PCF 阴影足够。 */}
       <Sky sunPosition={[2, 4, 2]} turbidity={4} rayleigh={1.3} mieCoefficient={0.02} />
-      <SoftShadows size={28} samples={12} focus={0.45} />
       <ambientLight intensity={0.72} />
       <directionalLight castShadow position={[4.5, 8, 5]} intensity={2.4} shadow-mapSize={[2048, 2048]} />
-      <Terrain template={template} selection={selection} beginDrag={beginDrag} onSelect={onSelect} />
-      <Structures template={template} selection={selection} beginDrag={beginDrag} />
+      <Terrain template={template} interactive={editTarget === "build"} selection={selection} beginDrag={beginDrag} onSelect={onSelect} />
+      <Structures template={template} interactive={editTarget === "build"} selection={selection} beginDrag={beginDrag} />
       <Planting
         state={state}
         template={template}
         plantsById={plantsById}
+        interactive={editTarget === "plants"}
         selection={selection}
         conflictSpecimenIds={conflictSpecimenIds}
         beginDrag={beginDrag}
@@ -275,7 +282,7 @@ function CameraPreset({ preset, controls }) {
 // 草坪底座 + 台地（terraces）+ 种植床/禁植区（plantable/exclusionAreas），
 // 全部来自模板数据，全部可点选可拖拽。
 
-function Terrain({ template, selection, beginDrag, onSelect }) {
+function Terrain({ template, interactive, selection, beginDrag, onSelect }) {
   const { widthM, depthM } = templateSize(template);
   return (
     <group>
@@ -296,7 +303,7 @@ function Terrain({ template, selection, beginDrag, onSelect }) {
             receiveShadow
             castShadow
             position={[terrace.x, Math.max(terrace.elevation, 0.02) / 2 - 0.02, terrace.z]}
-            onPointerDown={(event) => beginDrag(event, { kind: "terrace", id: terrace.id }, { kind: "terrace", id: terrace.id })}
+            onPointerDown={interactive ? (event) => beginDrag(event, { kind: "terrace", id: terrace.id }, { kind: "terrace", id: terrace.id }) : undefined}
           >
             <boxGeometry args={[terrace.width, Math.max(terrace.elevation, 0.02) + 0.02, terrace.depth]} />
             <meshStandardMaterial color="#d2c09c" roughness={0.98} />
@@ -318,7 +325,7 @@ function Terrain({ template, selection, beginDrag, onSelect }) {
               receiveShadow
               castShadow
               position={[area.x, y + 0.045, area.z]}
-              onPointerDown={(event) => beginDrag(event, { kind: "area", id: area.id }, { kind: "area", id: area.id })}
+              onPointerDown={interactive ? (event) => beginDrag(event, { kind: "area", id: area.id }, { kind: "area", id: area.id }) : undefined}
             >
               {area.shape === "circle" ? (
                 <cylinderGeometry args={[area.radius, area.radius, 0.09, 32]} />
@@ -340,7 +347,7 @@ function Terrain({ template, selection, beginDrag, onSelect }) {
             <mesh
               position={[area.x, y + 0.065, area.z]}
               rotation={[-Math.PI / 2, 0, 0]}
-              onPointerDown={(event) => beginDrag(event, { kind: "exclusion", id: area.id }, { kind: "exclusion", id: area.id })}
+              onPointerDown={interactive ? (event) => beginDrag(event, { kind: "exclusion", id: area.id }, { kind: "exclusion", id: area.id }) : undefined}
             >
               {area.shape === "circle" ? (
                 <circleGeometry args={[area.radius, 48]} />
@@ -388,13 +395,15 @@ function SelectionFootprint({ x, z, width, depth, y }) {
 // —— 数据驱动硬景观 ——
 // 挡土墙 / 台阶 / 围栏 / 平台 / 现有乔木，全部由 template.structures 参数生成。
 
-function Structures({ template, selection, beginDrag }) {
+function Structures({ template, interactive, selection, beginDrag }) {
   return (
     <group>
       {(template?.structures || []).map((structure) => {
         const baseY = structureBaseY(template, structure);
         const rotation = [0, -((structure.rotationDeg || 0) * Math.PI) / 180, 0];
-        const handler = (event) => beginDrag(event, { kind: "structure", id: structure.id }, { kind: "structure", id: structure.id });
+        const handler = interactive
+          ? (event) => beginDrag(event, { kind: "structure", id: structure.id }, { kind: "structure", id: structure.id })
+          : undefined;
         return (
           <group key={structure.id}>
             <group position={[structure.x, baseY, structure.z]} rotation={rotation}>
@@ -542,7 +551,7 @@ function ExistingTree({ structure, onPointerDown }) {
 
 // —— 种植渲染 ——
 
-function Planting({ state, template, plantsById, selection, conflictSpecimenIds, beginDrag }) {
+function Planting({ state, template, plantsById, interactive, selection, conflictSpecimenIds, beginDrag }) {
   return (
     <group>
       {state.plants.map((plantSelection) => (
@@ -551,6 +560,7 @@ function Planting({ state, template, plantsById, selection, conflictSpecimenIds,
           selection={plantSelection}
           template={template}
           profile={plantsById[plantSelection.plantId]}
+          interactive={interactive}
           selected={isSelected(selection, "plant", plantSelection.plantId)}
           selectedSpecimenIndex={isSelected(selection, "plant", plantSelection.plantId) ? selection.index : null}
           conflictSpecimenIds={conflictSpecimenIds}
@@ -566,6 +576,7 @@ const PlantCluster = memo(function PlantCluster({
   selection,
   template,
   profile,
+  interactive,
   selected,
   selectedSpecimenIndex,
   conflictSpecimenIds,
@@ -593,14 +604,14 @@ const PlantCluster = memo(function PlantCluster({
               position={[specimen.x, groundYAt(template, specimen.x, specimen.z), specimen.z]}
               index={index}
               selected={selected && selectedSpecimenIndex === index}
-              onPointerDown={(event) => {
+              onPointerDown={interactive ? (event) => {
                 const cluster = event.nativeEvent?.shiftKey;
                 beginDrag(
                   event,
                   { kind: "plant", id: selection.plantId, index, scope: cluster ? "cluster" : "single" },
                   { kind: "plant", id: selection.plantId, index }
                 );
-              }}
+              } : undefined}
             />
             {conflict ? (
               <ConflictMarker

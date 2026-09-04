@@ -213,7 +213,7 @@ describe("Workbench", () => {
     render(<Workbench api={api} />);
 
     await screen.findByLabelText("交互式 3D 花园场景");
-    await userEvent.click(screen.getByRole("button", { name: "布局" }));
+    await userEvent.click(screen.getByRole("button", { name: "建造模式" }));
     await userEvent.click(screen.getByRole("button", { name: "添加平台" }));
 
     // 添加后自动选中，上下文卡出现，可直接改尺寸
@@ -239,11 +239,53 @@ describe("Workbench", () => {
     const scene = screen.getByLabelText("交互式 3D 花园场景");
     expect(scene).toHaveAttribute("data-scene-signature", expect.stringContaining("retaining-wall-bed:0:1.15:11.6"));
 
-    // 通过布局面板添加种植床走一遍区域编辑链路（画布点选在 jsdom 中不可用）
-    await userEvent.click(screen.getByRole("button", { name: "布局" }));
+    // 通过建造面板添加种植床走一遍区域编辑链路（画布点选在 jsdom 中不可用）
+    await userEvent.click(screen.getByRole("button", { name: "建造模式" }));
     await userEvent.click(screen.getByRole("button", { name: "添加种植床" }));
     expect(await screen.findByLabelText(/已选中种植床/)).toBeInTheDocument();
     fireEvent.change(screen.getByLabelText("深（米）"), { target: { value: "2.2" } });
     expect(scene.getAttribute("data-scene-signature")).toContain(":2.2");
+  });
+
+  test("种植/建造模式分离：左侧抽屉随模式切换", async () => {
+    render(<Workbench api={createApi()} />);
+
+    await screen.findByLabelText("绣球数量");
+    await userEvent.click(screen.getByRole("button", { name: "建造模式" }));
+    expect(screen.queryByLabelText("绣球数量")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "恢复默认后院地形" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "添加挡土墙" })).toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole("button", { name: "种植模式" }));
+    expect(await screen.findByLabelText("绣球数量")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "添加挡土墙" })).not.toBeInTheDocument();
+  });
+
+  test("恢复默认后院地形：找回挡土墙并丢弃临时添加的结构", async () => {
+    render(<Workbench api={createApi()} />);
+
+    const scene = await screen.findByLabelText("交互式 3D 花园场景");
+    await userEvent.click(screen.getByRole("button", { name: "建造模式" }));
+    await userEvent.click(screen.getByRole("button", { name: "添加平台" }));
+    expect(scene.getAttribute("data-scene-signature")).toContain("platform-");
+
+    await userEvent.click(screen.getByRole("button", { name: "恢复默认后院地形" }));
+    expect(scene.getAttribute("data-scene-signature")).not.toContain("platform-");
+    expect(scene.getAttribute("data-scene-signature")).toContain("retaining-wall");
+  });
+
+  test("结构高度可用步进按钮调整", async () => {
+    render(<Workbench api={createApi()} />);
+
+    const scene = await screen.findByLabelText("交互式 3D 花园场景");
+    await userEvent.click(screen.getByRole("button", { name: "建造模式" }));
+    await userEvent.click(screen.getByRole("button", { name: "添加挡土墙" }));
+    expect(await screen.findByLabelText(/已选中挡土墙/)).toBeInTheDocument();
+
+    // 默认高度 0.8，点两次增加 → 1.0
+    await userEvent.click(screen.getByRole("button", { name: "增加高（米）" }));
+    await userEvent.click(screen.getByRole("button", { name: "增加高（米）" }));
+    expect(scene.getAttribute("data-scene-signature")).toContain(":1");
+    expect(screen.getByLabelText("高（米）")).toHaveValue(1);
   });
 });

@@ -266,6 +266,43 @@ input[type="file"] {
   z-index: 45;
 }
 
+/* 种植 / 建造 模式切换：画布顶部中央 */
+.mode-toggle {
+  background: rgba(255, 254, 251, 0.92);
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  box-shadow: var(--shadow-md);
+  display: flex;
+  gap: 4px;
+  left: 50%;
+  padding: 4px;
+  position: absolute;
+  top: 62px;
+  transform: translateX(-50%);
+  z-index: 36;
+}
+
+.mode-toggle button {
+  background: transparent;
+  border-radius: 999px;
+  box-shadow: none;
+  color: var(--muted);
+  font-size: 14px;
+  font-weight: 700;
+  min-height: 34px;
+  padding: 5px 18px;
+}
+
+.mode-toggle button:hover {
+  color: var(--primary-deep);
+  filter: none;
+}
+
+.mode-toggle button.active {
+  background: var(--primary);
+  color: #fff;
+}
+
 .layout-dirty-hint {
   background: var(--accent-soft);
   border: 1px solid rgba(217, 164, 65, 0.5);
@@ -276,7 +313,7 @@ input[type="file"] {
   left: 50%;
   padding: 5px 14px;
   position: absolute;
-  top: 62px;
+  top: 108px;
   transform: translateX(-50%);
   z-index: 35;
 }
@@ -532,6 +569,58 @@ input[type="file"] {
 .warning-text {
   color: #8a5a1d;
   font-weight: 600;
+}
+
+/* 高度步进控件 */
+.height-field {
+  display: grid;
+  gap: 3px;
+}
+
+.height-field > span {
+  color: var(--muted);
+  font-size: 11.5px;
+  font-weight: 600;
+}
+
+.height-field .height-controls {
+  align-items: center;
+  display: flex;
+  gap: 4px;
+}
+
+.height-field .height-controls button {
+  background: var(--surface);
+  border: 1px solid var(--line-strong);
+  box-shadow: none;
+  color: var(--primary-deep);
+  font-size: 15px;
+  font-weight: 700;
+  min-height: 30px;
+  min-width: 30px;
+  padding: 2px 8px;
+}
+
+.height-field .height-controls button:hover {
+  background: var(--primary-soft);
+  filter: none;
+}
+
+.height-field .height-controls input {
+  min-width: 0;
+  text-align: center;
+}
+
+.reset-terrain {
+  background: var(--accent-soft);
+  border: 1px solid rgba(217, 164, 65, 0.55);
+  box-shadow: none;
+  color: #6d4a15;
+  font-size: 13px;
+}
+
+.reset-terrain:hover {
+  filter: brightness(0.97);
 }
 
 .status-pill {

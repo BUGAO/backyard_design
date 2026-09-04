@@ -77,6 +77,8 @@ export function Workbench({ api }) {
   const [selectedVersion, setSelectedVersion] = useState(null);
   const [versionNotes, setVersionNotes] = useState("");
   const [selection, setSelection] = useState(null);
+  // 编辑目标二分：种植模式只能动植物，建造模式只能动地形/结构（相机两种模式下都自由）
+  const [editTarget, setEditTarget] = useState("plants");
   const [comparisonVersionId, setComparisonVersionId] = useState("");
   const [status, setStatus] = useState("正在加载工作台…");
   const [error, setError] = useState("");
@@ -363,6 +365,25 @@ export function Workbench({ api }) {
     setSelection({ kind: "structure", id });
   }
 
+  // 把内置后院的地形与硬景观拷回当前布局草稿（挡土墙/台阶/栅栏/台地一键找回）
+  function resetTerrain() {
+    const builtin = templates.find((candidate) => candidate.builtin);
+    if (!builtin) return;
+    editTemplate((next) => {
+      next.terraces = cloneTemplate(builtin.terraces || []);
+      next.structures = cloneTemplate(builtin.structures || []);
+      next.widthM = builtin.widthM;
+      next.depthM = builtin.depthM;
+    });
+    setSelection(null);
+    setStatus("已恢复默认后院地形（记得保存布局）");
+  }
+
+  function switchEditTarget(target) {
+    setEditTarget(target);
+    setSelection(null);
+  }
+
   async function saveLayout() {
     if (!template) return;
     setError("");
@@ -470,6 +491,7 @@ export function Workbench({ api }) {
           state={state}
           template={template}
           plantsById={plantsById}
+          editTarget={editTarget}
           selection={selection}
           onSelect={setSelection}
           conflictSpecimenIds={conflictSpecimenIds}
@@ -477,6 +499,25 @@ export function Workbench({ api }) {
           onMoveTemplateItem={moveTemplateItem}
           captureRef={captureRef}
         />
+      </div>
+
+      <div className="mode-toggle" role="tablist" aria-label="编辑目标切换">
+        <button
+          type="button"
+          className={editTarget === "plants" ? "active" : ""}
+          onClick={() => switchEditTarget("plants")}
+          aria-label="种植模式"
+        >
+          🌱 种植
+        </button>
+        <button
+          type="button"
+          className={editTarget === "build" ? "active" : ""}
+          onClick={() => switchEditTarget("build")}
+          aria-label="建造模式"
+        >
+          🧱 建造
+        </button>
       </div>
 
       <header className="studio-topbar">
@@ -520,11 +561,11 @@ export function Workbench({ api }) {
       {layoutDirty ? <p className="layout-dirty-hint">布局已修改但尚未保存 —— 评分仍基于已保存布局。</p> : null}
 
       <aside className={`studio-panel studio-left${leftOpen ? "" : " collapsed"}`}>
-        <button type="button" className="panel-collapse" onClick={() => setLeftOpen((current) => !current)} aria-label={leftOpen ? "收起植物面板" : "展开植物面板"}>
+        <button type="button" className="panel-collapse" onClick={() => setLeftOpen((current) => !current)} aria-label={leftOpen ? "收起左侧面板" : "展开左侧面板"}>
           {leftOpen ? <ChevronLeft size={16} /> : <ChevronRight size={16} />}
-          {leftOpen ? "" : "植物"}
+          {leftOpen ? "" : editTarget === "build" ? "建造" : "植物"}
         </button>
-        {leftOpen ? (
+        {leftOpen && editTarget === "plants" ? (
           <PlantEditor
             state={state}
             plants={plants}
@@ -537,11 +578,24 @@ export function Workbench({ api }) {
             addCustomPlant={addCustomPlant}
           />
         ) : null}
+        {leftOpen && editTarget === "build" ? (
+          <BuildPanel
+            template={template}
+            layoutDirty={layoutDirty}
+            onMeta={(patch) => editTemplate((next) => Object.assign(next, patch))}
+            onAddBed={addBed}
+            onAddExclusion={addExclusion}
+            onAddTerrace={addTerrace}
+            onAddStructure={addStructure}
+            onReset={resetTerrain}
+            onSave={saveLayout}
+          />
+        ) : null}
       </aside>
 
       <aside className={`studio-panel studio-right${rightOpen ? "" : " collapsed"}`}>
         <div className="right-tabs" role="tablist" aria-label="工作台面板切换">
-          {[["score", "评分"], ["layout", "布局"], ["versions", "版本"], ["render", "效果图"], ["pack", "清单"]].map(([key, label]) => (
+          {[["score", "评分"], ["versions", "版本"], ["render", "效果图"], ["pack", "清单"]].map(([key, label]) => (
             <button
               type="button"
               key={key}
@@ -563,18 +617,6 @@ export function Workbench({ api }) {
           <div className="right-body">
             {rightTab === "score" ? (
               <RulePanel evaluation={evaluation} onSelectRule={selectRule} />
-            ) : null}
-            {rightTab === "layout" ? (
-              <LayoutPanel
-                template={template}
-                layoutDirty={layoutDirty}
-                onMeta={(patch) => editTemplate((next) => Object.assign(next, patch))}
-                onAddBed={addBed}
-                onAddExclusion={addExclusion}
-                onAddTerrace={addTerrace}
-                onAddStructure={addStructure}
-                onSave={saveLayout}
-              />
             ) : null}
             {rightTab === "versions" ? (
               <VersionPanel
@@ -692,6 +734,29 @@ function NumberField({ label, value, step = 0.1, min, onChange }) {
   );
 }
 
+// 带 +/− 步进按钮的高度控件：解决"数字输入不好发现、拖拽改不了高度"的问题。
+function HeightField({ label, value, step = 0.1, min = 0, onChange }) {
+  const current = Number.isFinite(value) ? value : 0;
+  const apply = (next) => onChange(Math.max(Math.round(next * 100) / 100, min));
+  return (
+    <div className="height-field">
+      <span>{label}</span>
+      <div className="height-controls">
+        <button type="button" onClick={() => apply(current - step)} aria-label={`降低${label}`}>−</button>
+        <input
+          aria-label={label}
+          type="number"
+          step={step}
+          min={min}
+          value={current}
+          onChange={(event) => apply(Number(event.target.value))}
+        />
+        <button type="button" onClick={() => apply(current + step)} aria-label={`增加${label}`}>＋</button>
+      </div>
+    </div>
+  );
+}
+
 function PlantCard({ plant, profile, template, specimenIndex, onSelect, movePlant, updatePlant, removePlant }) {
   const name = profile?.commonName || plant.plantId;
   const [centerX, centerZ] = plantCenter(plant);
@@ -783,7 +848,7 @@ function StructureCard({ structure, update, remove }) {
         <NumberField label="中心 Z" value={structure.z} onChange={(z) => update({ z })} />
         <NumberField label="宽（米）" value={structure.width} min={0.2} onChange={(width) => update({ width: Math.max(width, 0.2) })} />
         <NumberField label="深（米）" value={structure.depth} min={0.1} onChange={(depth) => update({ depth: Math.max(depth, 0.1) })} />
-        <NumberField label="高（米）" value={structure.height} min={0.02} onChange={(height) => update({ height: Math.max(height, 0.02) })} />
+        <HeightField label="高（米）" value={structure.height} min={0.02} onChange={(height) => update({ height })} />
         {structure.kind === "stairs" ? (
           <NumberField label="台阶数" value={structure.steps || 5} step={1} min={2} onChange={(steps) => update({ steps: Math.max(Math.round(steps), 2) })} />
         ) : (
@@ -810,7 +875,7 @@ function TerraceCard({ terrace, update, remove }) {
         <NumberField label="中心 Z" value={terrace.z} onChange={(z) => update({ z })} />
         <NumberField label="宽（米）" value={terrace.width} min={0.5} onChange={(width) => update({ width: Math.max(width, 0.5) })} />
         <NumberField label="深（米）" value={terrace.depth} min={0.5} onChange={(depth) => update({ depth: Math.max(depth, 0.5) })} />
-        <NumberField label="标高（米）" value={terrace.elevation} step={0.05} onChange={(elevation) => update({ elevation: Math.max(elevation, 0) })} />
+        <HeightField label="标高（米）" value={terrace.elevation} step={0.05} min={0} onChange={(elevation) => update({ elevation })} />
       </div>
       <button type="button" className="icon-button danger" onClick={remove} aria-label={`删除${terrace.name || "台地"}`}>
         <Trash2 size={14} /> 删除台地
@@ -870,40 +935,47 @@ function AreaCard({ area, isBed, zone, update, updateZone, remove }) {
   );
 }
 
-// —— 布局面板：花园尺寸、添加地形/结构/区域、保存布局 ——
+// —— 建造面板（建造模式的左侧抽屉）：结构库、花园尺寸、恢复默认地形、保存布局 ——
 
-function LayoutPanel({ template, layoutDirty, onMeta, onAddBed, onAddExclusion, onAddTerrace, onAddStructure, onSave }) {
+function BuildPanel({ template, layoutDirty, onMeta, onAddBed, onAddExclusion, onAddTerrace, onAddStructure, onReset, onSave }) {
   if (!template) return <p className="summary-text">布局加载中…</p>;
   return (
     <section className="panel layout-panel">
       <div className="panel-head">
-        <h2>花园布局</h2>
+        <h2>建造</h2>
         <button type="button" onClick={onSave} aria-label={template.builtin ? "另存为自定义布局" : "保存布局"}>
           <Save size={15} /> {template.builtin ? "另存为自定义布局" : "保存布局"}
         </button>
       </div>
+      <p className="summary-text">建造模式下植物不会挡点击：点选/拖拽挡土墙、台阶、台地、种植床即可编辑，高度在左下卡片里调。</p>
       {template.builtin ? (
-        <p className="summary-text">当前是内置模板。任何地形/结构修改在保存时会另存为自定义布局，并自动应用到当前设计。</p>
+        <p className="summary-text">当前是内置模板。地形/结构修改在保存时会另存为自定义布局，并自动应用到当前设计。</p>
       ) : null}
       {layoutDirty ? <p className="summary-text warning-text">有未保存的布局修改。</p> : null}
-      <label><span>布局名称</span><input aria-label="布局名称" value={template.name || ""} onChange={(event) => onMeta({ name: event.target.value })} /></label>
-      <div className="field-row">
-        <NumberField label="宽（东西向，米）" value={template.widthM} step={0.5} min={2} onChange={(widthM) => onMeta({ widthM: Math.max(widthM, 2) })} />
-        <NumberField label="深（南北向，米）" value={template.depthM} step={0.5} min={2} onChange={(depthM) => onMeta({ depthM: Math.max(depthM, 2) })} />
-      </div>
-      <h3 className="layout-subtitle">添加元素（添加后在画布中拖到位置）</h3>
+      <h3 className="layout-subtitle">结构库（添加后在画布中拖到位置）</h3>
       <div className="layout-add-grid">
-        <button type="button" onClick={onAddBed} aria-label="添加种植床"><Plus size={14} /> 种植床</button>
-        <button type="button" onClick={() => onAddExclusion("rectangle")} aria-label="添加矩形禁植区"><Plus size={14} /> 矩形禁植区</button>
-        <button type="button" onClick={() => onAddExclusion("circle")} aria-label="添加圆形禁植区"><Plus size={14} /> 圆形禁植区</button>
-        <button type="button" onClick={onAddTerrace} aria-label="添加台地"><Plus size={14} /> 台地</button>
         {Object.keys(STRUCTURE_KIND_LABELS).map((kind) => (
           <button type="button" key={kind} onClick={() => onAddStructure(kind)} aria-label={`添加${structureKindLabel(kind)}`}>
             <Plus size={14} /> {structureKindLabel(kind)}
           </button>
         ))}
+        <button type="button" onClick={onAddTerrace} aria-label="添加台地"><Plus size={14} /> 台地</button>
       </div>
-      <p className="summary-text">点选画布中的任何元素（植物 / 种植床 / 禁植区 / 台地 / 结构）即可编辑或删除；俯视视角最适合整理平面布局。</p>
+      <h3 className="layout-subtitle">种植区域</h3>
+      <div className="layout-add-grid">
+        <button type="button" onClick={onAddBed} aria-label="添加种植床"><Plus size={14} /> 种植床</button>
+        <button type="button" onClick={() => onAddExclusion("rectangle")} aria-label="添加矩形禁植区"><Plus size={14} /> 矩形禁植区</button>
+        <button type="button" onClick={() => onAddExclusion("circle")} aria-label="添加圆形禁植区"><Plus size={14} /> 圆形禁植区</button>
+      </div>
+      <label><span>布局名称</span><input aria-label="布局名称" value={template.name || ""} onChange={(event) => onMeta({ name: event.target.value })} /></label>
+      <div className="field-row">
+        <NumberField label="宽（东西向，米）" value={template.widthM} step={0.5} min={2} onChange={(widthM) => onMeta({ widthM: Math.max(widthM, 2) })} />
+        <NumberField label="深（南北向，米）" value={template.depthM} step={0.5} min={2} onChange={(depthM) => onMeta({ depthM: Math.max(depthM, 2) })} />
+      </div>
+      <button type="button" className="reset-terrain" onClick={onReset} aria-label="恢复默认后院地形">
+        <RotateCcw size={14} /> 恢复默认后院地形（挡土墙/台阶/栅栏/台地）
+      </button>
+      <p className="summary-text">俯视视角最适合整理平面布局；误删了地形随时用上面按钮找回。</p>
     </section>
   );
 }

@@ -27,7 +27,7 @@ function jitter(index, spread = 0.14) {
   return 1 - spread / 2 + ((index * 37) % 100) / 100 * spread;
 }
 
-export function GardenPlant({ profile, color, position, index, selected, onPointerDown }) {
+export function GardenPlant({ profile, color, position, index, selected }) {
   const marker = selected ? (
     <mesh position={[position[0], position[1] + 0.04, position[2]]} rotation={[-Math.PI / 2, 0, 0]}>
       <ringGeometry args={[0.28, 0.38, 32]} />
@@ -40,7 +40,7 @@ export function GardenPlant({ profile, color, position, index, selected, onPoint
   const form = profile?.form || "";
   const rotation = [0, (index * 1.7) % (Math.PI * 2), 0];
   const scale = jitter(index);
-  const shared = { color, height, spread, index, onPointerDown };
+  const shared = { color, height, spread, index };
 
   let body;
   if (type === "tree") {

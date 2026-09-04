@@ -134,6 +134,31 @@ export function defaultDropPoint(template) {
   return { x: 0, z: 0 };
 }
 
+// Drop point for a newly added cluster that does not sit on top of an existing
+// one: start at defaultDropPoint and spiral outwards ring by ring (spaced by the
+// plant's spacing) until the point is at least one spacing away from every
+// enabled cluster centre. Falls back to the start point after 12 rings.
+export function nextDropPoint(template, state, profile) {
+  const base = defaultDropPoint(template);
+  const spacing = Math.max(profile?.spacingM || 0.5, 0.3);
+  const centers = (state?.plants || [])
+    .filter((plant) => plant.enabled !== false && (plant.count ?? 1) > 0)
+    .map(plantCenter);
+  const isFree = (x, z) => centers.every(([cx, cz]) => Math.hypot(cx - x, cz - z) >= spacing - 1e-6);
+  const start = clampPlantPosition(template, base.x, base.z);
+  if (isFree(start.x, start.z)) return start;
+  for (let ring = 1; ring <= 12; ring += 1) {
+    const ringCount = ring * 6;
+    for (let index = 0; index < ringCount; index += 1) {
+      const angle = (index / ringCount) * Math.PI * 2 + ring * 0.5;
+      const radius = ring * spacing;
+      const candidate = clampPlantPosition(template, base.x + Math.cos(angle) * radius, base.z + Math.sin(angle) * radius);
+      if (isFree(candidate.x, candidate.z)) return candidate;
+    }
+  }
+  return start;
+}
+
 // Look up a template item (terrace / structure / bed / exclusion) by kind and
 // id. Shared by the editor mutations, the selection card and the scene.
 export function findTemplateItem(template, kind, id) {

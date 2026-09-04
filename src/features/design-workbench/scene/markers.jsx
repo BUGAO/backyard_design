@@ -4,8 +4,8 @@ export function isSelected(selection, kind, id) {
   return selection && selection.kind === kind && selection.id === id;
 }
 
-// 选中态：对象足迹四周的金色描边框。
-export function SelectionFootprint({ x, z, width, depth, y }) {
+// 选中态：对象足迹四周的金色描边框（悬停态复用同一形状，换成白色）。
+export function SelectionFootprint({ x, z, width, depth, y, color = "#f3c64e", opacity = 0.9 }) {
   const w = Math.max(width, 0.4) + 0.24;
   const d = Math.max(depth, 0.4) + 0.24;
   const bar = 0.07;
@@ -19,7 +19,7 @@ export function SelectionFootprint({ x, z, width, depth, y }) {
       ].map(([px, pz, sw, sd], index) => (
         <mesh key={index} position={[px, 0, pz]} rotation={[-Math.PI / 2, 0, 0]}>
           <planeGeometry args={[sw, sd]} />
-          <meshBasicMaterial color="#f3c64e" transparent opacity={0.9} depthWrite={false} />
+          <meshBasicMaterial color={color} transparent opacity={opacity} depthWrite={false} />
         </mesh>
       ))}
     </group>

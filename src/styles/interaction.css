@@ -1,1 +1,16 @@
 /* 阶段 1 交互层（悬停高亮 / 光标 / 拖拽态）样式。所有者：交互层 agent。 */
+
+/* 指针事件在触摸设备上不被浏览器滚动/缩放抢走（OrbitControls 也会设置，这里兜底）。 */
+.scene-panel canvas {
+  touch-action: none;
+}
+
+/* 拖拽中：窗口级监听让指针可以离开画布，期间不要选中面板文字；光标由 cursor.js 内联写入，这里兜底。 */
+.scene-panel[data-dragging="true"] {
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.scene-panel[data-dragging="true"] canvas {
+  cursor: grabbing;
+}

@@ -2,6 +2,7 @@ import { Canvas } from "@react-three/fiber";
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { plantCenter, resolveSpecimenPositions } from "./geometry.js";
+import { shouldIgnorePointerMissed } from "./interaction/useDragTool.js";
 import { cameraPresetsFor } from "./scene/cameras.jsx";
 import { GardenWorld } from "./scene/GardenWorld.jsx";
 import { SceneToolbar } from "./scene/SceneToolbar.jsx";
@@ -27,8 +28,14 @@ export function GardenScene({
   captureRef,
   view: controlledView,
   onViewChange,
-  insets
+  insets,
+  // 交互层接缝：拖拽批次回调、场景 API（beginAttach 等）、相机桥（从库拖入的 drop zone 会用到）
+  onDragStart,
+  onDragEnd,
+  sceneApiRef,
+  bridgeRef
 }) {
+  const sectionRef = useRef(null);
   const [internalView, setInternalView] = useState("orbit");
   const view = controlledView === undefined ? internalView : controlledView;
   function setView(next) {
@@ -94,7 +101,11 @@ export function GardenScene({
               captureRef.current = () => gl.domElement.toDataURL("image/png");
             }
           }}
-          onPointerMissed={() => onSelect(null)}
+          onPointerMissed={() => {
+            // 拖动超过 3px 松手 / attach 落下后的 click 不算点空，否则会取消刚拖完的选中
+            if (shouldIgnorePointerMissed()) return;
+            onSelect(null);
+          }}
         >
           <Suspense fallback={null}>
             <GardenWorld
@@ -115,6 +126,11 @@ export function GardenScene({
               onMovePlant={onMovePlant}
               onMoveTemplateItem={onMoveTemplateItem}
               controlsRef={controlsRef}
+              bridgeRef={bridgeRef}
+              sceneElementRef={sectionRef}
+              sceneApiRef={sceneApiRef}
+              onDragStart={onDragStart}
+              onDragEnd={onDragEnd}
             />
           </Suspense>
         </Canvas>

@@ -1,0 +1,314 @@
+import {
+  clampPlantPosition,
+  defaultDropPoint,
+  findTemplateItem,
+  normalizePlantSpecimens,
+  plantCenter,
+  resolveSpecimenPositions,
+  templateBounds
+} from "../geometry.js";
+import { structureKindLabel } from "../labels.js";
+
+// 文档变更命令：每个命令签名 (doc, ctx, ...args) => doc'，纯函数、不改入参。
+//   doc = { state, templateDraft, layoutDirty }
+//   ctx = { template, savedTemplate, plantsById, builtin }（由 store 在执行时从当前状态取，消除陈旧闭包）
+// 返回原 doc 引用表示"没有变化"，store 据此跳过历史记录。
+// 历史条目持有旧 doc 的引用，命令绝不能原地修改 doc.state；模板变更只改克隆体。
+
+export function cloneTemplate(template) {
+  return JSON.parse(JSON.stringify(template));
+}
+
+// 新结构的默认参数，按种类给一个能直接看见、方便再拖拽调整的起始体量。
+export const STRUCTURE_DEFAULTS = {
+  "retaining-wall": { width: 4, depth: 0.4, height: 0.8 },
+  stairs: { width: 1.5, depth: 1.8, height: 0.8, steps: 5 },
+  fence: { width: 4, depth: 0.15, height: 1.6 },
+  platform: { width: 2.4, depth: 1.8, height: 0.08 },
+  tree: { width: 2.4, depth: 2.4, height: 2.8 }
+};
+
+export function defaultColorFor(profile) {
+  if (profile.displayColor) return profile.displayColor;
+  const byType = {
+    tree: "#b34f5c",
+    shrub: "#e8b9c8",
+    perennial: "#8f7bb7",
+    grass: "#c5a36b",
+    bulb: "#e3a23c",
+    climber: "#d96f85",
+    groundcover: "#6f9c61"
+  };
+  if (profile.evergreen) return "#31543a";
+  return byType[profile.type] || "#6f9c61";
+}
+
+// 可选落点：只有形如 { x, z } 的有限坐标才生效，其他参数（如点击事件）一律忽略，
+// 走原来的默认落点。阶段 1 拖入源 agent 用它把库中对象放到指针处。
+export function dropPointOr(at, fallback) {
+  return at && Number.isFinite(at.x) && Number.isFinite(at.z) ? { x: at.x, z: at.z } : fallback;
+}
+
+// 模板项的显示名（历史标签与状态栏用）。
+export function templateItemName(kind, item) {
+  if (item?.name) return item.name;
+  if (kind === "structure") return structureKindLabel(item?.kind);
+  if (kind === "terrace") return "台地";
+  if (kind === "area") return "种植床";
+  return "禁植区";
+}
+
+function withState(doc, state) {
+  return { ...doc, state };
+}
+
+// —— 植物 ——
+
+export function updatePlantCommand(doc, { template, plantsById }, plantId, patch) {
+  const current = doc.state;
+  return withState(doc, {
+    ...current,
+    plants: current.plants.map((plant) => {
+      if (plant.plantId !== plantId) return plant;
+      const next = { ...plant, ...patch };
+      if (Object.hasOwn(patch, "count")) {
+        return { ...next, specimens: normalizePlantSpecimens(template, next, next.count, plantsById[plantId]?.spacingM) };
+      }
+      return next;
+    })
+  });
+}
+
+export function movePlantCommand(doc, { template, plantsById }, plantId, x, z, options = {}) {
+  const current = doc.state;
+  return withState(doc, {
+    ...current,
+    plants: current.plants.map((plant) => {
+      if (plant.plantId !== plantId) return plant;
+      if (Number.isInteger(options.specimenIndex)) {
+        const specimens = resolveSpecimenPositions(template, plant, plantsById[plantId]?.spacingM);
+        const clamped = clampPlantPosition(template, x, z);
+        specimens[options.specimenIndex] = {
+          ...(specimens[options.specimenIndex] || { id: `${plant.plantId}-${options.specimenIndex + 1}` }),
+          x: clamped.x,
+          z: clamped.z
+        };
+        return { ...plant, specimens };
+      }
+      const next = clampPlantPosition(template, x, z);
+      const currentX = Number.isFinite(plant.x) ? plant.x : next.x;
+      const currentZ = Number.isFinite(plant.z) ? plant.z : next.z;
+      const dx = next.x - currentX;
+      const dz = next.z - currentZ;
+      const specimens = resolveSpecimenPositions(template, plant, plantsById[plantId]?.spacingM).map((specimen) => {
+        const moved = clampPlantPosition(template, specimen.x + dx, specimen.z + dz);
+        return { ...specimen, x: moved.x, z: moved.z };
+      });
+      return { ...plant, x: next.x, z: next.z, specimens };
+    })
+  });
+}
+
+export function removePlantCommand(doc, ctx, plantId) {
+  const current = doc.state;
+  if (!current.plants.some((plant) => plant.plantId === plantId)) return doc;
+  return withState(doc, {
+    ...current,
+    plants: current.plants.filter((plant) => plant.plantId !== plantId),
+    customPlants: (current.customPlants || []).filter((custom) => custom.id !== plantId)
+  });
+}
+
+// 删单株：保留其余单株的手工坐标与 id，count = 剩余株数；删到 0 株退化为整组移除。
+export function removeSpecimenCommand(doc, ctx, plantId, index) {
+  const current = doc.state;
+  const plant = current.plants.find((candidate) => candidate.plantId === plantId);
+  if (!plant || !Number.isInteger(index)) return doc;
+  const specimens = resolveSpecimenPositions(ctx.template, plant, ctx.plantsById[plantId]?.spacingM);
+  if (index < 0 || index >= specimens.length) return doc;
+  const remaining = specimens.filter((_, candidate) => candidate !== index);
+  if (remaining.length === 0) return removePlantCommand(doc, ctx, plantId);
+  return withState(doc, {
+    ...current,
+    plants: current.plants.map((candidate) => candidate === plant ? { ...plant, count: remaining.length, specimens: remaining } : candidate)
+  });
+}
+
+export function addPlantCommand(doc, { template }, profile, at) {
+  const current = doc.state;
+  const drop = dropPointOr(at, defaultDropPoint(template));
+  const selectionSeed = {
+    plantId: profile.id,
+    zoneId: "",
+    x: drop.x,
+    z: drop.z,
+    count: 3,
+    color: defaultColorFor(profile),
+    enabled: true
+  };
+  return withState(doc, {
+    ...current,
+    plants: [...current.plants, { ...selectionSeed, specimens: normalizePlantSpecimens(template, selectionSeed, selectionSeed.count, profile.spacingM) }]
+  });
+}
+
+export function addCustomPlantCommand(doc, { template }, custom, at) {
+  const current = doc.state;
+  const drop = dropPointOr(at, defaultDropPoint(template));
+  const selectionSeed = {
+    plantId: custom.id,
+    zoneId: "",
+    x: drop.x,
+    z: drop.z,
+    count: custom.count,
+    color: custom.color,
+    enabled: true
+  };
+  return withState(doc, {
+    ...current,
+    customPlants: [...(current.customPlants || []), custom],
+    plants: [...current.plants, { ...selectionSeed, specimens: normalizePlantSpecimens(template, selectionSeed, custom.count, custom.spacingM) }]
+  });
+}
+
+// —— 布局（模板） ——
+
+export function editTemplateCommand(doc, { template }, mutate) {
+  if (!template) return doc;
+  // ctx.template 已是 templateDraft || savedTemplate
+  const next = cloneTemplate(template);
+  mutate(next);
+  return { ...doc, templateDraft: next, layoutDirty: true };
+}
+
+export function moveTemplateItemCommand(doc, ctx, kind, id, x, z) {
+  const bounds = templateBounds(ctx.template);
+  const clampedX = Math.min(bounds.maxX + 0.2, Math.max(bounds.minX - 0.2, x));
+  const clampedZ = Math.min(bounds.maxZ + 0.2, Math.max(bounds.minZ - 0.2, z));
+  return editTemplateCommand(doc, ctx, (next) => {
+    const item = findTemplateItem(next, kind, id);
+    if (item) {
+      item.x = clampedX;
+      item.z = clampedZ;
+    }
+  });
+}
+
+export function updateTemplateItemCommand(doc, ctx, kind, id, patch) {
+  return editTemplateCommand(doc, ctx, (next) => {
+    const item = findTemplateItem(next, kind, id);
+    if (item) Object.assign(item, patch);
+  });
+}
+
+// 一次提交同时改床位名与其 zone 名（禁植区只有自身名字）。
+export function renameAreaCommand(doc, ctx, id, name) {
+  return editTemplateCommand(doc, ctx, (next) => {
+    const area = findTemplateItem(next, "area", id) || findTemplateItem(next, "exclusion", id);
+    if (!area) return;
+    area.name = name;
+    const zone = (next.zones || []).find((candidate) => candidate.id === (area.zoneId || area.id));
+    if (zone && (next.plantableAreas || []).includes(area)) zone.name = name;
+  });
+}
+
+export function removeTemplateItemCommand(doc, ctx, kind, id) {
+  return editTemplateCommand(doc, ctx, (next) => {
+    if (kind === "terrace") next.terraces = (next.terraces || []).filter((item) => item.id !== id);
+    if (kind === "structure") next.structures = (next.structures || []).filter((item) => item.id !== id);
+    if (kind === "exclusion") next.exclusionAreas = (next.exclusionAreas || []).filter((item) => item.id !== id);
+    if (kind === "area") {
+      next.plantableAreas = (next.plantableAreas || []).filter((item) => item.id !== id);
+      next.zones = (next.zones || []).filter((zone) => zone.id !== id || (next.plantableAreas || []).some((area) => area.zoneId === zone.id));
+    }
+  });
+}
+
+export function updateZoneCommand(doc, ctx, zoneId, patch) {
+  return editTemplateCommand(doc, ctx, (next) => {
+    let zone = (next.zones || []).find((candidate) => candidate.id === zoneId);
+    if (!zone) {
+      zone = { id: zoneId, name: "种植床", light: "full-sun", water: "medium", ph: "neutral", constraints: [] };
+      next.zones = [...(next.zones || []), zone];
+    }
+    Object.assign(zone, patch);
+  });
+}
+
+// id 在命令外生成（Date.now()），redo 恢复的是同一份快照，id 不变。
+export function addBedCommand(doc, ctx, id, at) {
+  const drop = dropPointOr(at, { x: 0, z: 0 });
+  return editTemplateCommand(doc, ctx, (next) => {
+    next.plantableAreas = next.plantableAreas || [];
+    next.zones = next.zones || [];
+    next.plantableAreas.push({ id, zoneId: id, name: `种植床 ${next.plantableAreas.length + 1}`, shape: "rectangle", x: drop.x, z: drop.z, width: 2.4, depth: 1.4 });
+    next.zones.push({ id, name: `种植床 ${next.plantableAreas.length}`, light: "full-sun", water: "medium", ph: "neutral", constraints: [] });
+  });
+}
+
+export function addExclusionCommand(doc, ctx, id, shape, at) {
+  const drop = dropPointOr(at, { x: 0, z: 0 });
+  return editTemplateCommand(doc, ctx, (next) => {
+    next.exclusionAreas = next.exclusionAreas || [];
+    const base = { id, name: shape === "circle" ? "禁植圆区（如树根）" : "禁植区（如小径）", shape, x: drop.x, z: drop.z };
+    next.exclusionAreas.push(shape === "circle" ? { ...base, radius: 0.8 } : { ...base, width: 1.6, depth: 1.0 });
+  });
+}
+
+export function addTerraceCommand(doc, ctx, id, at) {
+  const drop = dropPointOr(at, { x: 0, z: -1.5 });
+  return editTemplateCommand(doc, ctx, (next) => {
+    next.terraces = next.terraces || [];
+    next.terraces.push({ id, name: `台地 ${next.terraces.length + 1}`, x: drop.x, z: drop.z, width: 4, depth: 2.5, elevation: 0.5 });
+  });
+}
+
+export function addStructureCommand(doc, ctx, id, kind, at) {
+  const drop = dropPointOr(at, { x: 0, z: 0 });
+  return editTemplateCommand(doc, ctx, (next) => {
+    next.structures = next.structures || [];
+    next.structures.push({ id, kind, name: structureKindLabel(kind), x: drop.x, z: drop.z, ...STRUCTURE_DEFAULTS[kind] });
+  });
+}
+
+// 把内置后院的地形与硬景观拷回当前布局草稿（挡土墙/台阶/栅栏/台地一键找回）
+export function resetTerrainCommand(doc, ctx) {
+  const { builtin } = ctx;
+  if (!builtin) return doc;
+  return editTemplateCommand(doc, ctx, (next) => {
+    next.terraces = cloneTemplate(builtin.terraces || []);
+    next.structures = cloneTemplate(builtin.structures || []);
+    next.widthM = builtin.widthM;
+    next.depthM = builtin.depthM;
+  });
+}
+
+// —— 选择集 ——
+
+// 撤销/删除/装载后校正选择：对象消失 → 清空；单株 index 超出 count → 退化为整组。
+export function reconcileSelection(selection, doc, savedTemplate) {
+  if (!selection) return null;
+  if (selection.kind === "plant") {
+    const plant = doc.state.plants.find((candidate) => candidate.plantId === selection.id);
+    if (!plant) return null;
+    return Number.isInteger(selection.index) && selection.index >= plant.count ? { ...selection, index: null } : selection;
+  }
+  return findTemplateItem(doc.templateDraft || savedTemplate, selection.kind, selection.id) ? selection : null;
+}
+
+// 方向键/拖拽微调用：选中对象当前的中心坐标。
+export function selectionPosition(selection, doc, ctx) {
+  if (!selection) return null;
+  if (selection.kind === "plant") {
+    const plant = doc.state.plants.find((candidate) => candidate.plantId === selection.id);
+    if (!plant) return null;
+    if (Number.isInteger(selection.index)) {
+      const specimen = resolveSpecimenPositions(ctx.template, plant, ctx.plantsById[plant.plantId]?.spacingM)[selection.index];
+      return specimen ? { x: specimen.x, z: specimen.z } : null;
+    }
+    const [x, z] = plantCenter(plant);
+    return { x, z };
+  }
+  const item = findTemplateItem(ctx.template, selection.kind, selection.id);
+  return item ? { x: item.x, z: item.z } : null;
+}

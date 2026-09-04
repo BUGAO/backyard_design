@@ -3,12 +3,15 @@ import { useRef, useState } from "react";
 
 import { SelectionCard } from "./cards/SelectionCard.jsx";
 import { GardenScene } from "./GardenScene.jsx";
+import { useEditorShortcuts } from "./hooks/useEditorShortcuts.js";
 import { BuildPanel } from "./panels/BuildPanel.jsx";
 import { DesignBar } from "./panels/DesignBar.jsx";
+import { HistoryControls } from "./panels/HistoryControls.jsx";
 import { PlantEditor } from "./panels/PlantPanel.jsx";
 import { RulePanel } from "./panels/ScorePanel.jsx";
 import { VersionPanel } from "./panels/VersionPanel.jsx";
 import { PlantingPack } from "./PlantingPack.jsx";
+import { EditorStoreProvider } from "./store/EditorStoreProvider.jsx";
 import { useDesignEditor } from "./store/useDesignEditor.js";
 import { VersionReview } from "./VersionReview.jsx";
 
@@ -22,6 +25,23 @@ import { VersionReview } from "./VersionReview.jsx";
 export function Workbench({ api }) {
   const editor = useDesignEditor(api);
   // SEAM:shortcuts
+  const [legendOpen, setLegendOpen] = useState(false);
+  useEditorShortcuts({
+    // isDragging：集成步接 interactionStore（拖拽进行中全部放行，Esc 交给拖拽工具）
+    undo: editor.undo,
+    redo: editor.redo,
+    clearSelection: () => editor.setSelection(null),
+    deleteSelection: editor.deleteSelection,
+    nudgeSelection: editor.nudgeSelection,
+    rotateSelection: editor.rotateSelection,
+    cancelPlacement: editor.cancelPlacement,
+    toggleLegend: () => setLegendOpen((current) => !current),
+    closeLegend: () => {
+      if (!legendOpen) return false;
+      setLegendOpen(false);
+      return true;
+    }
+  });
   const {
     templates,
     plants,
@@ -79,6 +99,7 @@ export function Workbench({ api }) {
   const captureRef = useRef(null);
 
   return (
+    <EditorStoreProvider store={editor.store}>
     <main className="studio-shell">{/* SEAM:plan-layout */}
       <div className="studio-canvas">
         <GardenScene
@@ -129,6 +150,16 @@ export function Workbench({ api }) {
         />
         <div className="topbar-actions">
           {/* SEAM:history-controls */}
+          <HistoryControls
+            canUndo={editor.canUndo}
+            canRedo={editor.canRedo}
+            undoLabel={editor.undoLabel}
+            redoLabel={editor.redoLabel}
+            onUndo={editor.undo}
+            onRedo={editor.redo}
+            legendOpen={legendOpen}
+            setLegendOpen={setLegendOpen}
+          />
           <button type="button" onClick={() => saveDesign().catch((saveError) => setError(saveError.message))}>
             <Save size={15} /> 保存设计
           </button>
@@ -249,5 +280,6 @@ export function Workbench({ api }) {
         updateZone={updateZone}
       />
     </main>
+    </EditorStoreProvider>
   );
 }

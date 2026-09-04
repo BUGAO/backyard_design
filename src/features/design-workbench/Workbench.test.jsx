@@ -289,3 +289,242 @@ describe("Workbench", () => {
     expect(screen.getByLabelText("高（米）")).toHaveValue(1);
   });
 });
+
+describe("撤销 / 重做与快捷键", () => {
+  const signature = (scene) => scene.getAttribute("data-scene-signature");
+
+  test("整组向东移动后 ⌘Z 回到原坐标，⇧⌘Z 与 ⌃Y 再次东移", async () => {
+    render(<Workbench api={createApi()} />);
+
+    const scene = await screen.findByLabelText("交互式 3D 花园场景");
+    expect(signature(scene)).toContain("rose:-4.28:-0.7");
+    await userEvent.click(screen.getByRole("button", { name: "选择灌木月季" }));
+    await userEvent.click(screen.getByRole("button", { name: "整组向东移动" }));
+    expect(signature(scene)).toContain("rose:-3.93:-0.7");
+
+    await userEvent.keyboard("{Meta>}z{/Meta}");
+    expect(signature(scene)).toContain("rose:-4.28:-0.7");
+    expect(screen.getByText("已撤销：移动灌木月季")).toBeInTheDocument();
+
+    await userEvent.keyboard("{Shift>}{Meta>}z{/Meta}{/Shift}");
+    expect(signature(scene)).toContain("rose:-3.93:-0.7");
+    expect(screen.getByText("已重做：移动灌木月季")).toBeInTheDocument();
+
+    await userEvent.keyboard("{Control>}z{/Control}");
+    expect(signature(scene)).toContain("rose:-4.28:-0.7");
+    await userEvent.keyboard("{Control>}y{/Control}");
+    expect(signature(scene)).toContain("rose:-3.93:-0.7");
+  });
+
+  test("撤销 / 重做按钮随历史启用；每次点击一条历史", async () => {
+    render(<Workbench api={createApi()} />);
+
+    const scene = await screen.findByLabelText("交互式 3D 花园场景");
+    const undoButton = screen.getByRole("button", { name: "撤销" });
+    const redoButton = screen.getByRole("button", { name: "重做" });
+    expect(undoButton).toBeDisabled();
+    expect(redoButton).toBeDisabled();
+
+    await userEvent.click(screen.getByRole("button", { name: "选择灌木月季" }));
+    await userEvent.click(screen.getByRole("button", { name: "整组向东移动" }));
+    await userEvent.click(screen.getByRole("button", { name: "整组向北移动" }));
+    expect(undoButton).toBeEnabled();
+    expect(undoButton).toHaveAttribute("title", expect.stringContaining("移动灌木月季"));
+    expect(redoButton).toBeDisabled();
+
+    await userEvent.click(undoButton);
+    expect(signature(scene)).toContain("rose:-3.93:-0.7");
+    expect(redoButton).toBeEnabled();
+    await userEvent.click(undoButton);
+    expect(signature(scene)).toContain("rose:-4.28:-0.7");
+    expect(undoButton).toBeDisabled();
+
+    await userEvent.click(redoButton);
+    expect(signature(scene)).toContain("rose:-3.93:-0.7");
+    expect(undoButton).toBeEnabled();
+  });
+
+  test("Delete 删除选中结构，⌘Z 找回", async () => {
+    render(<Workbench api={createApi()} />);
+
+    const scene = await screen.findByLabelText("交互式 3D 花园场景");
+    await userEvent.click(screen.getByRole("button", { name: "建造模式" }));
+    await userEvent.click(screen.getByRole("button", { name: "添加平台" }));
+    expect(await screen.findByLabelText(/已选中平台/)).toBeInTheDocument();
+    expect(signature(scene)).toContain("platform-");
+
+    await userEvent.keyboard("{Delete}");
+    expect(signature(scene)).not.toContain("platform-");
+    expect(screen.queryByLabelText(/已选中平台/)).not.toBeInTheDocument();
+
+    await userEvent.keyboard("{Meta>}z{/Meta}");
+    expect(signature(scene)).toContain("platform-");
+    expect(screen.getByText("已撤销：删除平台")).toBeInTheDocument();
+  });
+
+  test("输入框内按 Delete 不删除对象", async () => {
+    render(<Workbench api={createApi()} />);
+
+    const scene = await screen.findByLabelText("交互式 3D 花园场景");
+    await userEvent.click(screen.getByRole("button", { name: "建造模式" }));
+    await userEvent.click(screen.getByRole("button", { name: "添加平台" }));
+    expect(await screen.findByLabelText(/已选中平台/)).toBeInTheDocument();
+
+    await userEvent.click(screen.getByLabelText("宽（米）"));
+    await userEvent.keyboard("{Delete}{Backspace}");
+    expect(screen.getByLabelText(/已选中平台/)).toBeInTheDocument();
+    expect(signature(scene)).toContain("platform-");
+  });
+
+  test("数量输入连续改动合并为一条历史", async () => {
+    render(<Workbench api={createApi()} />);
+
+    const countInput = await screen.findByLabelText("绣球数量");
+    await userEvent.clear(countInput);
+    await userEvent.type(countInput, "9");
+    expect(countInput).toHaveValue(9);
+
+    const undoButton = screen.getByRole("button", { name: "撤销" });
+    await userEvent.click(undoButton);
+    expect(screen.getByLabelText("绣球数量")).toHaveValue(3);
+    expect(undoButton).toBeDisabled();
+  });
+
+  test("方向键微调选中植物：0.1m，Shift 0.5m", async () => {
+    render(<Workbench api={createApi()} />);
+
+    const scene = await screen.findByLabelText("交互式 3D 花园场景");
+    await userEvent.click(screen.getByRole("button", { name: "选择灌木月季" }));
+    await userEvent.keyboard("{ArrowRight}");
+    expect(signature(scene)).toContain("rose:-4.18:-0.7");
+    await userEvent.keyboard("{Shift>}{ArrowRight}{/Shift}");
+    expect(signature(scene)).toContain("rose:-3.68:-0.7");
+    await userEvent.keyboard("{ArrowUp}");
+    expect(signature(scene)).toContain("rose:-3.68:-0.8");
+
+    // 一段连按合并为一条：一次撤销回到起点
+    await userEvent.keyboard("{Meta>}z{/Meta}");
+    expect(signature(scene)).toContain("rose:-4.28:-0.7");
+    expect(screen.getByRole("button", { name: "撤销" })).toBeDisabled();
+  });
+
+  test("R 旋转选中结构 15°，⇧R 反向；台阶不可旋转", async () => {
+    render(<Workbench api={createApi()} />);
+
+    await screen.findByLabelText("交互式 3D 花园场景");
+    await userEvent.click(screen.getByRole("button", { name: "建造模式" }));
+    await userEvent.click(screen.getByRole("button", { name: "添加挡土墙" }));
+    expect(await screen.findByLabelText(/已选中挡土墙/)).toBeInTheDocument();
+    expect(screen.getByLabelText("旋转（度）")).toHaveValue(0);
+
+    await userEvent.keyboard("r");
+    expect(screen.getByLabelText("旋转（度）")).toHaveValue(15);
+    await userEvent.keyboard("{Shift>}r{/Shift}");
+    expect(screen.getByLabelText("旋转（度）")).toHaveValue(0);
+    await userEvent.keyboard("{Shift>}r{/Shift}");
+    expect(screen.getByLabelText("旋转（度）")).toHaveValue(345);
+
+    await userEvent.click(screen.getByRole("button", { name: "添加台阶" }));
+    expect(await screen.findByLabelText(/已选中台阶/)).toBeInTheDocument();
+    const undoButton = screen.getByRole("button", { name: "撤销" });
+    await userEvent.keyboard("r");
+    expect(undoButton).toHaveAttribute("title", expect.stringContaining("添加台阶"));
+  });
+
+  test("Esc 取消选中；? 切换快捷键说明且 Esc 先关说明", async () => {
+    render(<Workbench api={createApi()} />);
+
+    await screen.findByLabelText("交互式 3D 花园场景");
+    await userEvent.click(screen.getByRole("button", { name: "选择灌木月季" }));
+    expect(screen.getByLabelText("已选中灌木月季")).toBeInTheDocument();
+
+    expect(screen.queryByRole("dialog", { name: "快捷键说明" })).not.toBeInTheDocument();
+    await userEvent.keyboard("?");
+    expect(screen.getByRole("dialog", { name: "快捷键说明" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "快捷键" })).toHaveAttribute("aria-pressed", "true");
+
+    await userEvent.keyboard("{Escape}");
+    expect(screen.queryByRole("dialog", { name: "快捷键说明" })).not.toBeInTheDocument();
+    expect(screen.getByLabelText("已选中灌木月季")).toBeInTheDocument();
+
+    await userEvent.keyboard("{Escape}");
+    expect(screen.queryByLabelText("已选中灌木月季")).not.toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole("button", { name: "快捷键" }));
+    expect(screen.getByRole("dialog", { name: "快捷键说明" })).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "关闭快捷键说明" }));
+    expect(screen.queryByRole("dialog", { name: "快捷键说明" })).not.toBeInTheDocument();
+  });
+
+  test("高度步进每次点击一条历史；键入连续合并", async () => {
+    render(<Workbench api={createApi()} />);
+
+    await screen.findByLabelText("交互式 3D 花园场景");
+    await userEvent.click(screen.getByRole("button", { name: "建造模式" }));
+    await userEvent.click(screen.getByRole("button", { name: "添加挡土墙" }));
+    expect(await screen.findByLabelText(/已选中挡土墙/)).toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole("button", { name: "增加高（米）" }));
+    await userEvent.click(screen.getByRole("button", { name: "增加高（米）" }));
+    expect(screen.getByLabelText("高（米）")).toHaveValue(1);
+    await userEvent.keyboard("{Meta>}z{/Meta}");
+    expect(screen.getByLabelText("高（米）")).toHaveValue(0.9);
+
+    fireEvent.change(screen.getByLabelText("宽（米）"), { target: { value: "4.5" } });
+    fireEvent.change(screen.getByLabelText("宽（米）"), { target: { value: "5" } });
+    expect(screen.getByLabelText("宽（米）")).toHaveValue(5);
+    await userEvent.click(screen.getByRole("button", { name: "撤销" }));
+    expect(screen.getByLabelText("宽（米）")).toHaveValue(4);
+    expect(screen.getByLabelText("高（米）")).toHaveValue(0.9);
+  });
+
+  test("恢复默认后院地形可撤销", async () => {
+    render(<Workbench api={createApi()} />);
+
+    const scene = await screen.findByLabelText("交互式 3D 花园场景");
+    await userEvent.click(screen.getByRole("button", { name: "建造模式" }));
+    await userEvent.click(screen.getByRole("button", { name: "添加平台" }));
+    await userEvent.click(screen.getByRole("button", { name: "恢复默认后院地形" }));
+    expect(signature(scene)).not.toContain("platform-");
+
+    await userEvent.keyboard("{Meta>}z{/Meta}");
+    expect(signature(scene)).toContain("platform-");
+    expect(signature(scene)).toContain("retaining-wall");
+    expect(screen.getByText("已撤销：恢复默认地形")).toBeInTheDocument();
+  });
+
+  test("保存布局后历史清空、撤销按钮禁用", async () => {
+    const api = createApi();
+    render(<Workbench api={api} />);
+
+    await screen.findByLabelText("交互式 3D 花园场景");
+    await userEvent.click(screen.getByRole("button", { name: "建造模式" }));
+    await userEvent.click(screen.getByRole("button", { name: "添加平台" }));
+    const undoButton = screen.getByRole("button", { name: "撤销" });
+    expect(undoButton).toBeEnabled();
+
+    await userEvent.click(screen.getByRole("button", { name: "保存布局" }));
+    await waitFor(() => expect(api.createTemplate).toHaveBeenCalled());
+    await waitFor(() => expect(undoButton).toBeDisabled());
+    expect(screen.queryByText("布局已修改但尚未保存 —— 评分仍基于已保存布局。")).not.toBeInTheDocument();
+  });
+
+  test("恢复版本是一条可撤销的历史", async () => {
+    render(<Workbench api={createApi()} />);
+
+    const scene = await screen.findByLabelText("交互式 3D 花园场景");
+    await userEvent.click(screen.getByRole("button", { name: "版本" }));
+    await userEvent.click(screen.getByRole("button", { name: /保存版本/ }));
+    expect(await screen.findByText("版本 1")).toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole("button", { name: "选择灌木月季" }));
+    await userEvent.click(screen.getByRole("button", { name: "整组向东移动" }));
+    expect(signature(scene)).toContain("rose:-3.93:-0.7");
+
+    await userEvent.click(screen.getByRole("button", { name: "恢复版本 1" }));
+    expect(signature(scene)).toContain("rose:-4.28:-0.7");
+    expect(screen.getByRole("button", { name: "撤销" })).toHaveAttribute("title", expect.stringContaining("恢复版本 1"));
+    await userEvent.keyboard("{Meta>}z{/Meta}");
+    expect(signature(scene)).toContain("rose:-3.93:-0.7");
+  });
+});

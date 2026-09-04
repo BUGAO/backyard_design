@@ -13,8 +13,11 @@ import {
   structureKindLabel,
   waterLabel
 } from "../labels.js";
+import { useEditorStore } from "../store/EditorStoreProvider.jsx";
 
 // —— 选中对象的上下文卡：画布左下角浮动，选什么显示什么 ——
+// 撤销层的两个辅助动作（失焦封口 sealHistory、床位重命名 renameArea）直接从 store 上下文取，
+// 不再多穿一层 props。
 
 export function SelectionCard({
   selection,
@@ -29,6 +32,8 @@ export function SelectionCard({
   removeTemplateItem,
   updateZone
 }) {
+  const sealHistory = useEditorStore((s) => s.sealHistory);
+  const renameArea = useEditorStore((s) => s.renameArea);
   if (!selection) return null;
   if (selection.kind === "plant") {
     const plant = state.plants.find((candidate) => candidate.plantId === selection.id);
@@ -43,16 +48,31 @@ export function SelectionCard({
         movePlant={movePlant}
         updatePlant={updatePlant}
         removePlant={removePlant}
+        sealHistory={sealHistory}
       />
     );
   }
   const item = findTemplateItem(template || {}, selection.kind, selection.id);
   if (!item) return null;
   if (selection.kind === "structure") {
-    return <StructureCard structure={item} update={(patch) => updateTemplateItem("structure", item.id, patch)} remove={() => removeTemplateItem("structure", item.id)} />;
+    return (
+      <StructureCard
+        structure={item}
+        update={(patch, opts) => updateTemplateItem("structure", item.id, patch, opts)}
+        remove={() => removeTemplateItem("structure", item.id)}
+        sealHistory={sealHistory}
+      />
+    );
   }
   if (selection.kind === "terrace") {
-    return <TerraceCard terrace={item} update={(patch) => updateTemplateItem("terrace", item.id, patch)} remove={() => removeTemplateItem("terrace", item.id)} />;
+    return (
+      <TerraceCard
+        terrace={item}
+        update={(patch, opts) => updateTemplateItem("terrace", item.id, patch, opts)}
+        remove={() => removeTemplateItem("terrace", item.id)}
+        sealHistory={sealHistory}
+      />
+    );
   }
   const isBed = selection.kind === "area";
   const zone = isBed ? (template.zones || []).find((candidate) => candidate.id === (item.zoneId || item.id)) : null;
@@ -63,12 +83,24 @@ export function SelectionCard({
       zone={zone}
       update={(patch) => updateTemplateItem(selection.kind, item.id, patch)}
       updateZone={(patch) => updateZone(item.zoneId || item.id, patch)}
+      rename={(name) => renameArea(item.id, name)}
       remove={() => removeTemplateItem(selection.kind, item.id)}
+      sealHistory={sealHistory}
     />
   );
 }
 
-function PlantCard({ plant, profile, template, specimenIndex, onSelect, movePlant, updatePlant, removePlant }) {
+function ShortcutHints({ items }) {
+  return (
+    <p className="card-hint card-shortcuts" aria-label="快捷键提示">
+      {items.map(([keys, action]) => (
+        <span key={keys}><kbd>{keys}</kbd> {action}</span>
+      ))}
+    </p>
+  );
+}
+
+function PlantCard({ plant, profile, template, specimenIndex, onSelect, movePlant, updatePlant, removePlant, sealHistory }) {
   const name = profile?.commonName || plant.plantId;
   const [centerX, centerZ] = plantCenter(plant);
   const specimens = resolveSpecimenPositions(template, plant, profile?.spacingM);
@@ -87,13 +119,14 @@ function PlantCard({ plant, profile, template, specimenIndex, onSelect, movePlan
 
   const scopeLabel = single ? "单株" : "整组";
   return (
-    <div className="selection-card" aria-label={`已选中${name}`}>
+    <div className="selection-card" aria-label={`已选中${name}`} onBlur={() => sealHistory()}>
       <div className="card-head">
         <strong>{name}</strong>
         <span className="card-kind">植物 · {plantTypeLabel(profile?.type || "perennial")}</span>
         <button type="button" className="icon-button" onClick={() => onSelect(null)} aria-label="关闭选中卡">✕</button>
       </div>
       <p className="card-hint">画布中直接拖动单株；按住 Shift 拖动整组。</p>
+      <ShortcutHints items={[["↑↓←→", "微调 0.1m（Shift 0.5m）"], ["Delete", single ? "移除本株" : "移除整组"], ["Esc", "取消选中"]]} />
       <div className="card-row specimen-chips" aria-label="单株选择">
         <button type="button" className={single ? "" : "selected"} onClick={() => onSelect({ kind: "plant", id: plant.plantId, index: null })} aria-label={`选择${name}整组`}>整组</button>
         {specimens.map((specimen, index) => (
@@ -146,20 +179,22 @@ function PlantCard({ plant, profile, template, specimenIndex, onSelect, movePlan
   );
 }
 
-function StructureCard({ structure, update, remove }) {
+function StructureCard({ structure, update, remove, sealHistory }) {
+  const rotatable = structure.kind !== "stairs";
   return (
-    <div className="selection-card" aria-label={`已选中${structure.name || structureKindLabel(structure.kind)}`}>
+    <div className="selection-card" aria-label={`已选中${structure.name || structureKindLabel(structure.kind)}`} onBlur={() => sealHistory()}>
       <div className="card-head">
         <strong>{structure.name || structureKindLabel(structure.kind)}</strong>
         <span className="card-kind">硬景观 · {structureKindLabel(structure.kind)}</span>
       </div>
       <p className="card-hint">画布中拖动可移动位置；下方参数直接改尺寸。</p>
+      <ShortcutHints items={[["↑↓←→", "微调 0.1m（Shift 0.5m）"], ...(rotatable ? [["R", "旋转 15°（Shift 反向）"]] : []), ["Delete", "删除"]]} />
       <div className="card-grid">
         <NumberField label="中心 X" value={structure.x} onChange={(x) => update({ x })} />
         <NumberField label="中心 Z" value={structure.z} onChange={(z) => update({ z })} />
         <NumberField label="宽（米）" value={structure.width} min={0.2} onChange={(width) => update({ width: Math.max(width, 0.2) })} />
         <NumberField label="深（米）" value={structure.depth} min={0.1} onChange={(depth) => update({ depth: Math.max(depth, 0.1) })} />
-        <HeightField label="高（米）" value={structure.height} min={0.02} onChange={(height) => update({ height })} />
+        <HeightField label="高（米）" value={structure.height} min={0.02} onChange={(height, opts) => update({ height }, opts)} />
         {structure.kind === "stairs" ? (
           <NumberField label="台阶数" value={structure.steps || 5} step={1} min={2} onChange={(steps) => update({ steps: Math.max(Math.round(steps), 2) })} />
         ) : (
@@ -173,20 +208,21 @@ function StructureCard({ structure, update, remove }) {
   );
 }
 
-function TerraceCard({ terrace, update, remove }) {
+function TerraceCard({ terrace, update, remove, sealHistory }) {
   return (
-    <div className="selection-card" aria-label={`已选中${terrace.name || "台地"}`}>
+    <div className="selection-card" aria-label={`已选中${terrace.name || "台地"}`} onBlur={() => sealHistory()}>
       <div className="card-head">
         <strong>{terrace.name || "台地"}</strong>
         <span className="card-kind">地形 · 台地</span>
       </div>
       <p className="card-hint">台地把范围内的地面抬升到指定标高，植物与结构会自动落在其上。</p>
+      <ShortcutHints items={[["↑↓←→", "微调 0.1m（Shift 0.5m）"], ["Delete", "删除"]]} />
       <div className="card-grid">
         <NumberField label="中心 X" value={terrace.x} onChange={(x) => update({ x })} />
         <NumberField label="中心 Z" value={terrace.z} onChange={(z) => update({ z })} />
         <NumberField label="宽（米）" value={terrace.width} min={0.5} onChange={(width) => update({ width: Math.max(width, 0.5) })} />
         <NumberField label="深（米）" value={terrace.depth} min={0.5} onChange={(depth) => update({ depth: Math.max(depth, 0.5) })} />
-        <HeightField label="标高（米）" value={terrace.elevation} step={0.05} min={0} onChange={(elevation) => update({ elevation })} />
+        <HeightField label="标高（米）" value={terrace.elevation} step={0.05} min={0} onChange={(elevation, opts) => update({ elevation }, opts)} />
       </div>
       <button type="button" className="icon-button danger" onClick={remove} aria-label={`删除${terrace.name || "台地"}`}>
         <Trash2 size={14} /> 删除台地
@@ -195,16 +231,17 @@ function TerraceCard({ terrace, update, remove }) {
   );
 }
 
-function AreaCard({ area, isBed, zone, update, updateZone, remove }) {
+function AreaCard({ area, isBed, zone, update, updateZone, rename, remove, sealHistory }) {
   return (
-    <div className="selection-card" aria-label={`已选中${area.name}`}>
+    <div className="selection-card" aria-label={`已选中${area.name}`} onBlur={() => sealHistory()}>
       <div className="card-head">
         <strong>{area.name}</strong>
         <span className="card-kind">{isBed ? "种植床" : "禁植区"}</span>
       </div>
+      <ShortcutHints items={[["↑↓←→", "微调 0.1m（Shift 0.5m）"], ["Delete", "删除"]]} />
       <label>
         <span>名称</span>
-        <input aria-label="区域名称" value={area.name || ""} onChange={(event) => { update({ name: event.target.value }); if (isBed) updateZone({ name: event.target.value }); }} />
+        <input aria-label="区域名称" value={area.name || ""} onChange={(event) => rename(event.target.value)} />
       </label>
       <div className="card-grid">
         <NumberField label="中心 X" value={area.x} onChange={(x) => update({ x })} />

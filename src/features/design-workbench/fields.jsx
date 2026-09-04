@@ -17,14 +17,15 @@ export function NumberField({ label, value, step = 0.1, min, onChange }) {
 }
 
 // 带 +/− 步进按钮的高度控件：解决"数字输入不好发现、拖拽改不了高度"的问题。
+// onChange(value, opts)：步进按钮每次点击独立成一条历史（{ coalesce: false }），键入走默认合并。
 export function HeightField({ label, value, step = 0.1, min = 0, onChange }) {
   const current = Number.isFinite(value) ? value : 0;
-  const apply = (next) => onChange(Math.max(Math.round(next * 100) / 100, min));
+  const apply = (next, opts) => onChange(Math.max(Math.round(next * 100) / 100, min), opts);
   return (
     <div className="height-field">
       <span>{label}</span>
       <div className="height-controls">
-        <button type="button" onClick={() => apply(current - step)} aria-label={`降低${label}`}>−</button>
+        <button type="button" onClick={() => apply(current - step, { coalesce: false })} aria-label={`降低${label}`}>−</button>
         <input
           aria-label={label}
           type="number"
@@ -33,7 +34,7 @@ export function HeightField({ label, value, step = 0.1, min = 0, onChange }) {
           value={current}
           onChange={(event) => apply(Number(event.target.value))}
         />
-        <button type="button" onClick={() => apply(current + step)} aria-label={`增加${label}`}>＋</button>
+        <button type="button" onClick={() => apply(current + step, { coalesce: false })} aria-label={`增加${label}`}>＋</button>
       </div>
     </div>
   );

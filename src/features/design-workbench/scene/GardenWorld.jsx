@@ -16,6 +16,8 @@ export function GardenWorld({
   editTarget,
   view,
   insets,
+  fitToken,
+  onCameraChange,
   cameraPresets,
   selection,
   onSelect,
@@ -30,7 +32,7 @@ export function GardenWorld({
 
   return (
     <>
-      <Environment template={template} />
+      <Environment template={template} view={view} />
       <Terrain template={template} interactive={editTarget === "build"} selection={selection} beginDrag={beginDrag} onSelect={onSelect} />
       <Structures template={template} interactive={editTarget === "build"} selection={selection} beginDrag={beginDrag} />
       <Planting
@@ -52,7 +54,16 @@ export function GardenWorld({
           onMoveTemplateItem={onMoveTemplateItem}
         />
       ) : null}
-      <CameraRig view={view} template={template} presets={cameraPresets} dragging={dragging} insets={insets} controlsRef={controlsRef} />
+      <CameraRig
+        view={view}
+        template={template}
+        presets={cameraPresets}
+        dragging={dragging}
+        insets={insets}
+        fitToken={fitToken}
+        onCameraChange={onCameraChange}
+        controlsRef={controlsRef}
+      />
       {view === "top" ? <PlanSymbols state={state} template={template} plantsById={plantsById} selection={selection} /> : null}
     </>
   );

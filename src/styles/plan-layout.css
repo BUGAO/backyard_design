@@ -1,1 +1,99 @@
 /* 阶段 1 正交平面模式与面板布局样式。所有者：平面模式 agent。 */
+
+/* —— plan 模式：左右栏变窄，让整园落在未被遮挡的自由矩形里 —— */
+.studio-shell.plan-mode .studio-left {
+  width: min(300px, 24vw);
+}
+
+.studio-shell.plan-mode .studio-right {
+  width: min(360px, 30vw);
+}
+
+.studio-shell.plan-mode .studio-left.collapsed,
+.studio-shell.plan-mode .studio-right.collapsed {
+  width: auto;
+}
+
+/* 收起的右栏只剩一排页签，去掉页签下方为面板体预留的外边距，让它完全落在顶部浮层带内 */
+.studio-right.collapsed .right-tabs {
+  margin-bottom: 0;
+}
+
+.studio-shell.plan-mode .custom-plant-form,
+.studio-shell.plan-mode .card-grid {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+/* —— 选中卡停靠进左栏：面板可收缩滚动，卡固定在面板下方 —— */
+.studio-left > .panel {
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
+.studio-left > .selection-card {
+  flex: 0 0 auto;
+  margin-top: 8px;
+  max-height: 40vh;
+  max-width: none;
+  position: static;
+  width: 100%;
+}
+
+/* —— 视角工具条一行：左侧相机操作提示（不可点）+ 右侧按钮 —— */
+.scene-view-dock {
+  align-items: center;
+  bottom: 14px;
+  display: flex;
+  gap: 8px;
+  max-width: calc(100% - 28px);
+  position: absolute;
+  right: 14px;
+  z-index: 25;
+}
+
+.scene-view-dock .scene-view-toolbar {
+  bottom: auto;
+  position: static;
+  right: auto;
+}
+
+.scene-view-hint {
+  background: rgba(255, 254, 251, 0.82);
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  color: var(--muted);
+  font-size: 12px;
+  margin: 0;
+  padding: 4px 12px;
+  pointer-events: none;
+  white-space: nowrap;
+}
+
+/* —— plan 模式光标：空白处可抓取平移；对象上的光标由交互层内联覆盖（离开时置空字符串） —— */
+.scene-panel[data-view="top"] canvas {
+  cursor: grab;
+}
+
+.scene-panel[data-view="top"][data-dragging="false"] canvas:active {
+  cursor: grabbing;
+}
+
+@media (max-width: 980px) {
+  .scene-view-hint {
+    display: none;
+  }
+
+  .studio-left > .selection-card {
+    bottom: 64px;
+    left: 14px;
+    max-height: 40vh;
+    position: fixed;
+    right: 14px;
+    width: auto;
+  }
+
+  .studio-shell.plan-mode .studio-left,
+  .studio-shell.plan-mode .studio-right {
+    width: min(340px, 88vw);
+  }
+}

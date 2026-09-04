@@ -9,7 +9,8 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "verify:scene": "node scripts/verify-scene.mjs",
-    "verify:closed-loop": "node scripts/closed-loop-smoke.mjs"
+    "verify:closed-loop": "node scripts/closed-loop-smoke.mjs",
+    "verify:plan": "node scripts/verify-plan-mode.mjs"
   },
   "dependencies": {
     "@react-three/drei": "^10.7.7",

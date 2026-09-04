@@ -7,7 +7,7 @@ afterEach(() => resetInteraction());
 
 describe("interactionStore", () => {
   test("初始形状与 setState 合并", () => {
-    expect(interactionStore.getState()).toEqual({ drag: null, hover: null, ghost: null });
+    expect(interactionStore.getState()).toEqual({ drag: null, hover: null, ghost: null, planStyle: "overlay" });
     interactionStore.setState({ hover: { kind: "plant", id: "rose", index: 0 } });
     interactionStore.setState({ drag: { target: { kind: "plant", id: "rose", index: 0, scope: "single" }, mode: "pointer", offset: { dx: 0, dz: 0 }, grabHeight: 0, last: null, pointerId: 1 } });
     const state = interactionStore.getState();

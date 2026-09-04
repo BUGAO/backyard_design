@@ -1,0 +1,62 @@
+/* 阶段 2 平面符号与标签（scene/PlanSymbols.jsx / PlanLabel.jsx）样式。所有者：F1。 */
+
+/* drei Html 把标签 DOM 挂在 canvas 的包裹 div 里、盖在 canvas 之上：必须 pointer-events:none，
+   否则标签会挡住 canvas 的 pointerdown（标签中心仍要能抓到它下面的植株）。PlanLabel 也内联了同一条兜底。 */
+.plan-label-wrap,
+.plan-label-wrap * {
+  pointer-events: none;
+}
+
+.plan-label {
+  align-items: center;
+  background: rgba(255, 254, 251, 0.86);
+  border: 1px solid rgba(34, 48, 31, 0.14);
+  border-radius: 999px;
+  box-shadow: 0 1px 2px rgba(34, 48, 31, 0.12);
+  color: var(--ink, #22301f);
+  display: inline-flex;
+  font-size: 11px;
+  gap: 5px;
+  line-height: 1.4;
+  padding: 1px 7px 1px 5px;
+  user-select: none;
+  -webkit-user-select: none;
+  white-space: nowrap;
+}
+
+/* 左侧色块：植物组 = 组色圆点，模板项 = 描边色方块 */
+.plan-label::before {
+  background: var(--swatch, #6b7a63);
+  border-radius: 50%;
+  content: "";
+  flex: none;
+  height: 8px;
+  width: 8px;
+}
+
+.plan-label-plant {
+  font-weight: 600;
+}
+
+.plan-label-area::before,
+.plan-label-exclusion::before,
+.plan-label-surface::before,
+.plan-label-terrace::before,
+.plan-label-structure::before {
+  border-radius: 2px;
+}
+
+.plan-label-exclusion::before {
+  background: repeating-linear-gradient(45deg, var(--swatch, #cf6c5a) 0 2px, transparent 2px 4px);
+}
+
+.plan-label-terrace,
+.plan-label-structure {
+  color: var(--muted, #6b7a63);
+}
+
+.plan-label.is-selected {
+  border-color: #f3c64e;
+  box-shadow: 0 0 0 2px rgba(243, 198, 78, 0.45);
+  color: var(--ink, #22301f);
+}

@@ -1,8 +1,17 @@
-import { OrbitControls } from "@react-three/drei";
+import { OrbitControls, OrthographicCamera } from "@react-three/drei";
 import { useThree } from "@react-three/fiber";
-import { useEffect } from "react";
+import { useCallback, useEffect, useMemo, useRef } from "react";
+import * as THREE from "three";
 
 import { templateSize } from "../geometry.js";
+
+// 正交平面（plan）模式相机高度：远高于任何植物/结构，near/far 覆盖 60m 深度。
+export const PLAN_CAMERA_HEIGHT = 60;
+// 自由矩形（未被面板遮挡的画布区域）小于这个像素数时忽略 insets，整幅拟合（移动端兜底）。
+export const PLAN_MIN_FREE_PX = 240;
+// 拟合时花园四周留白（米）。
+export const PLAN_MARGIN_M = 1;
+export const NO_INSETS = Object.freeze({ left: 0, right: 0, top: 0, bottom: 0 });
 
 export function cameraPresetsFor(template) {
   const { widthM, depthM } = templateSize(template);
@@ -15,40 +24,143 @@ export function cameraPresetsFor(template) {
   };
 }
 
-// 相机装置：预设相机位姿 + 环绕控制。今天就是拆分前的 CameraPreset + OrbitControls；
-// 阶段 1 平面模式 agent 在这里加正交相机与 planFit（insets 是为它预留的透传参数）。
-export function CameraRig({ view, template, presets, dragging, insets, controlsRef }) {
-  const preset = presets[view];
+function round(value, digits = 3) {
+  const factor = 10 ** digits;
+  return Math.round(value * factor) / factor;
+}
+
+// 按自由矩形拟合：r3f 正交相机的 frustum 就是像素尺寸，所以 1 世界米 = zoom 像素。
+// insets 是左右面板 / 顶栏 / 底部工具条占掉的像素；花园被居中放进剩下的自由矩形。
+// 返回 { zoom, target }：target 是相机注视点（世界坐标，y=0）。
+export function planFit({ template, size, insets = NO_INSETS, marginM = PLAN_MARGIN_M }) {
+  const { widthM, depthM } = templateSize(template);
+  const width = Math.max(size?.width || 0, 0);
+  const height = Math.max(size?.height || 0, 0);
+  let ins = insets || NO_INSETS;
+  let freeW = width - ins.left - ins.right;
+  let freeH = height - ins.top - ins.bottom;
+  if (freeW < PLAN_MIN_FREE_PX || freeH < PLAN_MIN_FREE_PX) {
+    ins = NO_INSETS;
+    freeW = width;
+    freeH = height;
+  }
+  const raw = Math.min(freeW / (widthM + 2 * marginM), freeH / (depthM + 2 * marginM));
+  const zoom = Number.isFinite(raw) && raw > 0 ? Math.max(round(raw, 2), 0.01) : 1;
+  // 自由区中心相对画布中心的偏移（px）：右为正、下为正；up=-Z 时屏幕下方 = 世界 +Z。
+  const dx = (ins.left - ins.right) / 2;
+  const dy = (ins.top - ins.bottom) / 2;
+  return { zoom, target: [round(-dx / zoom), 0, round(-dy / zoom)] };
+}
+
+// 写进 section[data-camera] 的相机快照（Playwright 断言的抓手）。
+export function cameraSnapshot(camera, target) {
+  return {
+    kind: camera.isOrthographicCamera ? "orthographic" : "perspective",
+    zoom: round(Number.isFinite(camera.zoom) ? camera.zoom : 1),
+    target: [round(target[0]), round(target[1]), round(target[2])],
+    position: [round(camera.position.x), round(camera.position.y), round(camera.position.z)]
+  };
+}
+
+// 两种视角各自的鼠标 / 触摸映射（模块级常量：r3f 按引用比较对象 prop，避免每帧重设）。
+const ORBIT_MOUSE = { LEFT: THREE.MOUSE.ROTATE, MIDDLE: THREE.MOUSE.DOLLY, RIGHT: THREE.MOUSE.PAN };
+const PLAN_MOUSE = { LEFT: THREE.MOUSE.PAN, MIDDLE: THREE.MOUSE.DOLLY, RIGHT: THREE.MOUSE.PAN };
+const ORBIT_TOUCH = { ONE: THREE.TOUCH.ROTATE, TWO: THREE.TOUCH.DOLLY_PAN };
+const PLAN_TOUCH = { ONE: THREE.TOUCH.PAN, TWO: THREE.TOUCH.DOLLY_PAN };
+
+// 相机装置：
+//   - view === "top" 时挂一个 OrthographicCamera makeDefault（up=-Z：屏幕上方 = 北）；卸载时 drei 自动恢复透视相机。
+//   - 同一个 OrbitControls 服务两种相机（默认相机一换 drei 就重建 controls），按 view 切换 props：
+//     plan 模式左键平移、禁止旋转、无阻尼、滚轮朝指针缩放、maxPolarAngle=π（否则每帧被拉偏）。
+//   - CameraPreset 在 view / 预设 / 拟合 / fitToken 变化时重新施加位姿，并通过 onCameraChange 汇报。
+export function CameraRig({ view, template, presets, dragging, insets, fitToken, onCameraChange, controlsRef }) {
+  const plan = view === "top";
+  const size = useThree((s) => s.size);
   const { widthM, depthM } = templateSize(template);
   const maxDistance = Math.max(widthM, depthM) * 1.6;
+  // 只依赖花园尺寸：编辑床位 / 结构不会触发重新拟合。
+  const fit = useMemo(() => planFit({ template: { widthM, depthM }, size, insets }), [widthM, depthM, size, insets]);
+  // 预设按值稳定：模板对象每次编辑都会换引用，但预设数值只随花园尺寸变化。
+  const rawPreset = presets[view] || presets.orbit;
+  const presetKey = JSON.stringify(rawPreset);
+  const preset = useMemo(() => JSON.parse(presetKey), [presetKey]);
+
+  const changeRef = useRef(onCameraChange);
+  changeRef.current = onCameraChange;
+  const handleEnd = useCallback((event) => {
+    const controls = event?.target;
+    if (!controls?.object || !controls.target) return;
+    changeRef.current?.(cameraSnapshot(controls.object, controls.target.toArray()));
+  }, []);
+
   return (
     <>
-      <CameraPreset preset={preset} controls={controlsRef} />
+      {plan ? (
+        <OrthographicCamera
+          makeDefault
+          up={[0, 0, -1]}
+          near={0.1}
+          far={200}
+          position={[fit.target[0], PLAN_CAMERA_HEIGHT, fit.target[2]]}
+          zoom={fit.zoom}
+        />
+      ) : null}
+      <CameraPreset plan={plan} preset={preset} fit={fit} fitToken={fitToken} changeRef={changeRef} />
       <OrbitControls
         ref={controlsRef}
-        target={preset.target}
+        makeDefault
+        enabled={!dragging}
+        enableDamping={!plan}
+        enableRotate={!plan}
+        screenSpacePanning
+        mouseButtons={plan ? PLAN_MOUSE : ORBIT_MOUSE}
+        touches={plan ? PLAN_TOUCH : ORBIT_TOUCH}
         minDistance={3}
         maxDistance={maxDistance}
-        maxPolarAngle={Math.PI * 0.49}
-        enabled={!dragging}
-        enableDamping
-        makeDefault
+        minZoom={fit.zoom * 0.5}
+        maxZoom={fit.zoom * 6}
+        zoomToCursor={plan}
+        maxPolarAngle={plan ? Math.PI : Math.PI * 0.49}
+        onEnd={handleEnd}
       />
     </>
   );
 }
 
-function CameraPreset({ preset, controls }) {
-  const { camera } = useThree();
+// 按当前默认相机类型施加透视预设或正交拟合。默认相机与 controls 都从 r3f 状态取：
+// makeDefault 换相机 / 重建 controls 时会各触发一次重渲染，不匹配的那一轮直接跳过。
+function CameraPreset({ plan, preset, fit, fitToken, changeRef }) {
+  const camera = useThree((s) => s.camera);
+  const controls = useThree((s) => s.controls);
+  const get = useThree((s) => s.get);
 
   useEffect(() => {
-    camera.position.set(...preset.position);
-    camera.lookAt(...preset.target);
-    if (controls.current) {
-      controls.current.target.set(...preset.target);
-      controls.current.update();
+    let target;
+    if (plan) {
+      if (!camera.isOrthographicCamera) return;
+      camera.up.set(0, 0, -1);
+      camera.position.set(fit.target[0], PLAN_CAMERA_HEIGHT, fit.target[2]);
+      camera.zoom = fit.zoom;
+      camera.updateProjectionMatrix();
+      target = fit.target;
+    } else {
+      if (!camera.isPerspectiveCamera) return;
+      // plan 期间窗口 resize 只会更新当时的默认（正交）相机，切回时手动修正透视相机的 aspect。
+      const { width, height } = get().size;
+      camera.up.set(0, 1, 0);
+      if (width > 0 && height > 0) camera.aspect = width / height;
+      camera.updateProjectionMatrix();
+      camera.position.set(...preset.position);
+      target = preset.target;
     }
-  }, [camera, controls, preset]);
+    camera.lookAt(...target);
+    // 只碰绑定了当前相机的 controls，避免碰到即将被 dispose 的旧实例。
+    if (controls && controls.object === camera) {
+      controls.target.set(...target);
+      controls.update();
+    }
+    changeRef.current?.(cameraSnapshot(camera, target));
+  }, [camera, controls, get, plan, preset, fit, fitToken, changeRef]);
 
   return null;
 }

@@ -1,5 +1,5 @@
 import { Canvas } from "@react-three/fiber";
-import { Suspense, useMemo, useRef, useState } from "react";
+import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { plantCenter, resolveSpecimenPositions } from "./geometry.js";
 import { cameraPresetsFor } from "./scene/cameras.jsx";
@@ -38,6 +38,24 @@ export function GardenScene({
   const [dragging, setDragging] = useState(null);
   const controlsRef = useRef(null);
   const cameraPresets = useMemo(() => cameraPresetsFor(template), [template]);
+  // SEAM:plan-mode —— 平面模式：fitToken 递增让 CameraRig 重新施加预设/拟合；
+  // data-camera 直写 DOM（不走 React state），供 Playwright 读取相机快照。
+  const sectionRef = useRef(null);
+  const [fitToken, setFitToken] = useState(0);
+  const handleCameraChange = useCallback((snapshot) => {
+    if (sectionRef.current) sectionRef.current.dataset.camera = JSON.stringify(snapshot);
+  }, []);
+  // 视图切换中途的拖拽一律作废（相机换了，拖拽平面/射线都不再成立）。
+  useEffect(() => {
+    setDragging(null);
+  }, [view]);
+  function fitGarden() {
+    setFitToken((current) => current + 1);
+  }
+  function resetView() {
+    setView("orbit");
+    setFitToken((current) => current + 1);
+  }
   const signature = useMemo(() => {
     const plantsPart = state.plants.map((plant) => {
       const [x, z] = plantCenter(plant);
@@ -55,6 +73,7 @@ export function GardenScene({
 
   return (
     <section
+      ref={sectionRef}
       className="scene-panel"
       aria-label="交互式 3D 花园场景"
       data-scene-signature={signature}
@@ -85,6 +104,8 @@ export function GardenScene({
               editTarget={editTarget}
               view={view}
               insets={insets}
+              fitToken={fitToken}
+              onCameraChange={handleCameraChange}
               cameraPresets={cameraPresets}
               selection={selection}
               onSelect={onSelect}
@@ -98,7 +119,7 @@ export function GardenScene({
           </Suspense>
         </Canvas>
       )}
-      <SceneToolbar view={view} onView={setView} onReset={() => setView("orbit")} />
+      <SceneToolbar view={view} onView={setView} onFit={fitGarden} onReset={resetView} />
     </section>
   );
 }

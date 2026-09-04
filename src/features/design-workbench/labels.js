@@ -83,3 +83,16 @@ export const TAG_LABELS = {
   season: "季节",
   hardscape: "硬质景观"
 };
+
+// 表面材质种类（domain.SurfaceKinds：template.surfaces[].surface；键序与 geometry.SURFACE_KINDS 一致）
+export const SURFACE_KIND_LABELS = {
+  path: "小径",
+  paving: "铺装",
+  gravel: "砾石",
+  lawn: "草坪",
+  deck: "木平台"
+};
+
+export const SURFACE_OPTIONS = Object.entries(SURFACE_KIND_LABELS);
+
+export const surfaceKindLabel = (value) => SURFACE_KIND_LABELS[value] || value;

@@ -12,7 +12,7 @@ import { SceneToolbar } from "./scene/SceneToolbar.jsx";
 // 模式下相机都不锁定。editTarget 决定"什么能被点选"：
 //   "plants" 种植模式：只有植物可选可拖（单株直接拖，Shift+拖整组）；
 //   "build"  建造模式：只有结构/床位/禁植区/台地可选可拖，植物不拦截点击。
-// selection: { kind: "plant"|"area"|"exclusion"|"structure"|"terrace", id, index? }
+// selection: { kind: "plant"|"area"|"exclusion"|"surface"|"structure"|"terrace", id, index? }
 //
 // view / onViewChange：可选受控视角；不传时退回内部 state。insets 透传给场景相机。
 // onDragStart / onDragEnd：拖拽批次回调（Workbench 接 store 的 beginBatch/endBatch/cancelBatch）；
@@ -87,10 +87,15 @@ export function GardenScene({
     const structuresPart = (template?.structures || []).map((structure) =>
       `${structure.id}:${structure.kind}:${structure.x}:${structure.z}:${structure.width}:${structure.depth}:${structure.height}`
     ).join("|");
-    const areasPart = [...(template?.plantableAreas || []), ...(template?.exclusionAreas || [])].map((area) =>
-      `${area.id}:${area.x}:${area.z}:${area.width || area.radius || 0}:${area.depth || 0}`
-    ).join("|");
-    return `${plantsPart}§${structuresPart}§${areasPart}`;
+    // SEAM:scene-signature —— 区域段只在末尾追加（测试 / 脚本按子串断言旧前缀）：
+    //   `${id}:${x}:${z}:${width||radius||0}:${depth||0}` + `:${shape||"rectangle"}:${surface||""}:${points 用 x/z;x/z}`；
+    //   surfaces 作为新的一段追加在禁植区之后。
+    const areaSignature = (area) =>
+      `${area.id}:${area.x}:${area.z}:${area.width || area.radius || 0}:${area.depth || 0}` +
+      `:${area.shape || "rectangle"}:${area.surface || ""}:${(area.points || []).map(([px, pz]) => `${px}/${pz}`).join(";")}`;
+    const areasPart = [...(template?.plantableAreas || []), ...(template?.exclusionAreas || [])].map(areaSignature).join("|");
+    const surfacesPart = (template?.surfaces || []).map(areaSignature).join("|");
+    return `${plantsPart}§${structuresPart}§${areasPart}§${surfacesPart}`;
   }, [state, template]);
 
   return (

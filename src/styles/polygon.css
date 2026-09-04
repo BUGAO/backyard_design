@@ -1,0 +1,3 @@
+/* 多边形床位 / 表面（阶段 2A）：多边形绘制与顶点编辑的界面样式。
+   场景内的描线 / 手柄 / 绘制预览都在 Canvas 里渲染（markers.jsx / PolygonHandles.jsx / DrawPreview.jsx），
+   这里只放 DOM 侧的样式；由 src/styles.css 顶部 @import。多边形编辑工具接线后在此追加规则。 */

@@ -1,12 +1,38 @@
-import { BED_SLAB_HEIGHT, groundYAt, templateSize } from "../geometry.js";
+import { useMemo } from "react";
+import * as THREE from "three";
+
+import {
+  BED_SLAB_HEIGHT,
+  areaFootprint,
+  areaPoints,
+  areaTopY,
+  circlePolygonPoints,
+  findTemplateItem,
+  groundYAt,
+  isPolygon,
+  rectPolygonPoints,
+  shapePoints2D,
+  templateSize
+} from "../geometry.js";
 import { HoverFootprint, useHoverable } from "../interaction/HitProxy.jsx";
 import { DRAG_MOVE_THRESHOLD_PX, shouldIgnorePointerMissed } from "../interaction/useDragTool.js";
-import { SelectionFootprint, isSelected } from "./markers.jsx";
+import { DrawPreview } from "./DrawPreview.jsx";
+import { PolygonOutline, SelectionFootprint, isSelected } from "./markers.jsx";
+import { PolygonHandles } from "./PolygonHandles.jsx";
+import { surfaceMaterialFor } from "./surfaceMaterials.js";
 
 // —— 数据驱动地形 ——
-// 草坪底座 + 台地（terraces）+ 种植床/禁植区（plantable/exclusionAreas），
-// 全部来自模板数据，建造模式下可点选、可悬停、可拖拽。
-// beginDrag(event, target)：交互层 useDragTool 的入口，target = { kind, id }。
+// 草坪底座 + 台地（terraces）+ 表面（surfaces：小径 / 铺装 / 砾石 / 草坪 / 木平台）+ 种植床（plantableAreas）
+// + 禁植区（exclusionAreas），全部来自模板数据，建造模式下可点选、可悬停、可拖拽。
+// 绘制顺序：草坪 → 台地 → 表面 → 床 → 禁植区 → 选中多边形的顶点手柄 → 绘制预览。
+// 三种区域都支持矩形 / 圆形 / 多边形：轮廓统一由 areaOutline 变成 THREE.Shape ——
+// 床是 ExtrudeGeometry（厚 BED_SLAB_HEIGHT 的实心板），表面与禁植区是贴地的 ShapeGeometry；
+// 2D 形状坐标是 (x, −z)（shapePoints2D）：group 绕 X 轴转 −90° 后，形状的 +y 指向世界 −z、挤出方向指向世界 +y。
+// beginDrag(event, target)：交互层 useDragTool 的入口，target = { kind, id }；顶点手柄用 { kind: "vertex", … }。
+
+export const AREA_CIRCLE_SEGMENTS = 48;
+export const BED_COLOR = "#8a6f4d";
+export const EXCLUSION_COLOR = "#cf6c5a";
 
 // 草坪底座收到的 click 是否算「点空」（清除选中）。用 click 而不是 pointerdown：plan 模式左键拖空白是平移、
 // 环绕模式是旋转，按下时就清选中会让每次导航都丢掉选中。r3f 的 click 带 delta（按下到松开移动的像素）：
@@ -21,8 +47,41 @@ export function isLawnMiss(event) {
   return !nearest || nearest.eventObject === event.eventObject;
 }
 
+// 区域相对锚点的本地轮廓：多边形取 points，圆取 48 段，矩形取 4 角。
+// ShapeGeometry / ExtrudeGeometry 的 UV 就是这些米制坐标，表面贴图按米重复。
+export function areaOutline(area, circleSegments = AREA_CIRCLE_SEGMENTS) {
+  if (isPolygon(area)) return area.points.map(([x, z]) => [x, z]);
+  if (area?.shape === "circle") return circlePolygonPoints(area.radius || 0, circleSegments);
+  return rectPolygonPoints(area?.width || 0, area?.depth || 0);
+}
+
+// 轮廓的值键：模板每次编辑都克隆整棵对象树，按值记忆化避免拖拽期间每帧重建所有形状。
+export function areaOutlineKey(area) {
+  if (isPolygon(area)) return `polygon:${area.points.map((point) => point.join("/")).join(";")}`;
+  return `${area?.shape || "rectangle"}:${area?.width || 0}:${area?.depth || 0}:${area?.radius || 0}`;
+}
+
+function useAreaShape(area) {
+  const key = areaOutlineKey(area);
+  return useMemo(
+    () => new THREE.Shape(shapePoints2D(areaOutline(area)).map(([x, y]) => new THREE.Vector2(x, y))),
+    // 只按轮廓的值重建（area 对象每次模板编辑都是新引用）
+    [key] // eslint-disable-line react-hooks/exhaustive-deps
+  );
+}
+
+const AREA_KINDS = ["area", "exclusion", "surface"];
+
+// 选中的多边形区域（床 / 禁植区 / 表面）→ 显示顶点手柄。
+export function selectedPolygonArea(template, selection) {
+  if (!selection || !AREA_KINDS.includes(selection.kind)) return null;
+  const area = findTemplateItem(template, selection.kind, selection.id);
+  return isPolygon(area) ? { kind: selection.kind, area } : null;
+}
+
 export function Terrain({ template, interactive, selection, beginDrag, onSelect }) {
   const { widthM, depthM } = templateSize(template);
+  const polygon = selectedPolygonArea(template, selection);
   return (
     <group>
       <mesh
@@ -46,11 +105,21 @@ export function Terrain({ template, interactive, selection, beginDrag, onSelect 
           beginDrag={beginDrag}
         />
       ))}
+      {(template?.surfaces || []).map((area) => (
+        <SurfacePatch
+          key={area.id}
+          template={template}
+          area={area}
+          interactive={interactive}
+          selected={isSelected(selection, "surface", area.id)}
+          beginDrag={beginDrag}
+        />
+      ))}
       {(template?.plantableAreas || []).map((area) => (
         <BedSlab
           key={area.id}
+          template={template}
           area={area}
-          y={groundYAt(template, area.x, area.z)}
           interactive={interactive}
           selected={isSelected(selection, "area", area.id)}
           beginDrag={beginDrag}
@@ -59,13 +128,24 @@ export function Terrain({ template, interactive, selection, beginDrag, onSelect 
       {(template?.exclusionAreas || []).map((area) => (
         <ExclusionPatch
           key={area.id}
+          template={template}
           area={area}
-          y={groundYAt(template, area.x, area.z)}
           interactive={interactive}
           selected={isSelected(selection, "exclusion", area.id)}
           beginDrag={beginDrag}
         />
       ))}
+      {polygon ? (
+        <PolygonHandles
+          template={template}
+          areaKind={polygon.kind}
+          area={polygon.area}
+          interactive={interactive}
+          beginDrag={beginDrag}
+          selectedIndex={Number.isInteger(selection?.vertexIndex) ? selection.vertexIndex : null}
+        />
+      ) : null}
+      <DrawPreview template={template} />
     </group>
   );
 }
@@ -74,6 +154,23 @@ function Footprint({ selected, hovered, ...props }) {
   if (selected) return <SelectionFootprint {...props} />;
   if (hovered) return <HoverFootprint {...props} />;
   return null;
+}
+
+// 区域的选中 / 悬停反馈：矩形与圆形沿用足迹描边框（金色 / 白色），多边形沿边描线。
+function AreaFootprint({ area, selected, hovered, y }) {
+  const key = areaOutlineKey(area);
+  const points = useMemo(
+    () => (isPolygon(area) ? areaPoints(area) : null),
+    [key, area.x, area.z] // eslint-disable-line react-hooks/exhaustive-deps
+  );
+  if (!selected && !hovered) return null;
+  if (points) {
+    return (
+      <PolygonOutline points={points} y={y} color={selected ? "#f3c64e" : "#ffffff"} opacity={selected ? 0.9 : 0.6} lineWidth={selected ? 2.5 : 2} />
+    );
+  }
+  const { x, z, width, depth } = areaFootprint(area);
+  return <Footprint selected={selected} hovered={hovered} x={x} z={z} width={width} depth={depth} y={y} />;
 }
 
 function TerraceBlock({ terrace, interactive, selected, beginDrag }) {
@@ -108,63 +205,69 @@ function TerraceBlock({ terrace, interactive, selected, beginDrag }) {
   );
 }
 
-function BedSlab({ area, y, interactive, selected, beginDrag }) {
+// 表面：贴地的 ShapeGeometry（米制 UV），材质按种类共享；跟随锚点处的地面标高。
+function SurfacePatch({ template, area, interactive, selected, beginDrag }) {
+  const { hovered, bind } = useHoverable({ interactive, kind: "surface", id: area.id });
+  const shape = useAreaShape(area);
+  const y = areaTopY(template, "surface", area);
+  return (
+    <group>
+      <mesh
+        receiveShadow
+        position={[area.x, y, area.z]}
+        rotation={[-Math.PI / 2, 0, 0]}
+        material={surfaceMaterialFor(area.surface)}
+        onPointerDown={interactive ? (event) => beginDrag(event, { kind: "surface", id: area.id }) : undefined}
+        {...bind}
+      >
+        <shapeGeometry args={[shape]} />
+      </mesh>
+      <AreaFootprint area={area} selected={selected} hovered={hovered} y={y + 0.01} />
+    </group>
+  );
+}
+
+// 种植床：从锚点处的地面向上挤出 BED_SLAB_HEIGHT 的实心板（矩形 / 圆形 / 多边形同一条路径）。
+function BedSlab({ template, area, interactive, selected, beginDrag }) {
   const { hovered, bind } = useHoverable({ interactive, kind: "area", id: area.id });
+  const shape = useAreaShape(area);
+  const extrudeArgs = useMemo(() => [shape, { depth: BED_SLAB_HEIGHT, bevelEnabled: false }], [shape]);
+  const y = groundYAt(template, area.x, area.z);
   return (
     <group>
       <mesh
         receiveShadow
         castShadow
-        position={[area.x, y + BED_SLAB_HEIGHT / 2, area.z]}
+        position={[area.x, y, area.z]}
+        rotation={[-Math.PI / 2, 0, 0]}
         onPointerDown={interactive ? (event) => beginDrag(event, { kind: "area", id: area.id }) : undefined}
         {...bind}
       >
-        {area.shape === "circle" ? (
-          <cylinderGeometry args={[area.radius, area.radius, BED_SLAB_HEIGHT, 32]} />
-        ) : (
-          <boxGeometry args={[area.width, BED_SLAB_HEIGHT, area.depth]} />
-        )}
-        <meshStandardMaterial color="#8a6f4d" roughness={0.98} />
+        <extrudeGeometry args={extrudeArgs} />
+        <meshStandardMaterial color={BED_COLOR} roughness={0.98} />
       </mesh>
-      <Footprint
-        selected={selected}
-        hovered={hovered}
-        x={area.x}
-        z={area.z}
-        width={area.width || area.radius * 2}
-        depth={area.depth || area.radius * 2}
-        y={y + BED_SLAB_HEIGHT + 0.01}
-      />
+      <AreaFootprint area={area} selected={selected} hovered={hovered} y={areaTopY(template, "area", area) + 0.01} />
     </group>
   );
 }
 
-function ExclusionPatch({ area, y, interactive, selected, beginDrag }) {
+// 禁植区：红色半透明的贴地 ShapeGeometry。
+function ExclusionPatch({ template, area, interactive, selected, beginDrag }) {
   const { hovered, bind } = useHoverable({ interactive, kind: "exclusion", id: area.id });
+  const shape = useAreaShape(area);
+  const y = areaTopY(template, "exclusion", area);
   return (
     <group>
       <mesh
-        position={[area.x, y + 0.065, area.z]}
+        position={[area.x, y, area.z]}
         rotation={[-Math.PI / 2, 0, 0]}
         onPointerDown={interactive ? (event) => beginDrag(event, { kind: "exclusion", id: area.id }) : undefined}
         {...bind}
       >
-        {area.shape === "circle" ? (
-          <circleGeometry args={[area.radius, 48]} />
-        ) : (
-          <planeGeometry args={[area.width, area.depth]} />
-        )}
-        <meshBasicMaterial color="#cf6c5a" transparent opacity={0.3} depthWrite={false} />
+        <shapeGeometry args={[shape]} />
+        <meshBasicMaterial color={EXCLUSION_COLOR} transparent opacity={0.3} depthWrite={false} />
       </mesh>
-      <Footprint
-        selected={selected}
-        hovered={hovered}
-        x={area.x}
-        z={area.z}
-        width={area.width || area.radius * 2}
-        depth={area.depth || area.radius * 2}
-        y={y + 0.12}
-      />
+      <AreaFootprint area={area} selected={selected} hovered={hovered} y={y + 0.055} />
     </group>
   );
 }

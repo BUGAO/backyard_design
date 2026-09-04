@@ -1,5 +1,7 @@
+import { render, screen } from "@testing-library/react";
 import { describe, expect, test } from "vitest";
 
+import { GardenScene } from "./GardenScene.jsx";
 import {
   BED_SLAB_HEIGHT,
   clampPlantPosition,
@@ -92,7 +94,7 @@ describe("数据驱动地形几何", () => {
     expect(maple.specimens).toHaveLength(1);
   });
 
-  test("nextTemplateDropPoint：连续添加同种结构不叠在同一点，且避开既有模板项中心", () => {
+  test("nextTemplateDropPoint：连续添加同种结构不叠在同一点，且避开既有模板项（含表面）中心", () => {
     const footprint = { width: 2.4, depth: 1.8 };
     let template = createBuiltinTemplate();
     const points = [];
@@ -102,7 +104,13 @@ describe("数据驱动地形几何", () => {
       template = { ...template, structures: [...template.structures, { id: `p${index}`, kind: "platform", ...point, ...footprint }] };
     }
     const spacing = 1.2; // max(2.4 / 2, 1)
-    const occupied = [...presetTemplate.structures, ...presetTemplate.terraces, ...presetTemplate.plantableAreas, ...presetTemplate.exclusionAreas];
+    const occupied = [
+      ...presetTemplate.structures,
+      ...presetTemplate.terraces,
+      ...presetTemplate.plantableAreas,
+      ...presetTemplate.exclusionAreas,
+      ...presetTemplate.surfaces
+    ];
     for (const point of points) {
       for (const item of occupied) {
         expect(Math.hypot(item.x - point.x, item.z - point.z)).toBeGreaterThanOrEqual(spacing - 1e-6);
@@ -122,5 +130,36 @@ describe("数据驱动地形几何", () => {
     expect(specimenFootprint({ matureSpreadM: 1.2, matureHeightM: 1.5 })).toEqual({ radius: 0.6, height: 1.5 });
     expect(specimenFootprint({ matureSpreadM: 0.2, matureHeightM: 0.1 })).toEqual({ radius: 0.25, height: 0.4 });
     expect(specimenFootprint(undefined)).toEqual({ radius: 0.25, height: 0.5 });
+  });
+});
+
+describe("场景签名（data-scene-signature）", () => {
+  const readSignature = () => {
+    render(<GardenScene state={createDefaultState()} template={createBuiltinTemplate()} />);
+    return screen.getByLabelText("交互式 3D 花园场景").getAttribute("data-scene-signature");
+  };
+
+  test("区域段只在末尾追加 shape / surface / points，旧前缀不变", () => {
+    const signature = readSignature();
+    // Workbench 测试 / 脚本按子串断言的旧前缀仍在
+    expect(signature).toContain("retaining-wall-bed:0:1.15:11.6");
+    expect(signature).toContain("retaining-wall-bed:0:1.15:11.6:1.1:rectangle::");
+    expect(signature).toContain("sunny-west-bed:-3.9:-0.55:3.4:1.9:rectangle::");
+    expect(signature).toContain("plum-root-zone:0:-2:0.72:0:circle::");
+  });
+
+  test("表面作为新段追加在禁植区之后：多边形小径宽深为 0，点列用 x/z;x/z", () => {
+    const signature = readSignature();
+    expect(signature).toContain("stair-path:0:0.65:0:0:polygon:path:-0.95/-1.15;0.95/-1.15;0.95/0.85;0.75/1.15;-0.75/1.15;-0.95/0.85");
+    const segments = signature.split("§");
+    expect(segments).toHaveLength(4);
+    expect(segments[0]).toContain("rose:#d96f85");
+    expect(segments[1]).toContain("central-stairs:stairs");
+    expect(segments[2]).toContain("retaining-wall-bed");
+    expect(segments[2]).not.toContain("stair-path");
+    expect(segments[3].startsWith("stair-path:")).toBe(true);
+    // 点列不含段 / 项 / 单株分隔符
+    const points = segments[3].split(":").at(-1);
+    expect(points).not.toMatch(/[,|§]/);
   });
 });

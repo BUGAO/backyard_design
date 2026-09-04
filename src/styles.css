@@ -599,11 +599,12 @@ input[type="file"] {
   border: 1px solid var(--line-strong);
   box-shadow: none;
   color: var(--primary-deep);
+  flex: 0 0 auto;
   font-size: 15px;
   font-weight: 700;
   min-height: 30px;
-  min-width: 30px;
-  padding: 2px 8px;
+  min-width: 26px;
+  padding: 2px 6px;
 }
 
 .height-field .height-controls button:hover {
@@ -611,9 +612,23 @@ input[type="file"] {
   filter: none;
 }
 
+/* 选中卡停靠进左栏后三列网格只剩约 100px 一列：输入框占满 −/＋ 之间的剩余宽度，去掉与步进按钮
+   重复的原生微调箭头并收窄内边距，"0.82" 这样的标高才不会被裁掉。 */
 .height-field .height-controls input {
+  appearance: textfield;
+  -moz-appearance: textfield;
+  flex: 1 1 0%;
   min-width: 0;
+  padding-left: 4px;
+  padding-right: 4px;
   text-align: center;
+}
+
+.height-field .height-controls input::-webkit-inner-spin-button,
+.height-field .height-controls input::-webkit-outer-spin-button {
+  appearance: none;
+  -webkit-appearance: none;
+  margin: 0;
 }
 
 .reset-terrain {

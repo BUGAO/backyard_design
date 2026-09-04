@@ -22,6 +22,8 @@ const outDir = process.env.GARDEN_VERIFY_OUT || "/tmp/garden-plan-verify";
 const GARDEN_W = Number(process.env.GARDEN_VERIFY_WIDTH_M || 12.8);
 const GARDEN_D = Number(process.env.GARDEN_VERIFY_DEPTH_M || 8.6);
 const PAPER = [0xee, 0xf1, 0xea];
+// 与 src/features/design-workbench/layout/useOverlayInsets.js 的 OVERLAY_SIDE_SLACK_PX 保持一致。
+const SIDE_SLACK_PX = 24;
 
 mkdirSync(outDir, { recursive: true });
 
@@ -116,10 +118,12 @@ try {
   const modeToggle = await box(".mode-toggle");
   const dock = await box(".scene-view-dock");
   const topEdge = Math.max(topbar.y + topbar.height, modeToggle.y + modeToggle.height);
-  const rightBlocks = rightPanel && rightPanel.y + rightPanel.height > topEdge;
+  // 与 useOverlayInsets.computeInsets 同一规则：侧栏下缘落在顶部浮层带内（不超过 OVERLAY_SIDE_SLACK_PX）
+  // 时不算遮挡 —— 收起的右栏只剩一排页签，比模式切换条低几个像素，花园顶边（含 1m 留白）远在其下。
+  const blocksSide = (panel) => Boolean(panel) && panel.width > 0 && panel.height > 0 && panel.y + panel.height > topEdge + SIDE_SLACK_PX;
   const free = {
-    left: leftPanel.x + leftPanel.width,
-    right: rightBlocks ? rightPanel.x : canvas.x + canvas.width,
+    left: blocksSide(leftPanel) ? leftPanel.x + leftPanel.width : canvas.x,
+    right: blocksSide(rightPanel) ? rightPanel.x : canvas.x + canvas.width,
     top: topEdge,
     bottom: dock.y
   };

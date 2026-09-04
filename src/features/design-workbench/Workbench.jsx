@@ -3,6 +3,7 @@ import { useRef, useState } from "react";
 
 import { SelectionCard } from "./cards/SelectionCard.jsx";
 import { GardenScene } from "./GardenScene.jsx";
+import { useOverlayInsets } from "./layout/useOverlayInsets.js";
 import { BuildPanel } from "./panels/BuildPanel.jsx";
 import { DesignBar } from "./panels/DesignBar.jsx";
 import { PlantEditor } from "./panels/PlantPanel.jsx";
@@ -77,9 +78,52 @@ export function Workbench({ api }) {
   const [rightTab, setRightTab] = useState("score");
   const [rightOpen, setRightOpen] = useState(true);
   const captureRef = useRef(null);
+  // SEAM:plan-layout —— 视角提升到这里：plan（俯视=正交平面）模式自动收起右栏（离开时恢复）、
+  // 左栏变窄，并把各浮层量出的 insets 交给场景相机做"按自由矩形拟合"。
+  const [view, setView] = useState("orbit");
+  const planRestoreRef = useRef(null);
+  const shellRef = useRef(null);
+  const leftRef = useRef(null);
+  const rightRef = useRef(null);
+  const topbarRef = useRef(null);
+  const modeRef = useRef(null);
+  const hintRef = useRef(null);
+  const planMode = view === "top";
+  function changeView(next) {
+    if (next === view) return;
+    if (next === "top") {
+      planRestoreRef.current = { rightOpen };
+      setRightOpen(false);
+    } else if (planMode) {
+      setRightOpen(planRestoreRef.current?.rightOpen ?? true);
+      planRestoreRef.current = null;
+    }
+    setView(next);
+  }
+  const insets = useOverlayInsets(
+    shellRef,
+    { leftRef, rightRef, topbarRef, modeRef, hintRef },
+    [leftOpen, rightOpen, editTarget, layoutDirty, view, Boolean(error)]
+  );
+  // SEAM:selection-card-dock —— 左栏打开时选中卡停靠进左栏（面板之后），收起时仍浮在左下。
+  const selectionCard = (
+    <SelectionCard
+      selection={selection}
+      state={state}
+      template={template}
+      plantsById={plantsById}
+      onSelect={setSelection}
+      movePlant={movePlant}
+      updatePlant={updatePlant}
+      removePlant={removePlant}
+      updateTemplateItem={updateTemplateItem}
+      removeTemplateItem={removeTemplateItem}
+      updateZone={updateZone}
+    />
+  );
 
   return (
-    <main className="studio-shell">{/* SEAM:plan-layout */}
+    <main ref={shellRef} className={`studio-shell${planMode ? " plan-mode" : ""}`} data-view={view}>{/* SEAM:plan-layout */}
       <div className="studio-canvas">
         <GardenScene
           state={state}
@@ -92,10 +136,13 @@ export function Workbench({ api }) {
           onMovePlant={movePlant}
           onMoveTemplateItem={moveTemplateItem}
           captureRef={captureRef}
+          view={view}
+          onViewChange={changeView}
+          insets={insets}
         />
       </div>
 
-      <div className="mode-toggle" role="tablist" aria-label="编辑目标切换">
+      <div ref={modeRef} className="mode-toggle" role="tablist" aria-label="编辑目标切换">
         <button
           type="button"
           className={editTarget === "plants" ? "active" : ""}
@@ -114,7 +161,7 @@ export function Workbench({ api }) {
         </button>
       </div>
 
-      <header className="studio-topbar">
+      <header ref={topbarRef} className="studio-topbar">
         <h1>花境设计工作台</h1>
         <DesignBar
           designs={designs}
@@ -153,9 +200,9 @@ export function Workbench({ api }) {
       </header>
 
       {error ? <p className="error-banner studio-error">{error}</p> : null}
-      {layoutDirty ? <p className="layout-dirty-hint">布局已修改但尚未保存 —— 评分仍基于已保存布局。</p> : null}
+      {layoutDirty ? <p ref={hintRef} className="layout-dirty-hint">布局已修改但尚未保存 —— 评分仍基于已保存布局。</p> : null}
 
-      <aside className={`studio-panel studio-left${leftOpen ? "" : " collapsed"}`}>
+      <aside ref={leftRef} className={`studio-panel studio-left${leftOpen ? "" : " collapsed"}`}>
         <button type="button" className="panel-collapse" onClick={() => setLeftOpen((current) => !current)} aria-label={leftOpen ? "收起左侧面板" : "展开左侧面板"}>
           {leftOpen ? <ChevronLeft size={16} /> : <ChevronRight size={16} />}
           {leftOpen ? "" : editTarget === "build" ? "建造" : "植物"}
@@ -186,9 +233,10 @@ export function Workbench({ api }) {
             onSave={saveLayout}
           />
         ) : null}
+        {leftOpen ? selectionCard : null}{/* SEAM:selection-card-dock */}
       </aside>
 
-      <aside className={`studio-panel studio-right${rightOpen ? "" : " collapsed"}`}>
+      <aside ref={rightRef} className={`studio-panel studio-right${rightOpen ? "" : " collapsed"}`}>
         <div className="right-tabs" role="tablist" aria-label="工作台面板切换">
           {[["score", "评分"], ["versions", "版本"], ["render", "效果图"], ["pack", "清单"]].map(([key, label]) => (
             <button
@@ -235,19 +283,7 @@ export function Workbench({ api }) {
       </aside>
 
       {/* SEAM:selection-card-dock */}
-      <SelectionCard
-        selection={selection}
-        state={state}
-        template={template}
-        plantsById={plantsById}
-        onSelect={setSelection}
-        movePlant={movePlant}
-        updatePlant={updatePlant}
-        removePlant={removePlant}
-        updateTemplateItem={updateTemplateItem}
-        removeTemplateItem={removeTemplateItem}
-        updateZone={updateZone}
-      />
+      {leftOpen ? null : selectionCard}
     </main>
   );
 }

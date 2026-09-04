@@ -26,7 +26,7 @@ export function cameraPresetsFor(template) {
 
 function round(value, digits = 3) {
   const factor = 10 ** digits;
-  return Math.round(value * factor) / factor;
+  return Math.round(value * factor) / factor || 0; // `|| 0` 把 -0 归一成 0，data-camera JSON 更稳定
 }
 
 // 按自由矩形拟合：r3f 正交相机的 frustum 就是像素尺寸，所以 1 世界米 = zoom 像素。
@@ -116,7 +116,7 @@ export function CameraRig({ view, template, presets, dragging, insets, fitToken,
         mouseButtons={plan ? PLAN_MOUSE : ORBIT_MOUSE}
         touches={plan ? PLAN_TOUCH : ORBIT_TOUCH}
         minDistance={3}
-        maxDistance={maxDistance}
+        maxDistance={plan ? PLAN_CAMERA_HEIGHT * 2 : maxDistance}
         minZoom={fit.zoom * 0.5}
         maxZoom={fit.zoom * 6}
         zoomToCursor={plan}

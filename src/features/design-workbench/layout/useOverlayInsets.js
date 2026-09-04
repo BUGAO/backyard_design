@@ -8,12 +8,15 @@ export const OVERLAY_GAP_PX = 14;
 export const OVERLAY_TOP_GAP_PX = 8;
 // 底部固定占位：视角工具条一行（含提示）+ 边距。
 export const OVERLAY_BOTTOM_PX = 64;
+// 侧栏下缘超出顶部浮层带不到这个像素数时不算遮挡（收起后只剩一排页签/按钮及其外边距，
+// 它们最多比模式切换条低十几像素，而拟合本身还留了 1m 边距）。
+export const OVERLAY_SIDE_SLACK_PX = 24;
 
 // 纯函数：由各浮层的 DOMRect 算出画布四边被遮挡的像素（插入量）。
 //   - shell 为空或没有尺寸（jsdom）→ 全 0；
 //   - 顶部插入量 = 顶部浮层里最靠下的下缘 + 间隙；
-//   - 侧栏只在伸到顶部浮层带以下时才算占位：收起的右栏只剩顶部一排页签，完全落在
-//     顶部插入量之内，不会遮住花园，所以不计入右侧插入量。
+//   - 侧栏只在明显伸到顶部浮层带以下时才算占位：收起的右栏只剩顶部一排页签，收起的
+//     左栏只剩一个展开按钮，都落在顶部插入量附近，不会遮住花园，所以不计入左右插入量。
 export function computeInsets({ shell, left, right, top = [] }) {
   if (!shell || !(shell.width > 0) || !(shell.height > 0)) return NO_INSETS;
   const topEdge = top.reduce(
@@ -21,7 +24,8 @@ export function computeInsets({ shell, left, right, top = [] }) {
     0
   );
   const topInset = topEdge > 0 ? Math.round(topEdge + OVERLAY_TOP_GAP_PX) : 0;
-  const blocksSide = (rect) => Boolean(rect) && rect.width > 0 && rect.height > 0 && rect.bottom - shell.top > topInset;
+  const blocksSide = (rect) =>
+    Boolean(rect) && rect.width > 0 && rect.height > 0 && rect.bottom - shell.top > topEdge + OVERLAY_SIDE_SLACK_PX;
   const leftInset = blocksSide(left) ? Math.max(0, Math.round(left.right - shell.left + OVERLAY_GAP_PX)) : 0;
   const rightInset = blocksSide(right) ? Math.max(0, Math.round(shell.right - right.left + OVERLAY_GAP_PX)) : 0;
   return { left: leftInset, right: rightInset, top: topInset, bottom: OVERLAY_BOTTOM_PX };

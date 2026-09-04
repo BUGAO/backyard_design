@@ -14,6 +14,11 @@
   width: auto;
 }
 
+/* 收起的右栏只剩一排页签，去掉页签下方为面板体预留的外边距，让它完全落在顶部浮层带内 */
+.studio-right.collapsed .right-tabs {
+  margin-bottom: 0;
+}
+
 .studio-shell.plan-mode .custom-plant-form,
 .studio-shell.plan-mode .card-grid {
   grid-template-columns: repeat(2, minmax(0, 1fr));

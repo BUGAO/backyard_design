@@ -1,0 +1,304 @@
+import { describe, expect, test } from "vitest";
+
+import { createBuiltinTemplate, createDefaultState } from "../fixtures.js";
+import { templateBounds, withNormalizedState } from "../geometry.js";
+import { createEditorStore } from "./editorStore.js";
+import { selectCanRedo, selectCanUndo, selectPlantsById, selectTemplate, selectUndoLabel } from "./selectors.js";
+
+const PLANTS = [
+  { id: "hydrangea", commonName: "绣球", label: "Hydrangea", type: "shrub", spacingM: 1.25 },
+  { id: "rose", commonName: "灌木月季", label: "Rosa hybrids", type: "shrub", spacingM: 1 }
+];
+
+function setup(options = {}) {
+  let clock = 1000;
+  const store = createEditorStore({
+    catalog: { templates: [createBuiltinTemplate()], plants: PLANTS },
+    now: () => clock,
+    state: withNormalizedState(createBuiltinTemplate(), createDefaultState()),
+    ...options
+  });
+  return { store, tick: (ms) => { clock += ms; } };
+}
+
+const rose = (store) => store.getState().doc.state.plants.find((plant) => plant.plantId === "rose");
+const past = (store) => store.getState().history.past;
+
+describe("editorStore", () => {
+  test("拖拽批次只产生一条历史，undo 回到起点坐标", () => {
+    const { store } = setup();
+    const { beginBatch, movePlant, endBatch, undo } = store.getState();
+    const before = rose(store);
+
+    beginBatch();
+    for (let step = 1; step <= 10; step += 1) movePlant("rose", -4.28 + step * 0.1, -0.7, { moveSpecimens: true });
+    expect(past(store)).toHaveLength(0);
+    endBatch("拖动灌木月季");
+
+    expect(past(store)).toHaveLength(1);
+    expect(selectUndoLabel(store.getState())).toBe("拖动灌木月季");
+    expect(rose(store).x).toBeCloseTo(-3.28);
+    expect(undo()).toBe("拖动灌木月季");
+    expect(rose(store)).toBe(before);
+    expect(selectCanRedo(store.getState())).toBe(true);
+  });
+
+  test("按下不动（批次内无变化）零条；undo 时先结算未关闭的批次", () => {
+    const { store } = setup();
+    const { beginBatch, endBatch, movePlant, undo } = store.getState();
+    beginBatch();
+    endBatch("拖动");
+    expect(past(store)).toHaveLength(0);
+
+    beginBatch();
+    movePlant("rose", 0, 0, { moveSpecimens: true });
+    expect(undo()).toBe("拖动");
+    expect(rose(store).x).toBe(-4.28);
+    expect(store.getState().history.batchDepth).toBe(0);
+  });
+
+  test("cancelBatch 回滚到批次起点且不记历史", () => {
+    const { store } = setup();
+    const { beginBatch, movePlant, cancelBatch } = store.getState();
+    const before = store.getState().doc;
+    expect(cancelBatch()).toBe(false);
+    beginBatch();
+    movePlant("rose", 1, 1, { moveSpecimens: true });
+    expect(cancelBatch()).toBe(true);
+    expect(store.getState().doc).toBe(before);
+    expect(past(store)).toHaveLength(0);
+  });
+
+  test("removePlant 自定义植物 → undo 后 customPlants 与 plants 都恢复", () => {
+    const { store } = setup();
+    const { removePlant, undo, select } = store.getState();
+    select({ kind: "plant", id: "custom-maple", index: null });
+    expect(selectPlantsById(store.getState())["custom-maple"].commonName).toBe("鸡爪槭");
+
+    removePlant("custom-maple");
+    expect(store.getState().doc.state.customPlants).toHaveLength(0);
+    expect(store.getState().doc.state.plants.some((plant) => plant.plantId === "custom-maple")).toBe(false);
+    expect(store.getState().selection).toBeNull();
+    expect(selectPlantsById(store.getState())["custom-maple"]).toBeUndefined();
+
+    expect(undo()).toBe("移除鸡爪槭");
+    expect(store.getState().doc.state.customPlants).toHaveLength(1);
+    expect(store.getState().doc.state.plants.some((plant) => plant.plantId === "custom-maple")).toBe(true);
+    expect(selectPlantsById(store.getState())["custom-maple"].commonName).toBe("鸡爪槭");
+  });
+
+  test("deleteSelection 单株：count 4→3 且剩余单株 id 不变；删到 0 → 整组消失、selection 为 null", () => {
+    const { store } = setup();
+    const { select, deleteSelection } = store.getState();
+    select({ kind: "plant", id: "rose", index: 1 });
+    expect(deleteSelection()).toBe(true);
+    expect(rose(store).count).toBe(3);
+    expect(rose(store).specimens.map((specimen) => specimen.id)).toEqual(["rose-1", "rose-3", "rose-4"]);
+    expect(rose(store).specimens[1]).toMatchObject({ x: -5, z: -0.1 });
+    expect(store.getState().selection).toEqual({ kind: "plant", id: "rose", index: 1 });
+
+    select({ kind: "plant", id: "rose", index: 2 });
+    deleteSelection();
+    expect(rose(store).count).toBe(2);
+    // index 超出 count → 退化为整组
+    expect(store.getState().selection).toEqual({ kind: "plant", id: "rose", index: null });
+
+    select({ kind: "plant", id: "rose", index: 0 });
+    deleteSelection();
+    select({ kind: "plant", id: "rose", index: 0 });
+    deleteSelection();
+    expect(rose(store)).toBeUndefined();
+    expect(store.getState().selection).toBeNull();
+    expect(selectUndoLabel(store.getState())).toBe("移除灌木月季第1株");
+    expect(past(store)).toHaveLength(4);
+
+    select(null);
+    expect(deleteSelection()).toBe(false);
+  });
+
+  test("deleteSelection 整组与模板项；床位删除级联 zone", () => {
+    const { store } = setup();
+    const { select, deleteSelection, addBed, undo } = store.getState();
+    select({ kind: "plant", id: "rose", index: null });
+    deleteSelection();
+    expect(rose(store)).toBeUndefined();
+    expect(selectUndoLabel(store.getState())).toBe("移除灌木月季");
+
+    addBed();
+    const bedId = store.getState().selection.id;
+    expect(selectTemplate(store.getState()).zones.some((zone) => zone.id === bedId)).toBe(true);
+    deleteSelection();
+    expect(selectTemplate(store.getState()).plantableAreas.some((area) => area.id === bedId)).toBe(false);
+    expect(selectTemplate(store.getState()).zones.some((zone) => zone.id === bedId)).toBe(false);
+    expect(store.getState().selection).toBeNull();
+    expect(selectUndoLabel(store.getState())).toBe("删除种植床 3");
+
+    undo();
+    expect(selectTemplate(store.getState()).zones.some((zone) => zone.id === bedId)).toBe(true);
+  });
+
+  test("addStructure → undo：selection 清空、layoutDirty 回到 false、redo 恢复同一 id", () => {
+    const { store } = setup();
+    const { addStructure, undo, redo } = store.getState();
+    expect(store.getState().doc.layoutDirty).toBe(false);
+    addStructure("platform");
+    const { selection } = store.getState();
+    expect(selection.kind).toBe("structure");
+    expect(store.getState().doc.layoutDirty).toBe(true);
+    expect(selectUndoLabel(store.getState())).toBe("添加平台");
+
+    expect(undo()).toBe("添加平台");
+    expect(store.getState().selection).toBeNull();
+    expect(store.getState().doc.layoutDirty).toBe(false);
+    expect(store.getState().doc.templateDraft).toBeNull();
+
+    expect(redo()).toBe("添加平台");
+    expect(selectTemplate(store.getState()).structures.some((structure) => structure.id === selection.id)).toBe(true);
+  });
+
+  test("loadDocument 清空 past/future 并关闭批次；replaceDocument 生成一条可撤销历史", () => {
+    const { store } = setup();
+    const { addStructure, undo, beginBatch, loadDocument, replaceDocument, select } = store.getState();
+    addStructure("fence");
+    undo();
+    beginBatch();
+    expect(selectCanRedo(store.getState())).toBe(true);
+
+    select({ kind: "plant", id: "rose", index: null });
+    loadDocument({ state: createDefaultState(), templateDraft: null, layoutDirty: false }, { keepSelection: true });
+    expect(selectCanUndo(store.getState())).toBe(false);
+    expect(selectCanRedo(store.getState())).toBe(false);
+    expect(store.getState().history.batchDepth).toBe(0);
+    expect(store.getState().selection).toEqual({ kind: "plant", id: "rose", index: null });
+
+    loadDocument({ state: createDefaultState() });
+    expect(store.getState().selection).toBeNull();
+
+    const snapshot = { ...createDefaultState(), plants: [] };
+    select({ kind: "plant", id: "rose", index: null });
+    expect(replaceDocument({ state: snapshot }, { label: "恢复版本 1" })).toBe(true);
+    expect(store.getState().doc.state.plants).toHaveLength(0);
+    expect(store.getState().selection).toBeNull();
+    expect(past(store)).toHaveLength(1);
+    expect(undo()).toBe("恢复版本 1");
+    expect(rose(store)).toBeDefined();
+  });
+
+  test("rotateSelection：从 0 减 15 得 345；台阶上无效；每次按键独立成条", () => {
+    const { store } = setup();
+    const { addStructure, rotateSelection, select } = store.getState();
+    addStructure("fence");
+    const fenceId = store.getState().selection.id;
+    expect(rotateSelection(-15)).toBe(true);
+    expect(selectTemplate(store.getState()).structures.find((structure) => structure.id === fenceId).rotationDeg).toBe(345);
+    expect(rotateSelection(15)).toBe(true);
+    expect(rotateSelection(15)).toBe(true);
+    expect(selectTemplate(store.getState()).structures.find((structure) => structure.id === fenceId).rotationDeg).toBe(15);
+    expect(past(store)).toHaveLength(4);
+    expect(selectUndoLabel(store.getState())).toBe("旋转围栏");
+
+    select({ kind: "structure", id: "central-stairs" });
+    expect(rotateSelection(15)).toBe(false);
+    select({ kind: "plant", id: "rose", index: null });
+    expect(rotateSelection(15)).toBe(false);
+  });
+
+  test("nudgeSelection：植物整组/单株、台地走 moveTemplateItem 并被 templateBounds 夹住", () => {
+    const { store, tick } = setup();
+    const { select, nudgeSelection } = store.getState();
+    select({ kind: "plant", id: "rose", index: null });
+    expect(nudgeSelection(0.1, 0)).toBe(true);
+    expect(rose(store).x).toBe(-4.18);
+    expect(rose(store).specimens[0].x).toBe(-4.9);
+    nudgeSelection(0.5, 0);
+    expect(rose(store).x).toBe(-3.68);
+    // 同一段连按合并为一条
+    expect(past(store)).toHaveLength(1);
+    tick(600);
+    nudgeSelection(0, -0.1);
+    expect(rose(store).z).toBe(-0.8);
+    expect(past(store)).toHaveLength(2);
+
+    // 整组已向北移 0.1：第 1 株从 -1.3 到 -1.4；单株再向南 0.1 → -1.3，整组中心不变
+    select({ kind: "plant", id: "rose", index: 0 });
+    expect(rose(store).specimens[0].z).toBe(-1.4);
+    nudgeSelection(0, 0.1);
+    expect(rose(store).specimens[0].z).toBe(-1.3);
+    expect(rose(store).x).toBe(-3.68);
+
+    select({ kind: "terrace", id: "upper-terrace" });
+    const bounds = templateBounds(selectTemplate(store.getState()));
+    for (let step = 0; step < 40; step += 1) nudgeSelection(0.5, 0);
+    const terrace = selectTemplate(store.getState()).terraces.find((item) => item.id === "upper-terrace");
+    expect(terrace.x).toBe(bounds.maxX + 0.2);
+    expect(selectUndoLabel(store.getState())).toBe("移动上层种植台地");
+
+    select(null);
+    expect(nudgeSelection(1, 1)).toBe(false);
+  });
+
+  test("输入合并：同字段 500ms 内合并、sealHistory 后另起一条、步进 coalesce:false 每次一条", () => {
+    const { store, tick } = setup();
+    const { updatePlant, sealHistory, addStructure, updateTemplateItem, undo } = store.getState();
+    updatePlant("hydrangea", { count: 0 });
+    updatePlant("hydrangea", { count: 9 });
+    expect(past(store)).toHaveLength(1);
+    expect(selectUndoLabel(store.getState())).toBe("修改绣球数量");
+    updatePlant("hydrangea", { color: "#ff0000" });
+    expect(past(store)).toHaveLength(2);
+    sealHistory();
+    updatePlant("hydrangea", { color: "#00ff00" });
+    expect(past(store)).toHaveLength(3);
+    tick(1000);
+    updatePlant("hydrangea", { color: "#0000ff" });
+    expect(past(store)).toHaveLength(4);
+
+    addStructure("retaining-wall");
+    const wallId = store.getState().selection.id;
+    updateTemplateItem("structure", wallId, { height: 0.9 }, { coalesce: false });
+    updateTemplateItem("structure", wallId, { height: 1.0 }, { coalesce: false });
+    expect(past(store)).toHaveLength(7);
+    undo();
+    expect(selectTemplate(store.getState()).structures.find((structure) => structure.id === wallId).height).toBe(0.9);
+
+    updateTemplateItem("structure", wallId, { width: 4.5 });
+    updateTemplateItem("structure", wallId, { width: 5 });
+    expect(past(store)).toHaveLength(7);
+  });
+
+  test("renameArea 一次提交同时改床位名与 zone 名；resetTerrain 可撤销", () => {
+    const { store } = setup();
+    const { renameArea, resetTerrain, addStructure, undo, select } = store.getState();
+    renameArea("sunny-west-bed", "向阳花境");
+    const template = selectTemplate(store.getState());
+    expect(template.plantableAreas.find((area) => area.id === "sunny-west-bed").name).toBe("向阳花境");
+    expect(template.zones.find((zone) => zone.id === "sunny-side-beds").name).toBe("向阳花境");
+    expect(past(store)).toHaveLength(1);
+    renameArea("sunny-west-bed", "向阳花境二");
+    expect(past(store)).toHaveLength(1);
+    expect(selectUndoLabel(store.getState())).toBe("重命名西侧向阳花床");
+
+    addStructure("platform");
+    expect(resetTerrain()).toBe(true);
+    expect(store.getState().selection).toBeNull();
+    expect(selectTemplate(store.getState()).structures.some((structure) => structure.kind === "platform" && structure.id !== "stair-landing")).toBe(false);
+    undo();
+    expect(selectTemplate(store.getState()).structures.some((structure) => structure.id.startsWith("platform-"))).toBe(true);
+
+    select({ kind: "structure", id: "rear-fence" });
+    store.getState().setEditTarget("plants");
+    expect(store.getState().selection).toBeNull();
+    expect(store.getState().editTarget).toBe("plants");
+  });
+
+  test("没有内置模板时 resetTerrain 不入历史；placement 槽位可取消", () => {
+    const { store } = setup({ catalog: { templates: [{ ...createBuiltinTemplate(), builtin: false }], plants: PLANTS } });
+    expect(store.getState().resetTerrain()).toBe(false);
+    expect(past(store)).toHaveLength(0);
+
+    expect(store.getState().cancelPlacement()).toBe(false);
+    store.getState().startPlacement({ kind: "plant", payload: { id: "rose" } });
+    expect(store.getState().cancelPlacement()).toBe(true);
+    expect(store.getState().placement).toBeNull();
+  });
+});

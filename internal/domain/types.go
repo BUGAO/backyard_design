@@ -145,6 +145,25 @@ type PlantProfile struct {
 	CostHigh       float64 `json:"costHigh"`
 }
 
+// Shape values of SpatialArea. An empty Shape is treated as a rectangle.
+const (
+	ShapeRectangle = "rectangle"
+	ShapeCircle    = "circle"
+	ShapePolygon   = "polygon"
+)
+
+// Polygon vertex limits, shared with the frontend editor.
+const (
+	MinPolygonPoints = 3
+	MaxPolygonPoints = 64
+)
+
+// SpatialArea is a flat region used by the three template lists
+// (PlantableAreas, ExclusionAreas, Surfaces). Rectangles and circles are
+// centred on X/Z. Polygons keep X/Z as the anchor and list their vertices in
+// Points as offsets from that anchor, so moving an area only rewrites X/Z; the
+// frontend re-centres the anchor on the centroid after every vertex edit and
+// the backend only validates (spatial.ValidateTemplate).
 type SpatialArea struct {
 	ID     string  `json:"id"`
 	ZoneID string  `json:"zoneId,omitempty"`
@@ -155,11 +174,51 @@ type SpatialArea struct {
 	Width  float64 `json:"width,omitempty"`
 	Depth  float64 `json:"depth,omitempty"`
 	Radius float64 `json:"radius,omitempty"`
+	// Points holds polygon vertices [dx, dz] relative to (X, Z) in metres,
+	// 3..64 entries in either winding. Only meaningful when Shape == "polygon".
+	Points [][2]float64 `json:"points,omitempty"`
+	// Surface is the material of an entry in GardenTemplate.Surfaces:
+	// path | paving | gravel | lawn | deck (see SurfaceKinds). Empty for beds
+	// and exclusion areas.
+	Surface string `json:"surface,omitempty"`
 }
 
+// SpatialLocation classifies one ground point: the exclusion area
+// (FeatureID), the surface (SurfaceID) and the plantable zone (ZoneID) that
+// contain it. The three are independent and each may be empty.
 type SpatialLocation struct {
 	ZoneID    string `json:"zoneId,omitempty"`
 	FeatureID string `json:"featureId,omitempty"`
+	SurfaceID string `json:"surfaceId,omitempty"`
+}
+
+// SurfaceKind describes a drawable ground material. BlocksPlanting kinds raise
+// a hard rule warning when a specimen lands on them (surface_conflict, or
+// path_clearance for paths); lawn and gravel stay plantable.
+type SurfaceKind struct {
+	ID             string
+	Label          string
+	PromptNoun     string
+	BlocksPlanting bool
+}
+
+// SurfaceKinds is the closed list of surface materials, in palette order.
+var SurfaceKinds = []SurfaceKind{
+	{ID: "path", Label: "小径", PromptNoun: "stone garden path", BlocksPlanting: true},
+	{ID: "paving", Label: "铺装", PromptNoun: "paved patio", BlocksPlanting: true},
+	{ID: "gravel", Label: "砾石", PromptNoun: "gravel area", BlocksPlanting: false},
+	{ID: "lawn", Label: "草坪", PromptNoun: "lawn", BlocksPlanting: false},
+	{ID: "deck", Label: "木平台", PromptNoun: "wooden deck", BlocksPlanting: true},
+}
+
+// SurfaceKindByID looks up a surface material; unknown ids report false.
+func SurfaceKindByID(id string) (SurfaceKind, bool) {
+	for _, kind := range SurfaceKinds {
+		if kind.ID == id {
+			return kind, true
+		}
+	}
+	return SurfaceKind{}, false
 }
 
 type GardenZone struct {
@@ -213,8 +272,11 @@ type GardenTemplate struct {
 	Zones          []GardenZone  `json:"zones"`
 	PlantableAreas []SpatialArea `json:"plantableAreas"`
 	ExclusionAreas []SpatialArea `json:"exclusionAreas"`
-	Terraces       []Terrace     `json:"terraces,omitempty"`
-	Structures     []Structure   `json:"structures,omitempty"`
+	// Surfaces are visible ground materials (paths, paving, gravel, lawn,
+	// decks); each entry's Surface names its SurfaceKind.
+	Surfaces   []SpatialArea `json:"surfaces,omitempty"`
+	Terraces   []Terrace     `json:"terraces,omitempty"`
+	Structures []Structure   `json:"structures,omitempty"`
 }
 
 type RuleMessage struct {

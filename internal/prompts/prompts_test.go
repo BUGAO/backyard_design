@@ -119,3 +119,62 @@ func TestBuildDesignBriefIncludesTemplateExclusions(t *testing.T) {
 		t.Fatalf("expected fixed backyard exclusions in brief, got %#v", brief.Constraints)
 	}
 }
+
+func TestBuildDesignBriefDescribesSurfaces(t *testing.T) {
+	brief := prompts.BuildDesignBrief(catalog.DefaultDesignState(), catalog.DefaultPlants(), catalog.DefaultGardenTemplate(), domain.RuleEvaluation{})
+
+	if len(brief.Surfaces) != 1 || brief.Surfaces[0].ID != "stair-path" || brief.Surfaces[0].Kind != "path" {
+		t.Fatalf("expected the builtin stair path surface in the brief, got %#v", brief.Surfaces)
+	}
+	stairs := brief.Surfaces[0]
+	if stairs.Name != "中央台阶与平台" || stairs.WidthM != 1.9 || stairs.DepthM != 2.3 || stairs.AreaM2 != 4.31 {
+		t.Fatalf("expected the hexagon footprint 1.9 × 2.3 (4.31 m²), got %#v", stairs)
+	}
+	if !strings.Contains(brief.Terrain, "a stone garden path about 1.9 m by 2.3 m") {
+		t.Fatalf("expected the terrain sentence to describe the path, got %q", brief.Terrain)
+	}
+	var blocked *prompts.BriefConstraint
+	for index := range brief.Constraints {
+		if brief.Constraints[index].ID == "stair-path" {
+			blocked = &brief.Constraints[index]
+		}
+	}
+	if blocked == nil || blocked.Kind != "stone garden path" {
+		t.Fatalf("expected the blocking path surface among the constraints, got %#v", brief.Constraints)
+	}
+
+	prompt := prompts.NewDeterministicComposer().Compose(brief)
+	for _, fragment := range []string{"stone garden path", "- Preserve 中央台阶与平台 (stone garden path); do not place plants inside it.", "no deck"} {
+		if !strings.Contains(prompt, fragment) {
+			t.Fatalf("expected prompt to contain %q\nprompt:\n%s", fragment, prompt)
+		}
+	}
+}
+
+func TestComposeDropsNoDeckWhenADeckSurfaceExists(t *testing.T) {
+	template := catalog.DefaultGardenTemplate()
+	template.Surfaces = append(template.Surfaces,
+		domain.SpatialArea{ID: "deck-1", Name: "木平台", Shape: "rectangle", Surface: "deck", X: 3, Z: 3, Width: 3, Depth: 2.4},
+		domain.SpatialArea{ID: "lawn-1", Name: "草坪", Shape: "circle", Surface: "lawn", X: -3, Z: 3, Radius: 1},
+	)
+
+	brief := prompts.BuildDesignBrief(catalog.DefaultDesignState(), catalog.DefaultPlants(), template, domain.RuleEvaluation{})
+	prompt := prompts.NewDeterministicComposer().Compose(brief)
+
+	if strings.Contains(prompt, "no deck") {
+		t.Fatalf("expected the deck ban to be lifted when the plan has a deck\nprompt:\n%s", prompt)
+	}
+	for _, fragment := range []string{"a wooden deck about 3.0 m by 2.4 m", "a lawn about 2.0 m by 2.0 m", "- Preserve 木平台 (wooden deck); do not place plants inside it.", "no people, no pool, no pergola"} {
+		if !strings.Contains(prompt, fragment) {
+			t.Fatalf("expected prompt to contain %q\nprompt:\n%s", fragment, prompt)
+		}
+	}
+	for _, constraint := range brief.Constraints {
+		if constraint.ID == "lawn-1" {
+			t.Fatalf("lawn does not block planting and must not be a constraint: %#v", constraint)
+		}
+	}
+	if len(brief.Surfaces) != 3 || brief.Surfaces[2].AreaM2 != 3.14 {
+		t.Fatalf("expected all three surfaces with rounded areas, got %#v", brief.Surfaces)
+	}
+}

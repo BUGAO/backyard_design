@@ -1,6 +1,7 @@
 package rules_test
 
 import (
+	"strings"
 	"testing"
 
 	"backyard-design/internal/catalog"
@@ -142,11 +143,172 @@ func TestEvaluateWorksWithCustomTemplate(t *testing.T) {
 	}
 }
 
-func hasCode(messages []domain.RuleMessage, code string) bool {
-	for _, message := range messages {
-		if message.Code == code {
-			return true
+func TestEvaluateReportsPolygonExclusionConflict(t *testing.T) {
+	template := surfaceTestTemplate()
+	template.ExclusionAreas = []domain.SpatialArea{
+		{ID: "old-well", Name: "老井", Shape: "polygon", X: 1, Z: 0.5, Points: [][2]float64{{-0.5, -0.5}, {0.5, -0.5}, {0.5, 0.5}, {-0.5, 0.5}}},
+	}
+
+	result := rules.Evaluate(singleRose(1.2, 0.6), catalog.DefaultPlants(), template)
+
+	warning, ok := findCode(result.HardWarnings, "spatial_conflict")
+	if !ok {
+		t.Fatalf("expected a polygon exclusion conflict, got %#v", result.HardWarnings)
+	}
+	if len(warning.RelatedFeatureIDs) != 1 || warning.RelatedFeatureIDs[0] != "old-well" || !strings.Contains(warning.Message, "老井") {
+		t.Fatalf("expected the conflict to name the polygon exclusion, got %#v", warning)
+	}
+	clear := rules.Evaluate(singleRose(-1.5, 0), catalog.DefaultPlants(), template)
+	if hasCode(clear.HardWarnings, "spatial_conflict") {
+		t.Fatalf("expected a rose outside the polygon to pass, got %#v", clear.HardWarnings)
+	}
+}
+
+func TestEvaluateReportsPathClearanceOnPathSurface(t *testing.T) {
+	template := surfaceTestTemplate()
+	template.Surfaces = []domain.SpatialArea{
+		{ID: "walk", Name: "石板小径", Shape: "polygon", Surface: "path", X: 0, Z: 0, Points: [][2]float64{{-2, -0.4}, {2, -0.4}, {2, 0.4}, {-2, 0.4}}},
+	}
+
+	result := rules.Evaluate(singleRose(0.5, 0.1), catalog.DefaultPlants(), template)
+
+	warning, ok := findCode(result.HardWarnings, "path_clearance")
+	if !ok {
+		t.Fatalf("expected a path clearance warning on the path surface, got %#v", result.HardWarnings)
+	}
+	if len(warning.RelatedFeatureIDs) != 1 || warning.RelatedFeatureIDs[0] != "walk" || len(warning.RelatedSpecimenIDs) != 1 || warning.RelatedSpecimenIDs[0] != "rose-1" {
+		t.Fatalf("expected the warning to link the surface and specimen, got %#v", warning)
+	}
+	if warning.Message != "灌木月季 阻挡了「石板小径」的通行净空。" {
+		t.Fatalf("expected the path clearance wording, got %q", warning.Message)
+	}
+	if hasCode(result.HardWarnings, "surface_conflict") {
+		t.Fatalf("paths must only report path_clearance, got %#v", result.HardWarnings)
+	}
+	off := rules.Evaluate(singleRose(0.5, 1.2), catalog.DefaultPlants(), template)
+	if len(off.HardWarnings) != 0 {
+		t.Fatalf("expected a rose beside the path to pass, got %#v", off.HardWarnings)
+	}
+}
+
+func TestEvaluateReportsSurfaceConflictForPavingAndDeck(t *testing.T) {
+	for _, c := range []struct{ kind, label string }{{"paving", "铺装"}, {"deck", "木平台"}} {
+		template := surfaceTestTemplate()
+		template.Surfaces = []domain.SpatialArea{{ID: "patio", Name: "露台", Shape: "rectangle", Surface: c.kind, X: 0, Z: 0, Width: 2, Depth: 2}}
+
+		result := rules.Evaluate(singleRose(0.3, 0.3), catalog.DefaultPlants(), template)
+
+		warning, ok := findCode(result.HardWarnings, "surface_conflict")
+		if !ok {
+			t.Fatalf("%s: expected a surface conflict, got %#v", c.kind, result.HardWarnings)
+		}
+		if !strings.Contains(warning.Message, c.label) || !strings.Contains(warning.Message, "露台") {
+			t.Fatalf("%s: expected the message to name the material and surface, got %q", c.kind, warning.Message)
+		}
+		if len(warning.RelatedFeatureIDs) != 1 || warning.RelatedFeatureIDs[0] != "patio" {
+			t.Fatalf("%s: expected the surface id on the warning, got %#v", c.kind, warning)
+		}
+		if hasCode(result.HardWarnings, "path_clearance") {
+			t.Fatalf("%s: only paths report path_clearance, got %#v", c.kind, result.HardWarnings)
 		}
 	}
-	return false
+}
+
+func TestEvaluateDoesNotFlagLawnOrGravelSurfaces(t *testing.T) {
+	for _, kind := range []string{"lawn", "gravel"} {
+		template := surfaceTestTemplate()
+		template.Surfaces = []domain.SpatialArea{{ID: "ground", Name: "地面", Shape: "circle", Surface: kind, X: 0, Z: 0, Radius: 1.5}}
+
+		inside := rules.Evaluate(singleRose(0.2, -0.2), catalog.DefaultPlants(), template)
+		if len(inside.HardWarnings) != 0 {
+			t.Fatalf("%s: expected walkable ground inside the bed to pass, got %#v", kind, inside.HardWarnings)
+		}
+
+		// Off the bed the specimen is still outside the plantable area, but
+		// never a surface conflict.
+		template.Surfaces[0].X, template.Surfaces[0].Z = 3.5, 2.5
+		outside := rules.Evaluate(singleRose(3.5, 2.5), catalog.DefaultPlants(), template)
+		if !hasCode(outside.HardWarnings, "outside_plantable_area") {
+			t.Fatalf("%s: expected outside_plantable_area off the bed, got %#v", kind, outside.HardWarnings)
+		}
+		if hasCode(outside.HardWarnings, "surface_conflict") || hasCode(outside.HardWarnings, "path_clearance") {
+			t.Fatalf("%s: walkable ground must not raise surface warnings, got %#v", kind, outside.HardWarnings)
+		}
+	}
+}
+
+func TestEvaluateKeepsLegacyStairPathExclusionWording(t *testing.T) {
+	// Custom templates saved before surfaces existed still carry the builtin
+	// stairs as an exclusion rectangle with the same id.
+	template := surfaceTestTemplate()
+	template.ExclusionAreas = []domain.SpatialArea{{ID: "stair-path", Name: "中央台阶与平台", Shape: "rectangle", X: 0, Z: 0, Width: 1.9, Depth: 2.3}}
+
+	result := rules.Evaluate(singleRose(0, 0.5), catalog.DefaultPlants(), template)
+
+	warning, ok := findCode(result.HardWarnings, "path_clearance")
+	if !ok {
+		t.Fatalf("expected the legacy stair-path exclusion to keep path_clearance, got %#v", result.HardWarnings)
+	}
+	if warning.Message != "灌木月季 阻挡了「中央台阶与平台」的通行净空。" {
+		t.Fatalf("expected the legacy wording, got %q", warning.Message)
+	}
+}
+
+func TestEvaluateBuiltinStairPathSurfaceLinksFeatureID(t *testing.T) {
+	plants := catalog.DefaultPlants()
+	template := catalog.DefaultGardenTemplate()
+	state := domain.DefaultDesignState()
+	state.Plants = []domain.PlantSelection{
+		{PlantID: "rose", ZoneID: "sunny-side-beds", X: 0, Z: 0.8, Count: 1, Color: "#d96f85", Enabled: true, Specimens: []domain.PlantSpecimen{{ID: "rose-1", X: 0, Z: 0.8}}},
+	}
+
+	result := rules.Evaluate(state, plants, template)
+
+	warning, ok := findCode(result.HardWarnings, "path_clearance")
+	if !ok {
+		t.Fatalf("expected the builtin path surface to warn, got %#v", result.HardWarnings)
+	}
+	if len(warning.RelatedFeatureIDs) != 1 || warning.RelatedFeatureIDs[0] != "stair-path" || warning.Message != "灌木月季 阻挡了「中央台阶与平台」的通行净空。" {
+		t.Fatalf("expected the builtin wording and surface id, got %#v", warning)
+	}
+
+	// The chamfered south corners are no longer part of the path.
+	state.Plants[0].Specimens[0] = domain.PlantSpecimen{ID: "rose-1", X: 0.9, Z: 1.65}
+	corner := rules.Evaluate(state, plants, template)
+	if hasCode(corner.HardWarnings, "path_clearance") {
+		t.Fatalf("expected the chamfered corner to be outside the path, got %#v", corner.HardWarnings)
+	}
+}
+
+// surfaceTestTemplate is an 8×6 custom garden with one full-sun bed
+// (x ∈ [-3, 3], z ∈ [-2, 2]) that matches the rose's habits.
+func surfaceTestTemplate() domain.GardenTemplate {
+	return domain.GardenTemplate{
+		ID: "custom-surfaces", Name: "自定义花园", WidthM: 8, DepthM: 6,
+		Zones:          []domain.GardenZone{{ID: "bed-1", Name: "向阳床", Light: "full-sun", Water: "medium", PH: "neutral"}},
+		PlantableAreas: []domain.SpatialArea{{ID: "bed-1", ZoneID: "bed-1", Name: "向阳床", Shape: "rectangle", X: 0, Z: 0, Width: 6, Depth: 4}},
+	}
+}
+
+func singleRose(x, z float64) domain.DesignState {
+	return domain.DesignState{
+		TemplateID: "custom-surfaces",
+		Plants: []domain.PlantSelection{
+			{PlantID: "rose", ZoneID: "bed-1", X: x, Z: z, Count: 1, Color: "#d96f85", Enabled: true, Specimens: []domain.PlantSpecimen{{ID: "rose-1", X: x, Z: z}}},
+		},
+	}
+}
+
+func findCode(messages []domain.RuleMessage, code string) (domain.RuleMessage, bool) {
+	for _, message := range messages {
+		if message.Code == code {
+			return message, true
+		}
+	}
+	return domain.RuleMessage{}, false
+}
+
+func hasCode(messages []domain.RuleMessage, code string) bool {
+	_, ok := findCode(messages, code)
+	return ok
 }

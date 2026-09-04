@@ -31,9 +31,15 @@ func DefaultGardenTemplate() domain.GardenTemplate {
 			{ID: "lower-lawn-edge-bed", ZoneID: "lower-lawn-edge", Name: "草坪镶边带", Shape: "rectangle", X: 0, Z: 3.25, Width: 12, Depth: 1.5},
 		},
 		ExclusionAreas: []domain.SpatialArea{
-			{ID: "stair-path", Name: "中央台阶与平台", Shape: "rectangle", X: 0, Z: 0.65, Width: 1.9, Depth: 2.3},
 			{ID: "plum-root-zone", Name: "李子树根系保护区", Shape: "circle", X: 0, Z: -2, Radius: 0.72},
 			{ID: "retaining-wall-setback", Name: "挡土墙种植退线", Shape: "rectangle", X: 0, Z: 0.18, Width: 12, Depth: 0.36},
+		},
+		// 中央台阶与平台是一块小径表面（六边形：旧 1.9×2.3 矩形禁植区的子集，
+		// 南端两角各切 0.2 m 斜角）；植株落在其上报「通行净空」硬警告。
+		// 顶点相对锚点 (0, 0.65)，前端 fixtures.js 逐字镜像同一组数字。
+		Surfaces: []domain.SpatialArea{
+			{ID: "stair-path", Name: "中央台阶与平台", Shape: "polygon", Surface: "path", X: 0, Z: 0.65,
+				Points: [][2]float64{{-0.95, -1.15}, {0.95, -1.15}, {0.95, 0.85}, {0.75, 1.15}, {-0.75, 1.15}, {-0.95, 0.85}}},
 		},
 		// 立体地形与硬景观全部数据化：上层台地 + 挡土墙 + 中央台阶 +
 		// 后侧雪松栅栏 + 石板平台 + 成年李子树，尺寸与旧硬编码场景一致。

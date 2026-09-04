@@ -1,0 +1,40 @@
+// 共享表单字段：选中卡与建造面板共用。
+
+export function NumberField({ label, value, step = 0.1, min, onChange }) {
+  return (
+    <label>
+      <span>{label}</span>
+      <input
+        aria-label={label}
+        type="number"
+        step={step}
+        min={min}
+        value={Number.isFinite(value) ? value : 0}
+        onChange={(event) => onChange(Number(event.target.value))}
+      />
+    </label>
+  );
+}
+
+// 带 +/− 步进按钮的高度控件：解决"数字输入不好发现、拖拽改不了高度"的问题。
+export function HeightField({ label, value, step = 0.1, min = 0, onChange }) {
+  const current = Number.isFinite(value) ? value : 0;
+  const apply = (next) => onChange(Math.max(Math.round(next * 100) / 100, min));
+  return (
+    <div className="height-field">
+      <span>{label}</span>
+      <div className="height-controls">
+        <button type="button" onClick={() => apply(current - step)} aria-label={`降低${label}`}>−</button>
+        <input
+          aria-label={label}
+          type="number"
+          step={step}
+          min={min}
+          value={current}
+          onChange={(event) => apply(Number(event.target.value))}
+        />
+        <button type="button" onClick={() => apply(current + step)} aria-label={`增加${label}`}>＋</button>
+      </div>
+    </div>
+  );
+}

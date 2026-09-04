@@ -1,0 +1,49 @@
+import { Plus, RotateCcw, Save } from "lucide-react";
+
+import { NumberField } from "../fields.jsx";
+import { STRUCTURE_KIND_LABELS, structureKindLabel } from "../labels.js";
+
+// —— 建造面板（建造模式的左侧抽屉）：结构库、花园尺寸、恢复默认地形、保存布局 ——
+
+export function BuildPanel({ template, layoutDirty, onMeta, onAddBed, onAddExclusion, onAddTerrace, onAddStructure, onReset, onSave }) {
+  if (!template) return <p className="summary-text">布局加载中…</p>;
+  return (
+    <section className="panel layout-panel">
+      <div className="panel-head">
+        <h2>建造</h2>
+        <button type="button" onClick={onSave} aria-label={template.builtin ? "另存为自定义布局" : "保存布局"}>
+          <Save size={15} /> {template.builtin ? "另存为自定义布局" : "保存布局"}
+        </button>
+      </div>
+      <p className="summary-text">建造模式下植物不会挡点击：点选/拖拽挡土墙、台阶、台地、种植床即可编辑，高度在左下卡片里调。</p>
+      {template.builtin ? (
+        <p className="summary-text">当前是内置模板。地形/结构修改在保存时会另存为自定义布局，并自动应用到当前设计。</p>
+      ) : null}
+      {layoutDirty ? <p className="summary-text warning-text">有未保存的布局修改。</p> : null}
+      <h3 className="layout-subtitle">结构库（添加后在画布中拖到位置）</h3>
+      <div className="layout-add-grid">
+        {Object.keys(STRUCTURE_KIND_LABELS).map((kind) => (
+          <button type="button" key={kind} onClick={() => onAddStructure(kind)} aria-label={`添加${structureKindLabel(kind)}`}>
+            <Plus size={14} /> {structureKindLabel(kind)}
+          </button>
+        ))}
+        <button type="button" onClick={() => onAddTerrace()} aria-label="添加台地"><Plus size={14} /> 台地</button>
+      </div>
+      <h3 className="layout-subtitle">种植区域</h3>
+      <div className="layout-add-grid">
+        <button type="button" onClick={() => onAddBed()} aria-label="添加种植床"><Plus size={14} /> 种植床</button>
+        <button type="button" onClick={() => onAddExclusion("rectangle")} aria-label="添加矩形禁植区"><Plus size={14} /> 矩形禁植区</button>
+        <button type="button" onClick={() => onAddExclusion("circle")} aria-label="添加圆形禁植区"><Plus size={14} /> 圆形禁植区</button>
+      </div>
+      <label><span>布局名称</span><input aria-label="布局名称" value={template.name || ""} onChange={(event) => onMeta({ name: event.target.value })} /></label>
+      <div className="field-row">
+        <NumberField label="宽（东西向，米）" value={template.widthM} step={0.5} min={2} onChange={(widthM) => onMeta({ widthM: Math.max(widthM, 2) })} />
+        <NumberField label="深（南北向，米）" value={template.depthM} step={0.5} min={2} onChange={(depthM) => onMeta({ depthM: Math.max(depthM, 2) })} />
+      </div>
+      <button type="button" className="reset-terrain" onClick={onReset} aria-label="恢复默认后院地形">
+        <RotateCcw size={14} /> 恢复默认后院地形（挡土墙/台阶/栅栏/台地）
+      </button>
+      <p className="summary-text">俯视视角最适合整理平面布局；误删了地形随时用上面按钮找回。</p>
+    </section>
+  );
+}

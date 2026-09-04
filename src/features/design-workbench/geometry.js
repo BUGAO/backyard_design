@@ -134,6 +134,17 @@ export function defaultDropPoint(template) {
   return { x: 0, z: 0 };
 }
 
+// Look up a template item (terrace / structure / bed / exclusion) by kind and
+// id. Shared by the editor mutations, the selection card and the scene.
+export function findTemplateItem(template, kind, id) {
+  if (!template) return null;
+  if (kind === "terrace") return (template.terraces || []).find((item) => item.id === id);
+  if (kind === "structure") return (template.structures || []).find((item) => item.id === id);
+  if (kind === "area") return (template.plantableAreas || []).find((item) => item.id === id);
+  if (kind === "exclusion") return (template.exclusionAreas || []).find((item) => item.id === id);
+  return null;
+}
+
 function roundCoordinate(value) {
   return Math.round(value * 100) / 100;
 }

@@ -1,0 +1,181 @@
+import { useState } from "react";
+
+import {
+  LIGHT_OPTIONS,
+  MAINTENANCE_OPTIONS,
+  PH_OPTIONS,
+  PLANT_TYPE_OPTIONS,
+  WATER_OPTIONS,
+  lightLabel,
+  plantTypeLabel,
+  waterLabel
+} from "../labels.js";
+
+// —— 植物面板（种植模式的左侧抽屉）：已选植物列表、植物库、自定义植物表单 ——
+
+export function PlantEditor({ state, plants, plantsById, selection, onSelectPlant, updatePlant, removePlant, addPlant, addCustomPlant }) {
+  const [search, setSearch] = useState("");
+  const [typeFilter, setTypeFilter] = useState("");
+  const [showCustomForm, setShowCustomForm] = useState(false);
+
+  const available = plants.filter((profile) => {
+    if (state.plants.some((candidate) => candidate.plantId === profile.id)) return false;
+    if (typeFilter && profile.type !== typeFilter) return false;
+    if (search && !`${profile.commonName}${profile.label}`.toLowerCase().includes(search.toLowerCase())) return false;
+    return true;
+  });
+
+  return (
+    <section className="panel plant-panel">
+      <div className="panel-head">
+        <h2>植物</h2>
+      </div>
+      <div className="plant-list">
+        {state.plants.map((plantSelection) => {
+          const profile = plantsById[plantSelection.plantId];
+          const name = profile?.commonName || plantSelection.plantId;
+          const active = selection?.kind === "plant" && selection.id === plantSelection.plantId;
+          return (
+            <div className={`plant-row${active ? " active" : ""}`} key={plantSelection.plantId}>
+              <label className="toggle-line">
+                <input
+                  aria-label={`启用${name}`}
+                  type="checkbox"
+                  checked={plantSelection.enabled}
+                  onChange={(event) => updatePlant(plantSelection.plantId, { enabled: event.target.checked })}
+                />
+              </label>
+              <button type="button" className="plant-select" onClick={() => onSelectPlant(plantSelection.plantId)} aria-label={`选择${name}`}>
+                <i className="swatch" style={{ background: plantSelection.color }} />
+                <span>{name}{profile?.custom ? <em className="custom-mark">自定义</em> : null}</span>
+                <small>× {plantSelection.count}</small>
+              </button>
+              <label className="count-inline">
+                <span>数量</span>
+                <input
+                  aria-label={`${name}数量`}
+                  type="number"
+                  min="0"
+                  max="48"
+                  value={plantSelection.count}
+                  onChange={(event) => updatePlant(plantSelection.plantId, { count: Number(event.target.value) })}
+                />
+              </label>
+              <label className="count-inline">
+                <span>颜色</span>
+                <input
+                  aria-label={`${name}颜色`}
+                  type="color"
+                  value={plantSelection.color}
+                  onChange={(event) => updatePlant(plantSelection.plantId, { color: event.target.value })}
+                />
+              </label>
+              <button type="button" className="icon-button danger" aria-label={`移除${name}`} title={`移除${name}`} onClick={() => removePlant(plantSelection.plantId)}>
+                移除
+              </button>
+            </div>
+          );
+        })}
+      </div>
+      <div className="palette-controls">
+        <input aria-label="搜索植物" placeholder="搜索植物库…" value={search} onChange={(event) => setSearch(event.target.value)} />
+        <select aria-label="按类型筛选" value={typeFilter} onChange={(event) => setTypeFilter(event.target.value)}>
+          <option value="">全部类型</option>
+          {PLANT_TYPE_OPTIONS.map(([value, label]) => (
+            <option key={value} value={value}>{label}</option>
+          ))}
+        </select>
+      </div>
+      <div className="plant-palette" aria-label="植物库">
+        {available.map((profile) => (
+          <button type="button" key={profile.id} onClick={() => addPlant(profile)} aria-label={`添加${profile.commonName}`} title={`${profile.label} · ${lightLabel(profile.light)} · ${waterLabel(profile.water)} · ¥${profile.costLow}-${profile.costHigh}/株`}>
+            + {profile.commonName}
+            <small>{plantTypeLabel(profile.type)}</small>
+          </button>
+        ))}
+        {available.length === 0 ? <p className="summary-text">没有匹配的植物。</p> : null}
+      </div>
+      <div className="custom-plant-block">
+        <button type="button" onClick={() => setShowCustomForm((current) => !current)} aria-label="添加自定义植物">
+          {showCustomForm ? "收起自定义植物表单" : "＋ 添加自定义植物（参与规则评估）"}
+        </button>
+        {showCustomForm ? (
+          <CustomPlantForm
+            onSubmit={(custom) => {
+              addCustomPlant(custom);
+              setShowCustomForm(false);
+            }}
+          />
+        ) : null}
+      </div>
+    </section>
+  );
+}
+
+function CustomPlantForm({ onSubmit }) {
+  const [form, setForm] = useState({
+    name: "",
+    type: "shrub",
+    light: "full-sun",
+    water: "medium",
+    ph: "neutral",
+    maintenance: "medium",
+    evergreen: false,
+    matureHeightM: 0.8,
+    matureSpreadM: 0.6,
+    spacingM: 0.6,
+    count: 3,
+    color: "#6f9c61"
+  });
+
+  function set(key, value) {
+    setForm((current) => ({ ...current, [key]: value }));
+  }
+
+  return (
+    <div className="custom-plant-form" aria-label="自定义植物表单">
+      <label><span>名称</span><input aria-label="自定义植物名称" value={form.name} onChange={(event) => set("name", event.target.value)} /></label>
+      <label><span>类型</span>
+        <select aria-label="自定义植物类型" value={form.type} onChange={(event) => set("type", event.target.value)}>
+          {PLANT_TYPE_OPTIONS.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+        </select>
+      </label>
+      <label><span>光照</span>
+        <select aria-label="自定义植物光照" value={form.light} onChange={(event) => set("light", event.target.value)}>
+          {LIGHT_OPTIONS.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+        </select>
+      </label>
+      <label><span>水分</span>
+        <select aria-label="自定义植物水分" value={form.water} onChange={(event) => set("water", event.target.value)}>
+          {WATER_OPTIONS.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+        </select>
+      </label>
+      <label><span>土壤 pH</span>
+        <select aria-label="自定义植物土壤" value={form.ph} onChange={(event) => set("ph", event.target.value)}>
+          {PH_OPTIONS.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+        </select>
+      </label>
+      <label><span>维护</span>
+        <select aria-label="自定义植物维护" value={form.maintenance} onChange={(event) => set("maintenance", event.target.value)}>
+          {MAINTENANCE_OPTIONS.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+        </select>
+      </label>
+      <label className="toggle-line"><input aria-label="自定义植物常绿" type="checkbox" checked={form.evergreen} onChange={(event) => set("evergreen", event.target.checked)} /><span>常绿</span></label>
+      <label><span>成熟高度 (米)</span><input aria-label="自定义植物高度" type="number" min="0.1" step="0.1" value={form.matureHeightM} onChange={(event) => set("matureHeightM", Number(event.target.value))} /></label>
+      <label><span>成熟冠幅 (米)</span><input aria-label="自定义植物冠幅" type="number" min="0.1" step="0.1" value={form.matureSpreadM} onChange={(event) => set("matureSpreadM", Number(event.target.value))} /></label>
+      <label><span>建议间距 (米)</span><input aria-label="自定义植物间距" type="number" min="0.1" step="0.1" value={form.spacingM} onChange={(event) => set("spacingM", Number(event.target.value))} /></label>
+      <label><span>数量</span><input aria-label="自定义植物数量" type="number" min="1" max="48" value={form.count} onChange={(event) => set("count", Number(event.target.value))} /></label>
+      <label><span>颜色</span><input aria-label="自定义植物颜色" type="color" value={form.color} onChange={(event) => set("color", event.target.value)} /></label>
+      <button
+        type="button"
+        aria-label="确认添加自定义植物"
+        onClick={() => {
+          if (!form.name.trim()) return;
+          onSubmit({ ...form, id: `custom-${Date.now()}`, name: form.name.trim(), zoneId: "" });
+        }}
+      >
+        添加到设计
+      </button>
+    </div>
+  );
+}

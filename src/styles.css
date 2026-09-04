@@ -1,3 +1,8 @@
+@import "./styles/interaction.css";
+@import "./styles/editor.css";
+@import "./styles/plan-layout.css";
+@import "./styles/palette.css";
+
 /* —— 设计令牌 —— */
 :root {
   --bg: #f2f0e8;

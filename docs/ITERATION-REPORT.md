@@ -1,3 +1,105 @@
+# 迭代报告：路线 C 阶段 1 —— 让拖拽听手（2026-09-03）
+
+> 日期：2026-09-03。分支 `stage1/route-c`，基线 commit `2d6cdd1`（08-14 的模式二分改动 + 审查文档 + 探测脚本已提交为干净基线），共 19 个功能提交 + 本文档提交。
+> 本轮迭代目标：落实 [docs/UX-AUDIT-2026-09-01.md](UX-AUDIT-2026-09-01.md) 第一阶段的 6 件事 —— 让拖拽跟手、补齐撤销 / 悬停 / 拖入 / 快捷键、把俯视做成真正的正交平面图。执行计划与技术裁决见 [docs/plans/2026-09-03-stage1/00-plan.md](plans/2026-09-03-stage1/00-plan.md)，三份设计（交互层 / 状态层 / 平面模式+布局+拆分）同目录。
+> 结论先行：不换引擎；一个 workflow 8 个阶段（拆分 → A/B/C 三路 worktree 并行 → 集成 → 拖入画布 → 验证 → 三路只读评审 → 修复 → 文档）完成；审查报告里跨越 0.82m 台地高差就飞走的 C / T1 两个用例现在都"松手后仍在指针下"。
+
+## 目标
+
+审查报告确认"功能都在但很难用"缺的是三层根基，本轮只做第一阶段的 6 项，不加范围：
+
+1. **拖拽机制**：指针被投到"按下时高度固定的隐形平面"上，跨台地高差就失准（A1），抓花头第一帧跳心（A2），重叠植株 19% 误选且无悬停反馈（A4），新对象总叠在同一点（A3）。
+2. **编辑器基础设施**：没有撤销 / 重做、键盘操作、从库拖入（B1 / B2）。
+3. **画布与视图**：1440 宽下画布可见区仅 45%，俯视是透视预设、一拖就转走（C1 / C2 / C3 / C4）。
+
+全局约束：零回归 —— `go test`、`npm test`（既有 25 例全保留）、`build`、`verify:scene`、`verify:closed-loop` 全绿；aria-label 与导入路径冻结；换新机制必删旧机制。
+
+## 本轮改动（按验收项）
+
+| # | 验收项 | 做了什么 | 验收数据（阶段 5 验证，1440×900 视口） |
+|---|---|---|---|
+| 1 | 地形射线取代虚拟平面 | `interaction/pointerToGround.js`：指针射线与 {0} ∪ 台地标高逐平面解析求交，只接受 `groundYAt` 相符的交点，台地侧壁 slab 法兜底返回墙顶边缘点；拖台地时排除自身；无命中时粘住上一有效点。`DragPlane` / `useDragSession` 删除 | 探测脚本 C（草坪 → 台地）：hydrangea-2 (3.87,3.67)→(0.31,0.12)，松手后指针下仍是绣球；T1（台地 → 草坪）：(−0.25,−0.46)→(3.87,3.67)，同样跟手；A / B / D 同样 `underCursorAfter.dragging=true` |
+| 2 | 抓取偏移 | 按下时记录水平偏移与 `grabHeight`，求解时把地形整体抬高 `grabHeight` 再求交 —— 花头而不是根部始终在指针下，跨标高也成立 | 新用例 E：在初始状态沿列向上逼近绣球命中体上缘，在上缘下方 4px 的 (884,308) 抓起平移 150px，(1.72,−1.83)→(0.27,−0.67)，松手后同点仍抓到绣球 |
+| 3 | 悬停高亮 + 光标 + 命中代理 | 每株一个 `visible={false}` 共享圆柱命中体（`HitProxy.jsx`），16 个造型器与叶卡不再挂指针事件；悬停：植株白色细地环、结构 / 床位 / 台地白色足迹描边、光标 `grab`（分层光标 `cursor.js`，离开写 `""`）；重叠植株只高亮最近一株 | 截图 03/03b：细白环 + `body.style.cursor === "grab"`，离开后清空；审查时 15/81 点误选的成因（叶卡透明矩形参与求交）已消除 |
+| 4 | 从库拖入画布 + 点击后吸附指针 | 点击库按钮 = attach 模式（`nextDropPoint` 添加并选中 → 吸附到指针跟随 → 画布内点击落下 / Esc 取消并回滚）；库按钮内 `<span draggable>` 可直接拖到画布（`paletteDrag.js`，MIME 门控的拖入区 + `GhostProxy` 幽灵落点）；新对象螺旋找空位不再叠在同一点 | 截图 04：点「添加山茶」后对象跟随指针、光标 grabbing、状态栏与工具条提示；Esc 回滚（植物行 8 → 8）。截图 05：HTML5 拖拽时的半透明幽灵圆柱 + `.is-drop-target`，取消不添加。Workbench 测试：连续添加两种植物坐标不同 |
+| 5 | 撤销 / 重做 + 快捷键 | `store/history.js` 纯函数内核 + `editorStore.js`（zustand vanilla）+ `commands.js` 纯命令；批次 / 合并键 / 上限三种合并；顶栏撤销 / 重做 / 快捷键说明按钮；`useEditorShortcuts`（⌘Z / ⇧⌘Z / ⌃Y、Delete、Esc、方向键、R、?） | E 用例拖完点「撤销」`data-scene-signature` 逐字回到初始值（一次拖拽一条历史）；F：建造模式拖台地 30 步也是一条；截图 06/06b/07；Workbench 测试覆盖 ⌘Z / ⌃Y / 按钮 / Delete（输入框内不拦截）/ 数量键入合并 / 方向键 / R / Esc / 保存布局后历史清空 |
+| 6 | 俯视 = 正交平面 | `scene/cameras.jsx`：`<OrthographicCamera makeDefault up=-Z>` + 同一个 OrbitControls 两套映射（plan 左键平移、禁旋转、滚轮朝指针缩放）；`planFit` 按 `useOverlayInsets` 量出的自由矩形拟合；进入 plan 右栏自动收起、左栏变窄、选中卡停靠；`Environment` 换纸面环境 + 0.5m/5m 网格；工具条加「适应花园」与相机提示行 | `verify:plan`（1440×1000）：`data-camera.kind=orthographic`，fit zoom 75.14、target [−2.183, 0, −0.333]，花园投影 962×646px 完整落在自由矩形 [314,106]–[1440,946] 内（矩形内四角非纸色、外侧是纸色）；空白左拖 200px：Δtarget.x −2.662（期望 −2.662）、zoom 不变、签名不变、草坪像素随之平移；滚轮 zoom 79.095，缩到下限夹在 75.14，「适应花园」回到 75.14；切回环绕：perspective、右栏恢复、左拖 position 移动 9.24m 而 target 移动 0.000m |
+| 附 | 台地拖拽单调性 | 拖台地时排除自身求解，台地上的植物 / 结构随 `groundYAt` 跟走 | F（环绕视角，抓台地空白处 (624,300) 向南 200px 30 步）：中心 Z 落点序列自 −2.08 起严格递增至 3.15，`backJumps=[]`；G（撤销后进入平面模式再拖 30 步，评审修复后新增）：落点单调、`data-camera` zoom 全程 68.11 不变 |
+
+## 架构决策（实际采用）
+
+1. **先拆分再并行**：阶段 1 是零行为变化的文件拆分（`Workbench.jsx` 1284 行 / `GardenScene.jsx` 1201 行 → store / interaction / scene / panels / cards / hooks / layout），拆分前后用真实浏览器比对：探测 JSON 逐字相同、`verify:scene` 与探测截图 8px 采样差异 0.000%。容器组件里以 `SEAM:*` 注释预声明接缝，四个功能层各占一个 CSS 文件，A / B / C 三个 agent 在各自 worktree 里只跑 vitest，合并冲突只落在 `package.json` 与容器组件的 import 行。
+2. **状态层用 `zustand/vanilla`**（已是 r3f 依赖，加为直接依赖零成本），编辑器 store 与交互 store 各一份；历史单元是不可变的 `{ state, templateDraft, layoutDirty }`，命令是 `(doc, ctx) => doc'` 纯函数，没有变化返回原 doc。
+3. **地面求解用解析法**而不是对网格做射线求交：纯函数、jsdom 可测、正交射线零改动；抓取高度用"抬高整个地形"的等价变换处理，一行代码解决 A2。
+4. **拖拽改为 window 级监听 + rAF 节流**，按下时同步 `controls.enabled = false`（three-stdlib 首行检查 enabled，不等 React 重渲染）；指针 → 射线统一走 `clientX/Y → NDC → 当前相机`，按下、移动、HTML5 drop 同一路径。
+5. **命中代理用 `visible={false}` 圆柱**（核实过 three 0.185 Raycaster 与 r3f 9 事件系统都不过滤 visible），共享一份几何按株缩放，零 draw call。
+6. **点击库按钮走 attach 模式**而不是"幽灵预览再添加"：先添加并选中再吸附，现有 4 处"点击添加后立即出现选中卡"的测试与 smoke 断言一个不改；`draggable` 放在按钮内的 `<span>` 绕开 Firefox 对 `<button>` 不触发 dragstart 的问题。
+7. **正交平面模式复用同一个 drei `<OrbitControls>`**（默认相机一换 drei 自动重建），不用 `MapControls`；`maxPolarAngle = π`、不挂雾与 Sky、drei `<Grid>` 直接躺在 XZ。
+8. **"按自由矩形拟合"**：ResizeObserver 量浮层，花园居中拟合到未遮挡区域，而不是缩小面板了事；进入 plan 自动收右栏、左栏变窄、选中卡停靠。「重置视角」改为总是重新施加预设（小行为变化，接受）。
+9. **撤销与拖拽的接缝只有两个回调**：交互层 `onDragStart / onDragEnd(target, { cancelled, mode })` ↔ store `beginBatch / endBatch(label) / cancelBatch`；attach 模式由门面在添加前开批次、落下时以「添加并放置X」关闭，Esc 的 `cancelBatch` 连同刚添加的对象一起回滚。
+10. **快捷键守卫**：拖拽进行中不处理任何键（Esc 交给拖拽工具）；焦点在输入控件或输入法合成中全部放行。Delete 语义：单株 → 删该株并 count−1；整组 → 删组；模板项 → 删项（床位级联 zone）。`saveLayout` 后清空历史。
+11. **相机的稳定规则**（评审后补上）：拟合只依赖数值（花园尺寸 / 画布像素 / insets 数字），透视预设 effect 不依赖拟合值，拖拽期间冻结拟合；脏提示条不参与 insets 测量。
+12. `geometry.js` 成为坐标语义的唯一归属：归并两处重复的 `findItem`，新增 `surfaceYAt`（床板面）、`nextDropPoint / nextTemplateDropPoint`、`clampTemplateItemPosition`、`specimenFootprint`、`roundTo`。
+
+## 验证
+
+| 验证 | 结果 |
+|---|---|
+| `GOTOOLCHAIN=local go test ./...` | ✅ internal/api、planting、prompts、rules、spatial、store 全部 ok（cmd/server、catalog、domain、imagegen 无测试文件；本轮未改 Go） |
+| `npm test`（vitest） | ✅ 验证阶段 19 个文件 / 140 用例；评审修复后 21 个文件 / 151 用例；既有 25 例全部保留未改 |
+| `npm run build` | ✅ vite 7.3.6，2311 模块，`index-*.js` 1,244 kB / `index-*.css` 22.84 kB |
+| `npm run verify:scene` | ✅ 桌面 1440×1000：colors=368 nonWhite=18200；移动 390×900：colors=202 nonWhite=4224 |
+| `npm run verify:closed-loop`（独立 scratch DB） | ✅ 版本 → brief → 评审记录 → 效果图 → 清单 → 无模式植物编辑 → 布局另存全链路 |
+| `npm run probe:drag`（`scripts/drag-accuracy-probe.mjs`） | ✅ ACCEPTANCE PASS {C, T1, E, undoAfterE, F}，评审修复后新增 G 亦通过（数字见上表） |
+| `npm run verify:plan`（`scripts/verify-plan-mode.mjs`） | ✅ 通过（脚本修了一处侧栏遮挡判定，与 `computeInsets` 的 24px 松弛保持一致）；评审修复后新增步骤 4b：切右栏页签、收起 / 展开左栏，`data-camera` 不变 |
+| 截图自审（`npm run verify:shots`，1440×900） | ✅ 01 环绕 / 02 平面 / 02b 平面+选中 / 03 悬停 / 04 attach / 05 幽灵 / 06 撤销重做 / 07 快捷键说明 / 08 停靠选中卡 / 09 浮动选中卡 / 10 台地卡：无重复或叠影模型（3 绣球、4 月季、6 芍药、8 常绿、宿根带、草带、1 鸡爪槭、1 黄杨各一次），无 DragPlane 残留；入口 3 秒可见（顶栏撤销 / 重做 / 快捷键、种植 / 建造切换、视角工具条 + 相机提示、库面板提示文案、状态丸）。发现并修复 1 处缺陷：停靠的台地 / 结构卡里「标高 / 高」步进输入框只有 35px 宽，值 0.82 不可见 |
+
+## 评审发现与修复（阶段 6 / 7）
+
+三位只读评审员（正确性 / UX 对照审查清单 / 回归与边界）并行给出 findings，只修被两位以上确认的问题，修完重跑验证：
+
+| 编号 | 问题 | 修复 |
+|---|---|---|
+| C1（合并 UX-1 / R1） | `CameraPreset` 依赖按 r3f `size` 对象引用记忆化的拟合值；Canvas 每次渲染都 `setSize` 一个同值新对象，任何 UI 状态变化（选中、状态栏、拖拽帧）都把环绕相机拉回预设、平面模式丢掉用户的平移缩放 | 只订阅 `size.width / height`，拟合按数值记忆化；透视预设与正交拟合拆成两个 effect，前者绝不依赖拟合值；新增 `CameraRig.test.jsx`；`verify:plan` 步骤 4b |
+| C2（合并 R2） | 建造模式拖拽第一帧置脏 → 挂出「布局已修改」提示条 → insets 变化 → 拖拽中途重新拟合相机，被拖对象跳动 | 拖拽期间冻结拟合（松手后生效）；提示条不再参与 insets 测量；探测新增 G 用例 |
+| C3（部分） | 1px 的 pointermove 也会派发移动并记历史 | 命令层：夹紧 / 取整后坐标不变时返回原 doc；指针阈值门控未加（现有测试断言 1px 移动会派发 `onMovePlant`，不允许改测试） |
+| C4 | `editTemplateCommand` 无条件返回新 doc，`HeightField` 在下限继续调 onChange → 幻影撤销条目与多余的「保存布局」按钮 | 命令序列化前后比对，无变化返回原 doc；步进控件跳过无效步 |
+| UX-2 | 悬停 / 选中环画在地面高度，被 9cm 厚的实心床板盖住，床里的植株没有反馈 | `geometry.surfaceYAt`：植株基座、命中代理、环与幽灵都站在板面上 |
+| UX-3 | 草坪 `pointerdown` 清选中：plan 模式平移 / 环绕旋转都会丢选中 | 改为 click + delta 阈值 + 点空守卫 + 最近命中判定（`Terrain.isLawnMiss`） |
+| UX-4 | 常绿锥体只有竖直叶卡，正交俯视下完全不可见 | 加实心内锥；`verify:plan` 采样 7/7 株可见 |
+| UX-5 | plan 模式变窄的左栏里植物名一字一行 | 植物行改两列 + 名字单行省略 |
+| UX-6 | attach 状态文案被 300px 状态丸截断 | 工具条提示行显示「移动指针定位 · 点击落下 · Esc 取消」，状态文案缩短，状态丸放宽到 360px |
+| UX-7 | 停靠的选中卡把植物库挤出视野 | 选中卡最高 32vh，植物列表限高 150px，搜索框与植物库保持可见 |
+| UX-8 | 快捷键说明弹层盖住「建造」按钮 | 以右侧动作组为定位基准贴顶栏右缘展开 |
+| UX-9 | 建造面板文案仍说「俯视」；重置按钮无 title | 文案改「平面」；加 `title` |
+| R3 | 门面与拖拽工具各挂一个 window `blur` 监听，先关批次再落地最后一帧 → 一次拖拽两条历史 | 删除门面的 blur 监听，拖拽工具经 `onDragEnd` 关批次；新增回归测试 |
+| R4 | `ARCHITECTURE.md` 的目录 / 交互模型 / 测试数字过期 | 本次文档提交 |
+
+## 遗留
+
+### 阶段 1 未尽事项
+
+- **抓取点悬空在台地边缘外**：植株根部在台地内但花头悬到草坪上方时（例如把绣球拖到离南缘 2.5cm 处再抓花头），抬高后的地形在该点没有平面命中，求解落到墙顶边缘候选，150px 平移约漂 7px。需要一个求解语义决定（如在足迹容差内保留"被拖植株自身基座标高"的平面有效）；不在阶段 1 验收项内。
+- **指针移动阈值**（C3 后半）：只在 `movedPx > 3px` 后才求解 —— 现有 `useDragTool` 测试断言 1px 移动会派发，需要先决定是否改测试的位移量。
+- **`npm run build` 会清空 `dist/`**：验证产物放在 `dist/verify` 时用 `npm run build -- --no-emptyOutDir`，或把产物挪到 `dist/` 之外并更新计划里的验证命令。
+- 探测脚本 F / G 松手后的 `underCursorAfter.head` 命中的是随台地一起移动的平台 / 不随台地移动的床位（信息性，验收用落点单调 + zoom 不变）。
+- HTML5 拖入用合成 DragEvent 在 Chromium 验证（CDP 鼠标拖拽不触发原生 DnD）；Playwright `page.dragTo` 探测与 Firefox / Safari 手工检查仍欠。
+- 结构 / 台地 id 仍是 `${kind}-${Date.now()}`，同一毫秒内连续添加（键盘连发）会撞 id；模板项默认落点只避免中心重叠（间距 1–2m），完整内置后院里新加 4m 长的墙 / 台地仍可能与邻居视觉重叠。
+- `data-camera` 在环绕 / 正面视角下可能略滞后于阻尼结束后的最终位姿；attach 模式画布内任何 `pointerup` 都落下（点击落下的超集，触摸拖放也能落地）；悬停大台地会描出整块 12.8×4.45m 的足迹（正确但很大）；抓取高度取自代理圆柱表面而非渲染叶片（误差在 ≥0.25m 的代理半径内）；plan 模式下的效果图截图是平面视角（渲染前切到正面视角是阶段 2 项）。
+- three 0.185 的 `THREE.Clock` / `PCFSoftShadowMap` 弃用警告为既有问题，未触碰。
+
+### 阶段 2 待办（成为真正的编辑器）
+
+- **平面符号与标签**：`scene/PlanSymbols.jsx` 槽位已挂在 plan 模式下（接收 state / template / plantsById / selection），用冠幅圆 + 名称标签代替叶片卡。
+- **缩放 / 旋转手柄**：床位 / 台地 / 结构在平面模式显示 4 角 + 4 边缩放手柄与旋转手柄（今天靠数字输入与 R 键）。
+- **多边形床位与小径**：点击画顶点、双击闭合；新增小径 / 铺装 / 草坪三种表面材质，"禁植区"改为派生概念。
+- **网格吸附与尺寸标注**：0.5m / 0.1m 网格已铺，还缺边缘吸附与拖拽时的尺寸标注；框选多选、复制、等距分布、植物"刷子"。
+- **统一场地文档 + 自动保存**：把布局（模板）与设计（植物）合并为一份文档，一个保存按钮 + 防抖自动保存（状态层设计 §9 已留 `useAutosave` 方案），版本快照存整份文档（顺带解决悬挂模板引用）；评估接受内联模板，建造过程中评分实时。
+- **按物种分组种植**：`PlantSelection` 改为种植组（`groupId / speciesId / specimens[]`），同一物种可多组、分床管理数量与颜色（审查 D1）。
+- 地形从矩形平顶台地升级为高程点 / 坡度；效果图底图固定为正面 + 平面两张。
+
+---
+
 # 迭代报告：从"能用"到"好用"——自建家园式编辑器
 
 > 日期：2026-08-13。本轮迭代目标：解决"编辑别扭"的交互范式问题 —— 用户反馈：挡土墙种植带宽度改不了、楼梯穿模改不了、改植物时不能转视角、图形编辑区太小。

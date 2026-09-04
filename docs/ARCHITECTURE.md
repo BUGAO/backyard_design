@@ -1,6 +1,6 @@
 # 项目架构（花境设计工作台）
 
-> 本文档描述当前代码库的整体架构，作为后续迭代的基础。最近一次大迭代内容见 [docs/ITERATION-REPORT.md](ITERATION-REPORT.md)（2026-07-25：自由 DIY 模板、46 种植物库、AI 效果图、中文化）。
+> 本文档描述当前代码库的整体架构，作为后续迭代的基础。最近一次大迭代内容见 [docs/ITERATION-REPORT.md](ITERATION-REPORT.md)（2026-09-03：路线 C 阶段 1 —— 地形射线拖拽、撤销/重做、正交平面模式）；它的执行计划与三份设计见 [docs/plans/2026-09-03-stage1/](plans/2026-09-03-stage1/00-plan.md)，动机见 [docs/UX-AUDIT-2026-09-01.md](UX-AUDIT-2026-09-01.md)。
 > 最初的产品 spec 见 [docs/superpowers/specs/2026-07-09-fixed-backyard-closed-loop-design.md](superpowers/specs/2026-07-09-fixed-backyard-closed-loop-design.md)。
 
 ## 1. 项目定位
@@ -8,25 +8,28 @@
 面向园艺爱好者的本地优先（local-first）**花境设计工具**：自由 DIY 花园布局与植物搭配，实时获得基于植物习性的规则反馈，通过 AI 生成效果图直观预览设计，并以不可变版本持续迭代。核心闭环：
 
 ```
-满屏 3D 画布内直接编辑一切（地形台地/硬景观结构/床位/禁植区/植物，无模式交互）
+满屏 3D 画布内直接编辑一切（地形台地/硬景观结构/床位/禁植区/植物，无模式交互，可撤销）
 → 实时规则评估（习性/空间约束，冲突株场景内标红） → 保存不可变版本
 → AI 生成效果图（3D 截图 img2img）/ 手动 ChatGPT 流程
 → 评审效果图（结论+差异标签） → 版本对比 → 导出种植清单
 ```
 
 > 2026-08-13 大迭代：借鉴游戏"自建家园"范式重做交互 —— 画布铺满视口、
-> 拖对象即移动/拖空白即转视角（删除了编辑模式开关）、硬景观（挡土墙/台阶/
-> 围栏/平台/现有乔木）与台地全部参数化进模板数据、2D 布局编辑器并入俯视角
-> （TemplateEditor 已删除）。
+> 拖对象即移动/拖空白即转视角、硬景观与台地全部参数化进模板数据、2D 布局编辑器并入俯视角。
+>
+> 2026-09-03 路线 C 阶段 1：可用性审查确认"功能都在但不好用"的根子是拖拽机制、编辑器基础设施与画布可见区。
+> 本轮把交互层从渲染里抽出来重做——指针射线与分段地形解析求交（跨台地高差不再失准）、抓取偏移、
+> 命中代理与悬停反馈、从库拖入画布 / 点击吸附、zustand 撤销/重做与快捷键、俯视升级为正交平面模式，
+> 并把 `Workbench.jsx` / `GardenScene.jsx` 两个千行文件拆成 store / interaction / scene / panels 等模块。
 
 ## 2. 技术栈
 
 | 层 | 技术 |
 |---|---|
 | 后端 | Go（标准库 `net/http`，无框架），SQLite（`modernc.org/sqlite`，纯 Go 驱动） |
-| 前端 | React 19 + Vite 7，three.js / @react-three/fiber / drei（3D），SVG（2D 布局编辑器），全中文界面 |
+| 前端 | React 19 + Vite 7，three.js 0.185 / @react-three/fiber 9 / drei 10（3D 与正交平面模式），zustand 5（编辑器 store 与交互 store，`zustand/vanilla`），lucide-react 图标，全中文界面 |
 | 图像生成 | Gemini `gemini-3.1-flash-image` / OpenAI `gpt-image-2`（img2img，环境变量 key 启用），mock 占位图兜底 |
-| 测试 | Go `testing`；Vitest + Testing Library；Playwright 冒烟脚本（`scripts/*.mjs`） |
+| 测试 | Go `testing`；Vitest + Testing Library（jsdom，Canvas 用桩）；Playwright 脚本（`scripts/*.mjs`：冒烟、平面模式验收、拖拽落点探测、截图自审） |
 
 前端开发时 Vite 把 `/api` 代理到 Go 服务 `127.0.0.1:8791`。
 
@@ -46,16 +49,53 @@ internal/
   api/       router.go     # 路由 + handler；启动时播种内置模板；模板按 state.templateId 解析
 src/
   app/apiClient.js        # fetch 封装（含 FormData 上传）
+  styles.css              # 设计令牌 + 面板样式；顶部 @import 四个阶段 1 分层样式文件
+  styles/                 # interaction.css（拖拽态/触摸）editor.css（撤销重做按钮、快捷键说明）
+                          # plan-layout.css（平面模式面板布局、停靠选中卡、视角工具条）palette.css（库按钮拖拽把手、拖入高亮）
   features/design-workbench/
-    Workbench.jsx         # 顶层容器：满屏画布 + 浮动面板（左植物抽屉/右标签页/选中上下文卡/顶栏），布局草稿与另存逻辑
-    GardenScene.jsx       # 3D 场景：数据驱动地形与硬景观（terraces/structures 参数化渲染）、无模式指针交互、按档案类型渲染植物、截图导出
+    Workbench.jsx         # 容器：useDesignEditor(api) + 面板开合 / 视角 / 快捷键接线 + JSX 布局（SEAM:* 注释标出阶段 1 的接缝）
+    GardenScene.jsx       # <section data-view data-dragging data-camera data-scene-signature> + Canvas + 视角工具条 + 从库拖入区
     VersionReview.jsx     # 效果图生成（provider 选择 + 截图底图）、上传、评审、画廊
     PlantingPack.jsx      # 种植清单（人民币）
-    geometry.js           # 模板驱动几何纯函数（边界/台地地面高度/结构基座/环形布点/状态归一化）
-    labels.js             # 枚举 → 中文标签（含结构种类）
-    fixtures.js           # 测试用默认状态与内置模板夹具（与后端 catalog 对应，人工同步）
-scripts/                  # 本地启动脚本 + Playwright 冒烟（verify:scene / verify:closed-loop）
+    geometry.js           # 模板驱动几何纯函数：边界、groundYAt / surfaceYAt（含床板厚度）、structureBaseY、环形布点、
+                          # nextDropPoint / nextTemplateDropPoint（螺旋找空位）、clamp、roundTo、findTemplateItem、状态归一化
+    labels.js  fixtures.js  foliage.js  fields.jsx   # 中文标签 / 测试夹具 / 程序化植被贴图与材质缓存 / 数字与高度步进控件
+    store/                # 状态层（zustand vanilla，每个 Workbench 实例一份）
+      history.js          #   纯函数撤销内核：record / undo / redo、批次 begin / end / cancel、合并键滑动窗口（500ms）、上限 100
+      commands.js         #   纯命令 (doc, ctx, …) → doc'：植物 / 模板项的增删改移、默认落点、选择集校正；没有变化返回原 doc
+      editorStore.js      #   createEditorStore：doc{state, templateDraft, layoutDirty} + history + selection + editTarget + catalog
+      selectors.js        #   派生读取（当前模板、plantsById 合并缓存、canUndo / undoLabel…）
+      useDesignEditor.js  #   门面：服务端生命周期（设计 / 模板 / 版本 / 评估防抖）、attach 模式、拖拽批次回调、保存布局后清历史
+      EditorStoreProvider.jsx  # context 提供 store 实例（选中卡直接取 sealHistory / renameArea）
+    interaction/          # 交互层：指针 → 世界坐标 → 命令
+      pointerToGround.js  #   groundHitAlongRay：射线 ∩ {0} ∪ 台地标高平面，台地侧壁 slab 兜底（纯函数，jsdom 可测）
+      cameraRay.js        #   clientX/Y → NDC → 当前相机射线 / 地面点（按下、移动、HTML5 drop 同一路径）
+      dragMath.js         #   拖拽目标中心、基座高度、抓取偏移
+      useDragTool.js      #   拖拽工具：r3f 按下进入，window 级 move / up / cancel / blur / Esc 接管，rAF 节流，同步禁用 OrbitControls；
+                          #   pointer / attach 两种模式；>3px 拖拽或落下后的 click 不算"点空"
+      interactionStore.js #   zustand vanilla：drag / hover / ghost（放在 React 之外，原生监听器同步读取）
+      cursor.js           #   分层光标 drag > ghost > hover，清空时写 ""（交给 CSS）
+      HitProxy.jsx        #   不可见圆柱命中代理（共享几何按株缩放）+ 悬停白色地环 / 白色足迹
+      GhostProxy.jsx      #   从库拖入时跟随指针的幽灵代理体（圆盘 + 圆柱 / 盒子）
+      paletteDrag.js      #   HTML5 DnD：库按钮 <span draggable> 的 payload 编解码、画布拖入区（MIME 门控、rAF 节流幽灵落点）
+      CameraBridge.jsx  sceneApi.js  frame.js   # 相机桥 get()（正交切换后取到新相机）/ 场景 API（dev 下 window.__garden）/ rAF 小工具
+    scene/                # 渲染层（Canvas 内）
+      GardenWorld.jsx     #   组合根：CameraBridge + Environment + Terrain + Structures + Planting + GhostProxy + CameraRig + PlanSymbols
+      cameras.jsx         #   cameraPresetsFor、planFit（按自由矩形拟合）、CameraRig（正交相机 + 同一个 OrbitControls 两套映射）、cameraSnapshot
+      Environment.jsx     #   背景 / 雾 / Sky / 灯光；plan 模式换"纸面"环境 + PlanGrid（0.5m 细格 / 5m 主格，草坪与台地顶面各一层）
+      Terrain.jsx  Structures.jsx  Planting.jsx  markers.jsx   # 数据驱动地形 / 硬景观 / 种植（造型体 + 命中代理）/ 选中足迹与冲突标记
+      SceneToolbar.jsx    #   视角工具条（环绕 / 正面 / 平面 / 适应 / 重置）+ 相机操作提示行（attach 期间换成放置提示）
+      PlanSymbols.jsx     #   阶段 2 占位：平面符号与标签（今天返回 null，只在 plan 模式挂载）
+      plants/GardenPlant.jsx  forms.jsx  FoliageCards.jsx   # form 分派器 + 16 个造型器（不挂任何指针事件）+ 交叉叶卡
+    panels/               # PlantPanel（植物库，拖拽源）BuildPanel（结构库，拖拽源）ScorePanel VersionPanel DesignBar HistoryControls ShortcutLegend
+    cards/SelectionCard.jsx   # 选中上下文卡（左栏打开时停靠进左栏，收起时浮在左下）
+    hooks/useEditorShortcuts.js   # window 级快捷键：⌘Z / ⇧⌘Z / ⌃Y、Delete、Esc、方向键、R、?；输入控件 / 输入法 / 拖拽中放行
+    layout/useOverlayInsets.js    # ResizeObserver 量出左右面板 / 顶栏 / 模式切换条占掉的像素 → 平面模式按自由矩形拟合
+scripts/                  # 本地启动脚本 + Playwright：verify-scene / closed-loop-smoke / verify-plan-mode / drag-accuracy-probe / stage1-shots
+docs/plans/2026-09-03-stage1/   # 阶段 1 执行计划（裁决与契约）与三份设计（交互层 / 状态层 / 平面模式+布局+拆分）
 ```
+
+测试与脚本依赖的导入路径 `./Workbench.jsx`、`./GardenScene.jsx`、`./geometry.js`、`./fixtures.js` 在拆分前后保持不变。
 
 ## 4. 后端架构
 
@@ -97,25 +137,67 @@ SQLite 四张表，大字段 JSON 文本存储：`designs`（可变工作稿）�
 - 成熟冠幅两两重叠 → 硬警告；常绿（`evergreen`）株数 <4、高维护占比 >1/3、观赏月份覆盖 <8 个月 → 软建议。
 - 自定义植物经 `MergedProfiles` 合并后与目录植物同等对待。
 
-## 5. 前端架构（游戏编辑器范式，2026-08-13 重做）
+## 5. 前端架构（游戏编辑器范式；2026-09-03 阶段 1 重做交互层）
 
-- **满屏画布**：3D 场景铺满视口（`.studio-shell`），其余全部是浮动面板 —— 顶栏（设计管理/保存/评分丸/状态）、左侧植物抽屉（可收起）、右侧标签页（评分/布局/版本/效果图/清单，点当前 tab 可收起）、左下选中上下文卡、右下视角切换（环绕/正面/俯视）。
-- **种植 / 建造 编辑目标二分**（2026-08-14，画布顶部中央切换）：相机两种模式下都自由（空白处拖拽=转视角、滚轮缩放、拖拽期间相机暂停）；种植模式只有植物可点选拖拽（单株直接拖、Shift+拖整组），建造模式只有结构/床位/禁植区/台地可编辑且植物不拦截点击。建造模式左侧抽屉为建造面板（结构库/种植区域/尺寸/恢复默认后院地形/保存布局）。俯视视角即原 2D 布局编辑器（TemplateEditor 已删除）。
-- **选中上下文卡**（`SelectionCard`）：选中植物→数量/颜色/单株选择/方向微调/移除；选中结构→宽深高/台阶数/旋转数字输入；选中床位→尺寸 + 光照/水分/pH 分区属性；选中台地→范围/标高；均可删除。
-- **布局草稿与另存**：结构/地形/区域编辑先落在 `templateDraft`（不落库），顶栏出现「保存布局」；内置模板保存时自动另存为自定义副本并应用到当前设计（服务端内置模板只读），自定义模板原地更新。未保存期间顶部有提示（评分仍基于已保存布局）。
-- **坐标语义集中在 `geometry.js`**：所有函数以 template 为第一参数；`groundYAt(template, x, z)` 由 terraces 数据计算（无模板特例）；`structureBaseY` 决定结构基座（台阶以南缘落地）。`withNormalizedState` 在加载/恢复版本时归一化坐标并迁移遗留自定义植物。
-- 3D 植物渲染以 `plantsById`（目录 + 自定义档案合并）驱动：**`form` 花型决定轮廓**（12 种程序化造型器，见 `GardenPlant` 分派），成熟株高/冠幅决定尺度，株序号提供确定性抖动。规则冲突株（hardWarnings.relatedSpecimenIds）头顶渲染红色菱形标记。
-- 实时评估：state 变化 180ms 防抖调 `POST /api/evaluate`。
-- 视觉体系：`styles.css` 顶部为设计令牌（色板/圆角/阴影/焦点环），浮动面板统一半透明白 + 大圆角 + 中阴影。
+### 5.1 布局与面板
+
+- **满屏画布**：3D 场景铺满视口（`.studio-shell`），其余全部是浮动面板 —— 顶栏（设计管理 / 撤销 / 重做 / 快捷键说明 / 保存 / 评分丸 / 状态）、左侧抽屉（种植模式 = 植物库 + 已选植物，建造模式 = 建造面板，可收起）、右侧标签页（评分 / 版本 / 效果图 / 清单，点当前 tab 可收起）、选中上下文卡、右下视角工具条（环绕 / 正面 / 平面 / 适应花园 / 重置）+ 一行相机操作提示。
+- **种植 / 建造 编辑目标二分**（画布顶部中央切换）：相机两种模式下都自由；种植模式只有植物可点选拖拽（单株直接拖，Shift+拖或整组选中后拖任一株 = 整组），建造模式只有结构 / 床位 / 禁植区 / 台地可编辑且植物不拦截点击。
+- **选中上下文卡**（`SelectionCard`）：植物 → 数量 / 颜色 / 单株选择 / 方向微调 / 移除；结构 → 宽深高 / 台阶数 / 旋转；床位 → 尺寸 + 光照 / 水分 / pH；台地 → 范围 / 标高；均可删除。左栏打开时**停靠进左栏**（面板之后，最高 32vh，植物列表让位以保证搜索框与植物库可见），收起时浮在左下。
+- **布局草稿与另存**：结构 / 地形 / 区域编辑先落在 `templateDraft`（不落库），顶栏出现「保存布局」；内置模板保存时自动另存为自定义副本并应用到当前设计，自定义模板原地更新。未保存期间顶部有提示（评分仍基于已保存布局）。保存布局后撤销历史清空（旧条目持有旧 templateId，撤回去会再复制一份模板）。
+
+### 5.2 状态层（`store/`）
+
+- **文档 = 历史单元**：`doc = { state, templateDraft, layoutDirty }` 作为一个不可变整体入历史栈；`selection` / `editTarget` / `catalog` / `placement` 不入历史。每个 Workbench 实例一份 `zustand/vanilla` store（`EditorStoreProvider` 经 context 提供），动作名与参数与拆分前的 Workbench 函数一致（`updatePlant / movePlant / addPlant(profile, at?) / editTemplate / moveTemplateItem / …`），新增 `removeSpecimen / renameArea / deleteSelection / nudgeSelection / rotateSelection / undo / redo / beginBatch / endBatch / cancelBatch / loadDocument / replaceDocument`。
+- **命令是纯函数** `(doc, ctx, …args) => doc'`（`commands.js`）；没有变化时返回原 `doc`，store 的 `commit` 因而不入栈、不置脏（无效的移动 / 步进不产生幻影撤销条目）。
+- **三种合并成一条历史**（`history.js`）：批次（`beginBatch / endBatch(label) / cancelBatch`，拖拽期间每帧提交都不入栈，松手按批次起点记一条，取消回滚到起点）；合并键（同一字段 500ms 滑动窗口内连续键入只记第一条，输入框失焦 `sealHistory` 封口）；上限 100。
+- **快捷键**（`hooks/useEditorShortcuts.js`，window 级）：⌘Z/⌃Z 撤销、⇧⌘Z/⌃Y/⌃⇧Z 重做、Delete/⌫ 删除选中（单株 → 删该株并 count−1；整组 → 删组；模板项 → 删项，床位级联 zone）、Esc（取消放置 → 关说明 → 取消选中）、方向键微调 0.1m（Shift 0.5m，↑=北=z−）、R/⇧R 结构 ±15°、? 切换说明。焦点在输入控件、输入法合成中、或 `interactionStore.drag` 非空（拖拽进行中，Esc 交给拖拽工具）时全部放行。
+- `restoreVersion` 是一条可撤销的整体替换；`openDesign` / `saveLayout` 用 `loadDocument` 整体装载并清空历史。
+
+### 5.3 交互层（`interaction/`）——指针 → 世界坐标 → 命令
+
+- **地形射线取代虚拟平面**：`groundHitAlongRay(template, origin, direction, { excludeTerraceId, grabHeight, maxDistance })` 对 {0} ∪ 台地标高逐平面求交，只接受 `groundYAt(x, z) === 该标高` 的交点，台地竖直侧面用 slab 法兜底返回墙顶边缘点，取最近者。解析法、纯函数、jsdom 可测，正交射线零改动。拖台地时 `excludeTerraceId` 排除自身（杜绝反馈环）；无命中（射线朝天 / 近水平）时拖拽"粘住"上一有效点，不飞到边界。
+- **抓取偏移**：按下时记录 `物体中心 − 命中点` 的水平偏移与 `grabHeight`（命中点离基座的高度）；求解时把整个地形抬高 `grabHeight` 再求交，所以抓花头拖动时花头（而不是根部）始终在指针下，跨台地高差也成立。
+- **统一射线路径**：按下、移动、HTML5 drop 都走 `clientX/Y → NDC → 当前相机`（`cameraRay.js`，私有 Raycaster）；`CameraBridge.get()` 每次取 r3f 当前默认相机，切到正交相机后自动生效。
+- **拖拽工具**（`useDragTool`）：r3f `onPointerDown` 进入，之后 window 级 `pointermove / pointerup / pointercancel / blur / Escape` 接管（指针可离开画布）；每帧最多一次求解与一次 setState（rAF 节流）；按下时**同步**置 `controls.enabled = false`（不依赖 React 重渲染），松手前先落地最后一帧。`onDragStart(target) / onDragEnd(target, { cancelled, mode })` 是与撤销层唯一的接缝。旧的 `DragPlane` / `useDragSession` 已删除。
+- **命中代理与悬停**：每株一个 `visible={false}` 的共享圆柱命中体（three 0.185 Raycaster 与 r3f 9 事件系统都不过滤 visible），半径 = 冠幅/2（≥0.25m）、高 = 株高（≥0.4m）；16 个造型器与叶卡不再挂任何指针事件，透明矩形误选的根因随之消失。悬停：植株白色细地环，结构 / 床位 / 台地白色足迹描边，光标 `grab`；r3f 按距离派发 over 并 `stopPropagation`，重叠植株只高亮最近一株；拖拽期间忽略 over、触摸不做 hover。
+- **从库入画布**两条路：① 点击库按钮 = **attach 模式**——先在 `nextDropPoint`（从默认落点螺旋找空位，新对象不叠在同一点）添加并选中，再吸附到指针上跟随，画布内点击落下、画布外按下原地落下、Esc 取消并连同刚添加的对象一起回滚；② **HTML5 拖拽**——`draggable` 放在按钮内的 `<span>`（Firefox 对 `<button>` 不触发 dragstart），画布 section 只对 `application/x-garden-palette` MIME 做 `preventDefault`，`GhostProxy` 订阅 `interactionStore.ghost` 显示落点幽灵，drop 时同一条射线路径确定落点。
+- **光标约定**：分层 `drag > ghost > hover`，全部清空时写空字符串 `""`（不是 `"auto"`），让 CSS（plan 模式的 `grab`）接管。
+- **点空守卫**：拖动超过 3px 松手或 attach 落下后紧随的 click 不算"点空"；草坪底座用 click（带 delta 阈值 + 草坪必须是最近命中）而不是 pointerdown 清选中，平面模式平移 / 环绕模式旋转都不会丢选中。
+
+### 5.4 平面模式与相机（`scene/cameras.jsx`、`layout/`）
+
+- **俯视 = 正交平面模式**：`view === "top"` 时挂 `<OrthographicCamera makeDefault up=[0,0,-1]>`（屏幕上方 = 北，相机在 60m 高），卸载时 drei 自动恢复透视相机。**同一个 drei `<OrbitControls>`** 服务两种相机（默认相机一换 drei 就重建 controls），按视角切换 props：plan 模式左键平移、禁止旋转、无阻尼、滚轮朝指针缩放、`maxPolarAngle = π`（否则每帧被拉偏）、缩放范围 [fit×0.5, fit×6]；不用 `MapControls`。
+- **按自由矩形拟合**：`useOverlayInsets` 用 ResizeObserver 量出左右面板 / 顶栏 / 模式切换条占掉的像素（侧栏只在明显伸到顶部浮层带以下 24px 时才算遮挡，底部固定 64px 留给工具条；「布局已修改」提示条不参与测量），`planFit()` 把花园（四周 1m 留白）居中拟合到剩下的自由矩形；自由矩形小于 240px 时忽略 insets 整幅拟合。正交相机下 1 世界米 = zoom 像素。
+- **进入 plan 的联动**（`Workbench`）：右栏自动收起（离开时恢复）、左栏变窄（`min(300px, 24vw)`）、选中卡停靠进左栏、`<main>` 加 `plan-mode` class 与 `data-view`。`Environment` 在 plan 模式不挂雾与 Sky（正交下会被吞掉 / 露出盒底）、关阴影、铺 `PlanGrid`。
+- **CameraRig 的稳定规则**（评审后定型）：拟合值只依赖花园尺寸、画布像素宽高与 insets 数值（不按 r3f `size` 对象引用记忆化，它每次 Canvas 渲染都换新对象）；透视预设 effect 绝不依赖拟合值（面板开合、状态栏变化都不能把用户转过的环绕视角拉回预设），正交拟合只在视角切换、拟合值变化与「适应花园」（`fitToken`）时重新施加；**拖拽期间冻结拟合**（中途面板开合 / resize 只在松手后生效，否则被拖对象会跳）。「重置视角」总是回到环绕视角并重新施加预设。相机快照经 `onCameraChange` 直写 `section[data-camera]`（不走 React state）。
+- `PlanSymbols` 是阶段 2 的槽位（平面符号 / 名称标签），只在 plan 模式挂载，今天返回 null。
+
+### 5.5 坐标语义集中在 `geometry.js`
+
+所有函数以 template 为第一参数；`groundYAt(template, x, z)` 由 terraces 数据计算（无模板特例）；`surfaceYAt` 在其上加种植床板厚度（0.09m，床板以床心地面为准），植株基座、命中代理、悬停 / 选中环、幽灵都站在板面上；`structureBaseY` 决定结构基座（台阶以南缘落地）；`nextDropPoint / nextTemplateDropPoint` 螺旋找空位；模板项可越界 0.2m（墙与栅栏贴边界）；`withNormalizedState` 在加载 / 恢复版本时归一化坐标并迁移遗留自定义植物。
+
+### 5.6 渲染
+
+3D 植物渲染以 `plantsById`（目录 + 自定义档案合并，selector 单槽缓存）驱动：`form` 花型决定轮廓（`GardenPlant` 分派到 16 个程序化造型器），成熟株高 / 冠幅决定尺度，株序号提供确定性抖动；常绿锥体带实心内核以便正交俯视有足迹。规则冲突株（`hardWarnings.relatedSpecimenIds`）头顶渲染红色菱形标记。`PlantCluster` 为 `React.memo`，拖拽时只有被移动的植物组重渲染；幽灵 / 悬停只重渲染订阅了交互 store 的小组件。实时评估：state 变化 180ms 防抖调 `POST /api/evaluate`。
+
+### 5.7 视觉体系
+
+`styles.css` 顶部为设计令牌（色板 / 圆角 / 阴影 / 焦点环），浮动面板统一半透明白 + 大圆角 + 中阴影；阶段 1 四个功能层各占一个样式文件（`styles/interaction.css`、`editor.css`、`plan-layout.css`、`palette.css`），由 `styles.css` 顶部 `@import`。
 
 ## 6. 测试与验证
 
 | 层 | 命令 | 说明 |
 |---|---|---|
-| Go 单测 | `go test ./...` | 各包 + 模板 CRUD/渲染/上传/删除端点 |
-| 前端测试 | `npm test` | 22 用例（Workbench 交互与布局编辑/几何/VersionReview/PlantingPack） |
-| 构建 | `npm run build` | |
-| 浏览器冒烟 | `npm run verify:scene`、`npm run verify:closed-loop` | 需先起 API + Vite；闭环含 mock 效果图生成 |
+| Go 单测 | `go test ./...` | 各包 + 模板 CRUD / 渲染 / 上传 / 删除端点（`GOTOOLCHAIN=local`） |
+| 前端测试 | `npm test` | 21 个文件 / 151 用例：撤销内核与命令（history / commands / editorStore / useDesignEditor）、交互层纯函数与拖拽工具（pointerToGround / dragMath / useDragTool / paletteDrag / cursor / interactionStore）、相机与拟合（cameras / CameraRig）、浮层插入量与平面布局（useOverlayInsets / planLayout）、快捷键、Workbench 交互与撤销场景、几何、VersionReview、PlantingPack。测试模式下 Canvas 是桩（`.scene-test-canvas`），WebGL 行为靠 Playwright |
+| 构建 | `npm run build` | vite 默认清空 `dist/`；若把验证产物放在 `dist/verify`，请用 `npm run build -- --no-emptyOutDir` |
+| 浏览器冒烟 | `npm run verify:scene`、`npm run verify:closed-loop` | 需先起 API + Vite；闭环含 mock 效果图生成、无模式植物编辑与布局另存 |
+| 平面模式验收 | `npm run verify:plan` | 正交相机、整园落在自由矩形内（矩形内不是纸底色 / 外是纸底色、常绿灌木有足迹）、左键拖空白是平移且选中不丢、滚轮缩放夹在 [fit×0.5, fit×6]、「适应花园」回到 fit、切回环绕后旋转恢复且切页签 / 收起左栏不改相机 |
+| 拖拽落点探测 | `npm run probe:drag` | `scripts/drag-accuracy-probe.mjs`：C / T1（跨台地高差）松手后指针下必须是同一对象，E（抓花头顶部平移 150px）+ 撤销回到初始签名，F / G（环绕 / 平面模式拖台地 30 步）落点单调、G 的 zoom 全程不变；`PROBE_OUT` 指定截图目录，不满足则非零退出 |
+| 截图自审 | `npm run verify:shots` | `scripts/stage1-shots.mjs`：环绕 / 平面 / 悬停 / attach / 幽灵 / 撤销重做 / 快捷键说明 / 停靠与浮动选中卡，输出到 `SHOTS_OUT`，人工查看（无叠影、入口 3 秒可见） |
+
+Playwright 的抓手：`section.scene-panel` 上的 `data-scene-signature`（植物 / 结构 / 区域坐标签名）、`data-view`、`data-dragging`、`data-camera`（相机快照 JSON），`.status-pill` 文案，`document.body.style.cursor`，dev 模式下的 `window.__garden`（`groundHitFromClient` / `beginAttach` / `interactionStore`）。跑浏览器脚本时用独立数据库（`GARDEN_DB_PATH=<scratch>/garden-verify.db`），closed-loop 会写库。
 
 一键启动：`./scripts/local-test-macos.sh` / Windows PowerShell 脚本。图像服务：启动后端前设置 `GEMINI_API_KEY` 或 `OPENAI_API_KEY`。
 
@@ -124,10 +206,18 @@ SQLite 四张表，大字段 JSON 文本存储：`designs`（可变工作稿）�
 1. **版本不可变**（唯一例外 prompt 回填）；对比、brief、清单基于版本快照。
 2. **坐标即事实**：新规则一律从 specimen 坐标反解位置，`zoneId` 只是历史偏好字段。
 3. **纯函数领域层**：rules / prompts / planting 不碰 IO；新规则附带 related IDs，前端聚焦自动生效。
-4. **规则数据驱动**：任何植物/模板相关判断走档案属性与模板几何，不得写死具体植物 ID 或分区 ID。
+4. **规则数据驱动**：任何植物 / 模板相关判断走档案属性与模板几何，不得写死具体植物 ID 或分区 ID。
 5. **内置模板只读**：代码是内置模板的唯一事实源（启动 UPSERT）；用户改动一律走"另存为自定义模板"。
 6. **前后端枚举同步**：习性枚举、verdict/tags 白名单在 `domain`/`api` 与 `labels.js` 双侧维护。
+7. **一次交互一条历史**：拖拽 / attach 放置走批次，连续键入走合并键，命令没有变化必须返回原 `doc`；新的编辑动作一律进 `commands.js` 而不是直接 `setState`。
+8. **场景内只有代理体接指针事件**：植株命中走 `SpecimenHitProxy`，结构走定位 group，地形走 Terrain 的 mesh；造型器 / 叶卡 / 网格 / 幽灵不挂 handler。指针 → 世界坐标只走 `cameraRay.js` 一条路径。
+9. **相机不被 UI 状态牵动**：拟合与预设按数值记忆化，拖拽期间冻结；任何会改变 insets 的新浮层要么进 `useOverlayInsets` 的测量列表，要么像脏提示条一样落在留白里。
+10. **aria-label 与 data-* 抓手冻结**：环绕视角 / 正面视角 / 俯视视角 / 重置视角 / 适应花园 / 种植模式 / 建造模式 / 添加X / 选择X / 整组向东移动 / 保存布局 / 保存版本 / 撤销 / 重做 / 快捷键 等被测试与脚本使用的标签，以及 `data-scene-signature / data-view / data-dragging / data-camera`，改文案不改标签。
+11. **光标清空写 `""`**，让 CSS 接管；样式按功能层分文件。
+12. **换新机制必删旧机制**：拆分后不留死代码（`DragPlane`、`useDragSession`、重复的 `findItem` 已删）；`SEAM:*` 注释标出容器组件里的接缝，新功能优先在接缝处接线而不是改容器内部。
 
-## 8. 已知局限（详见迭代报告第四节）
+## 8. 已知局限
 
-真实图像 API 未实测（无 key）；效果图为氛围级而非逐株精确；自定义地形仅平地矩形；模板删除会让旧设计静默回退内置模板；渲染同步阻塞；`fixtures.js` 与后端默认状态双份维护；ID 纳秒时间戳；上传目录无清理；植物数据为策展估值。
+真实图像 API 未实测（无 key）；效果图为氛围级而非逐株精确；自定义地形仅平地矩形台地；模板删除会让旧设计静默回退内置模板；渲染同步阻塞；`fixtures.js` 与后端默认状态双份维护；ID 时间戳（同一毫秒内连续添加结构会撞 id）；上传目录无清理；植物数据为策展估值。
+
+阶段 1 遗留（详见迭代报告「遗留」一节）：抓取点悬空在台地边缘外的植株拖拽会有几像素漂移；平面模式还没有符号 / 标签 / 缩放手柄 / 多边形床位；布局与设计仍是两套保存、无自动保存；同一物种只能有一组；plan 模式截图仍是平面视角。

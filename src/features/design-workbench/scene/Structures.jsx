@@ -1,65 +1,74 @@
 import { shadeColor as shade } from "../foliage.js";
 import { structureBaseY } from "../geometry.js";
+import { HoverFootprint, useHoverable } from "../interaction/HitProxy.jsx";
 import { SelectionFootprint, isSelected } from "./markers.jsx";
 import { FoliageCards } from "./plants/FoliageCards.jsx";
 
 // —— 数据驱动硬景观 ——
 // 挡土墙 / 台阶 / 围栏 / 平台 / 现有乔木，全部由 template.structures 参数生成。
+// 指针事件挂在每个结构的定位 group 上（结构整体就是合理的命中体），
+// 建造模式下悬停显示白色足迹、光标 grab，按下交给交互层 beginDrag(event, target)。
 
 export function Structures({ template, interactive, selection, beginDrag }) {
   return (
     <group>
-      {(template?.structures || []).map((structure) => {
-        const baseY = structureBaseY(template, structure);
-        const rotation = [0, -((structure.rotationDeg || 0) * Math.PI) / 180, 0];
-        const handler = interactive
-          ? (event) => beginDrag(event, { kind: "structure", id: structure.id }, { kind: "structure", id: structure.id })
-          : undefined;
-        return (
-          <group key={structure.id}>
-            <group position={[structure.x, baseY, structure.z]} rotation={rotation}>
-              <StructureBody structure={structure} onPointerDown={handler} />
-            </group>
-            {isSelected(selection, "structure", structure.id) ? (
-              <SelectionFootprint
-                x={structure.x}
-                z={structure.z}
-                width={structure.width}
-                depth={structure.depth}
-                y={baseY + 0.05}
-              />
-            ) : null}
-          </group>
-        );
-      })}
+      {(template?.structures || []).map((structure) => (
+        <StructureItem
+          key={structure.id}
+          structure={structure}
+          baseY={structureBaseY(template, structure)}
+          interactive={interactive}
+          selected={isSelected(selection, "structure", structure.id)}
+          beginDrag={beginDrag}
+        />
+      ))}
     </group>
   );
 }
 
-function StructureBody({ structure, onPointerDown }) {
+function StructureItem({ structure, baseY, interactive, selected, beginDrag }) {
+  const { hovered, bind } = useHoverable({ interactive, kind: "structure", id: structure.id });
+  const rotation = [0, -((structure.rotationDeg || 0) * Math.PI) / 180, 0];
+  const footprint = { x: structure.x, z: structure.z, width: structure.width, depth: structure.depth, y: baseY + 0.05 };
+  return (
+    <group>
+      <group
+        position={[structure.x, baseY, structure.z]}
+        rotation={rotation}
+        onPointerDown={interactive ? (event) => beginDrag(event, { kind: "structure", id: structure.id }) : undefined}
+        {...bind}
+      >
+        <StructureBody structure={structure} />
+      </group>
+      {selected ? <SelectionFootprint {...footprint} /> : hovered ? <HoverFootprint {...footprint} /> : null}
+    </group>
+  );
+}
+
+function StructureBody({ structure }) {
   switch (structure.kind) {
     case "retaining-wall":
-      return <RetainingWall structure={structure} onPointerDown={onPointerDown} />;
+      return <RetainingWall structure={structure} />;
     case "stairs":
-      return <Stairs structure={structure} onPointerDown={onPointerDown} />;
+      return <Stairs structure={structure} />;
     case "fence":
-      return <Fence structure={structure} onPointerDown={onPointerDown} />;
+      return <Fence structure={structure} />;
     case "platform":
-      return <Platform structure={structure} onPointerDown={onPointerDown} />;
+      return <Platform structure={structure} />;
     case "tree":
-      return <ExistingTree structure={structure} onPointerDown={onPointerDown} />;
+      return <ExistingTree structure={structure} />;
     default:
-      return <Platform structure={structure} onPointerDown={onPointerDown} />;
+      return <Platform structure={structure} />;
   }
 }
 
-function RetainingWall({ structure, onPointerDown }) {
+function RetainingWall({ structure }) {
   const { width, depth, height } = structure;
   const color = structure.color || "#8d8f86";
   const capCount = Math.max(Math.round(width / 1.6), 1);
   const capWidth = width / capCount;
   return (
-    <group onPointerDown={onPointerDown}>
+    <group>
       <mesh receiveShadow castShadow position={[0, height / 2, 0]}>
         <boxGeometry args={[width, height, depth]} />
         <meshStandardMaterial color={color} roughness={0.82} />
@@ -75,14 +84,14 @@ function RetainingWall({ structure, onPointerDown }) {
 }
 
 // 台阶：从南（+Z，低）向北（-Z，高）逐级爬升 height 米，实心块不悬空。
-function Stairs({ structure, onPointerDown }) {
+function Stairs({ structure }) {
   const { width, depth, height } = structure;
   const steps = Math.max(structure.steps || 5, 2);
   const rise = height / steps;
   const run = depth / steps;
   const color = structure.color || "#bdb7a8";
   return (
-    <group onPointerDown={onPointerDown}>
+    <group>
       {Array.from({ length: steps }, (_, index) => {
         const stepHeight = rise * (index + 1);
         return (
@@ -101,13 +110,13 @@ function Stairs({ structure, onPointerDown }) {
   );
 }
 
-function Fence({ structure, onPointerDown }) {
+function Fence({ structure }) {
   const { width, height } = structure;
   const color = structure.color || "#a86d3e";
   const postCount = Math.max(Math.round(width / 1.15) + 1, 2);
   const posts = Array.from({ length: postCount }, (_, index) => -width / 2 + (width / (postCount - 1)) * index);
   return (
-    <group onPointerDown={onPointerDown}>
+    <group>
       {posts.map((x, index) => (
         <mesh castShadow key={index} position={[x, height / 2, 0]}>
           <boxGeometry args={[0.12, height, 0.16]} />
@@ -124,10 +133,10 @@ function Fence({ structure, onPointerDown }) {
   );
 }
 
-function Platform({ structure, onPointerDown }) {
+function Platform({ structure }) {
   const { width, depth, height } = structure;
   return (
-    <group onPointerDown={onPointerDown}>
+    <group>
       <mesh receiveShadow position={[0, Math.max(height, 0.04) / 2, 0]}>
         <boxGeometry args={[width, Math.max(height, 0.04), depth]} />
         <meshStandardMaterial color={structure.color || "#d7c7aa"} roughness={0.92} />
@@ -137,12 +146,12 @@ function Platform({ structure, onPointerDown }) {
 }
 
 // 场地既有乔木（如成年李子树）：树干 + 分枝 + 贴图树冠，尺寸由数据决定。
-function ExistingTree({ structure, onPointerDown }) {
+function ExistingTree({ structure }) {
   const height = Math.max(structure.height || 2.5, 1.2);
   const canopy = Math.max(structure.width || 2.4, 1);
   const trunkHeight = height * 0.55;
   return (
-    <group onPointerDown={onPointerDown}>
+    <group>
       <mesh castShadow position={[0, trunkHeight / 2, 0]}>
         <cylinderGeometry args={[0.17, 0.24, trunkHeight, 10]} />
         <meshStandardMaterial color="#5b3a26" roughness={0.9} />

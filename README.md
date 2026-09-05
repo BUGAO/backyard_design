@@ -4,6 +4,7 @@
 
 - **Go API + SQLite**：设计、不可变版本、花园模板、46 种植物档案、属性驱动规则引擎、图像验证记录、种植清单。
 - **React/Vite 前端**（中文）：满屏 3D 画布的"自建家园"式编辑器 —— 地形台地、挡土墙/台阶/围栏等硬景观、种植床与植物全部可点选拖拽编辑，拖拽按真实地形落点（跨台地高差也跟手）；「平面」视角是正交平面编辑模式（冠幅圆 + 名称标签的平面符号、选中项的缩放 / 旋转手柄、网格与边缘吸附 + 尺寸标注）；多边形种植床 / 禁植区与小径 / 铺装 / 砾石 / 草坪 / 木平台表面可以在画布上逐点绘制并拖顶点；撤销/重做与键盘快捷键；植物库/结构库按钮点击后吸附到指针放置，也可以直接拖到画布；实时规则反馈（含小径通行净空 / 表面冲突）、AI 效果图生成与评审、版本对比、种植清单。
+- **精细植物与光照**（2026-09-05 阶段 2C）：46 种植物各有一条物种级程序化配方 —— 体型模板 × 叶画笔 × 花画笔，叶簇 / 花序画在带透明通道的贴图上并烘焙明暗，每个部件一个实例化网格（默认设计 draw call 2039 → 112），不看标签就能认出绣球的球形花序、薰衣草的灰绿细穗、鸡爪槭的分层掌状叶；风摆、太阳光与阴影、天空生成的环境光、程序化草坪 / 床土 / 台地贴图、株底接触阴影；可选 CC0 glTF 资产（观赏蕨）。全部程序化生成、离线，运行时没有任何网络请求；平面视角仍是干净的纸面 + 网格 + 每株一个足迹色块。
 
 架构说明见 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)，最近一轮迭代详情见 [docs/ITERATION-REPORT.md](docs/ITERATION-REPORT.md)。
 
@@ -110,6 +111,14 @@ npm run verify:polygon       # 阶段 2A 多边形验收：画小径 → 拖顶�
 npm run probe:drag           # 拖拽落点探测：跨台地高差 / 抓花头 / 拖台地的落点必须跟手（PROBE_OUT 指定截图目录）
 npm run verify:shots         # 阶段 1 截图自审（SHOTS_OUT 指定目录，人工查看）
 npm run verify:shots-2a      # 阶段 2A 截图自审：符号 / 手柄 / 引导线 / 多边形绘制 / 建造面板（SHOTS_OUT 指定目录，人工查看）
+npm run verify:shots-2c      # 阶段 2C 截图自审：环绕 / 正面 / 平面 / 平面符号 + 绣球 / 薰衣草 / 鸡爪槭 / 既有李子树特写（SHOTS_OUT 指定目录）
+npm run shots:fidelity       # 阶段 2C 保真度验收：默认设计 + 样例设计三机位截图、gl.info 预算（draw call / 三角形 / 贴图 / 程序）、无外部请求断言，
+                             # before/after 联络表与 metrics 写到 docs/plans/2026-09-04-stage2/model-fidelity/（写库并在结束时删除样例设计）
+npm run shots:species        # 物种画廊：46 种各一株排成网格，逐种特写 + 联络表 + 平面足迹采样 + 活贴图预算 → dist/verify/species/（写库并在结束时删除画廊设计）
 ```
 
 `npm run build` 默认清空 `dist/`；若验证产物放在 `dist/` 下，请用 `npm run build -- --no-emptyOutDir`。
+
+## 素材与许可
+
+植物、光照与地面全部程序化生成（Canvas 画笔贴图、场景内天空渲成的环境光），不依赖任何外部资产或 CDN。少量 CC0 glTF 模型随构建打包，来源、作者、许可与校验和登记在 [src/assets/plants/CREDITS.md](src/assets/plants/CREDITS.md)（目前：Poly Haven **Fern 02**，CC0 1.0，作者 Rob Tuytel / Rico Cilliers，用作「观赏蕨」）；清单在 `src/assets/plants/manifest.json`，只接受 CC0 / CC-BY（CC-BY 必须署名），删掉清单条目即退回程序化配方。新增资产的离线流程见 `scripts/normalize-plant-model.mjs` 与 `scripts/bake-plant-texture.mjs`。

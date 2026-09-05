@@ -1,3 +1,201 @@
+# 迭代报告：阶段 2C —— 精细植物（2026-09-05）
+
+> 日期：2026-09-05。分支 `stage2/route-c`，基线 commit `f78faeb`（阶段 2A 报告 + 架构更新）。本轮提交：并行三路基础 —— `6a1a1d1` A 光照 / 环境 / 地面、`b2a9949` + `cd1d36b` B0 植物基础设施与三个样例配方、`7abc406` + `33683ac` C glTF 管线与 CC0 蕨类 —— 合并 `19867d8` / `5221ed9` / `a80a0bc` + 集成 `58f81bd`；并行四路物种配方 —— `28cecdb` B1 灌木 12 种、`ea724d1` B2 乔木 4 + 藤本 3 + 地被 2、`a404665` B3 宿根 18 种、`6eaf2b3` B4 观赏草 3 + 球根 4 —— 合并 `1926ba5` / `b69d6d8` / `ec52dfb` / `8d7f9e5` + 集成与风格统一 `c9a7712`；验证脚本与截图 `39e85b0`；评审修复 `e31e0f7`；本文档提交。
+> 本轮迭代目标：落实 [docs/plans/2026-09-04-stage2/00-plan.md](plans/2026-09-04-stage2/00-plan.md) 的 Workflow 2C —— 用户在三个方向里选了「**风格化但精细**」：零成本程序化模型 + CC0 资产，不做后处理，没有保真度开关，换新模型必须删掉旧模型。设计文本见 [植物精细化设计](plans/2026-09-04-stage2/03-plant-fidelity-design.md)，计划里的技术裁决 8（光照）/ 9（植物架构）/ 10（glTF）优先于设计文本；风格指南定稿在 [scene/plants/STYLE.md](../src/features/design-workbench/scene/plants/STYLE.md)。
+> 结论先行：一个 workflow 8 个阶段（A / B0 / C 三路 worktree 并行 → 集成 → B1–B4 四路并行 → 集成 + 风格统一 → 验证 → 三路只读评审 + 核实 → 修复 → 文档）完成。46 种目录物种全部有物种级配方，不看标签能认出的物种见下表；默认设计 draw call 从 2039 降到 **112**（三角形 41k、植物贴图 8.3 MiB、程序 17），46 种同场也只有 253 个 draw call、43.7 MiB 贴图；全程零网络请求；旧的 16 个造型器 / `GardenPlant` / `FoliageCards` / 旧画笔已删除，场景里没有叠影。`npm test` 从 343 例增至 **534 例**（55 个文件），既有测试零删改；`go test`、`build`、`verify:scene` / `probe:drag` / `verify:plan` / `verify:plan-edit` / `verify:polygon` / `verify:closed-loop` 全绿。
+
+## 目标
+
+计划表「2C 精细植物」三行 + 全局约束，不加范围：
+
+1. **光照 / 环境 / 地面**（裁决 8）：PCFShadowMap、阴影相机覆盖整园、半球光 + Sky 生成 PMREM 环境光（零资产、离线）、程序化草坪 / 床土 / 护根贴图、实例化接触阴影贴片；平面模式保持纸面。
+2. **46 种物种配方**（裁决 9）：`recipe → parts → 每个部件一个 InstancedMesh（按物种组）`，`instanceColor` 明暗抖动、深度材质同步（阴影 alpha 裁剪）、法线弯向株心、花瓣卡弯曲、`onBeforeCompile` 风摆 + `customProgramCacheKey`；画笔带烘焙明暗；13 个无 `form` 的物种按设计表指定体型；`ExistingTree` 走同一配方；**删除** `forms.jsx`、`FoliageCards.jsx`、`GardenPlant.jsx`、旧 painter；平面模式每株保留一张足迹卡。
+3. **glTF 管线（可选）**（裁决 10）：drei `useGLTF` 默认 meshopt（不拷 Draco）、每个 part 一个 `InstancedMesh`、局部 `Suspense` 以配方为 fallback、离线归一化脚本、CC-BY 致谢 / NC 排除；尝试获取 Quaternius CC0 枫树。
+
+验收（设计文档 §6）：特写不看标签能认出物种；平面模式每株有色块足迹、纸面无阴影噪声；draw call ≤ 300（目标 ≤ 150）、三角形 ≤ 400k、植物贴图 ≤ 64 MiB、program < 20；无叠影（`stats().instances` 与配方预算一致 + 截图复审）；`captureRef` 截图非空；`probe:drag` 与 `verify:plan` 通过；离线无 CDN 请求。全局约束：零回归（既有 444 例测试保留）、aria-label 与命中代理 / 拖拽路径冻结、造型体不挂指针事件、不加依赖（`npm install` 禁止）。
+
+## 本轮改动（按模块）
+
+| 模块 | 做了什么 | 关键文件 |
+|---|---|---|
+| **A 光照 / 环境 / 地面** | 暖白太阳方向光（1.9）+ 2048 阴影贴图，阴影相机 ±0.7 × max(宽, 深) 覆盖整园，`bias −0.0004 / normalBias 0.03 / radius 3` 压叶卡阴影痤疮，Canvas `shadows={{ type: PCFShadowMap }}`（消除 r185 弃用警告；不用 VSM）；半球光 0.5 + 环境光 0.15；drei `<Environment frames={1} resolution={256}>` 把 `Sky` + 深绿地面盘渲成 PMREM（零资产、无网络）；ACES 曝光按视角（环绕 0.8 / 平面 1）；程序化地面材质（草坪 / 床土 / 护根 / 台地 / 砾石：512px 贴图 + bump / roughness，按世界坐标平铺、37° 二次采样防平铺、所有地面共享一个 program）；接触阴影贴片（一个 `InstancedMesh`，半径 = 冠幅 × 0.45）。平面模式不挂雾 / Sky / 阴影 / 贴片 | `scene/Environment.jsx`、`scene/ToneExposure.jsx`、`scene/ground.js`、`scene/ContactBlobs.jsx`、`scene/Terrain.jsx`（只换材质行）、`GardenScene.jsx`（`SEAM:renderer` 一行）|
+| **B0 植物基础设施** | 配方注册表（46 条骨架 + `FORM_DEFAULTS` / `TYPE_DEFAULTS` 兜底 + `resolvePartStyle`）；25 个体型模板把配方展开成确定性实例列表（`groupParts`，每株实例数受 `INSTANCE_BUDGET`）；一个部件一个原生 `InstancedMesh`（`instanceMatrix` / `instanceColor` / `aBend`，`castShadow` + 同贴图深度材质，远距 LOD）；风摆 + 法线弯曲（`onBeforeCompile`，固定 `customProgramCacheKey`）；`PlantBodies` 分派器（glTF 局部 Suspense，配方 fallback）；`foliage.js` 改成 画笔 × 颜色 [× 物种] 的贴图缓存 + retain / release 淘汰；`window.__garden.stats()`；三个样例配方（绣球 / 薰衣草 / 鸡爪槭）与 6 个定稿画笔 + 风格指南；**删除** `GardenPlant.jsx` / `forms.jsx`（16 个造型器）/ `FoliageCards.jsx` / 旧 256px 画笔；`Planting` / `Structures.ExistingTree` 接入 | `scene/plants/{recipes/index.js, parts.js, InstancedCards.jsx, PlantBodies.jsx, wind.js, stats.js, painters/common.js, STYLE.md}`、`foliage.js`、`scene/Planting.jsx`、`scene/Structures.jsx`、`interaction/sceneApi.js` |
+| **C glTF 管线** | `manifest.json` 清单（schema 校验、`import.meta.glob` 构建期 URL、孤儿文件单测）；`PlantModel.jsx` / `modelParts.js`（包围盒归一化、变体轮换、每 (变体 × part) 一个 `InstancedMesh`、`raycast` 置空、按组克隆染色）；`normalize-plant-model.mjs`（`@gltf-transform` 完整路径 + 无依赖 `--pack` 兜底）与 `bake-plant-texture.mjs`（漫反射 × AO + alpha → RGBA）；Poly Haven **fern_02**（CC0）烘成 957 KiB 的 `fern.glb`（4 个变体），`CREDITS.md` 登记来源 / md5 / 许可；Quaternius 枫树无直链未获取 | `scene/plants/{PlantModel.jsx, modelParts.js, modelManifest.js}`、`src/assets/plants/{manifest.json, CREDITS.md, models/fern.glb, incoming/fern_02/}`、`scripts/normalize-plant-model.mjs`、`scripts/bake-plant-texture.mjs`、`vite.config.js` |
+| **B1 灌木 12 种** | 画笔 broad-serrate / mophead / pinnate-glossy / tiny-glossy / glossy-ovate / small-ovate / heart / ovate / pinnate-red / rose-layered / funnel-mass / panicle / tubular-cluster / corymb-flat / berry-cluster；配方 shrub-mound（绣球 / 木绣球）、shrub-upright（月季）、shrub-ovoid（常绿）、dome（黄杨 / 山茶 / 杜鹃 / 栀子）、tree-shrub（紫丁香）、shrub-arching（锦带花）、shrub-mound-low（绣线菊）、shrub-cane（南天竹） | `scene/plants/{painters,recipes}/shrubs.js` |
+| **B2 乔木 4 + 藤本 3 + 地被 2** | 画笔 palmate / sparse-ovate / tiny / axillary-dots / cup-large / star-flat / tubular-pair / button-mass（canopy-top 由 B0 保留）；配方 tree-round-dense（桂花）、tree-layered（鸡爪槭）、tree-vase（紫薇）、tree-upright（玉兰）、obelisk（铁线莲 / 藤本月季 / 金银花，花架 frame）、spike-clump（筋骨草）、mat（铺地百里香） | `scene/plants/{painters,recipes}/trees-climbers-groundcover.js` |
+| **B3 宿根 18 种** | 画笔 linear-grey / spike-lavender / lobed-peony / peony-bomb / spike / sword / iris-flower / strap / trumpet / broad-ribbed / pinnate / plume / lobed-round / frond / lanceolate / cone-daisy / panicle-dome / lobed / fleshy-round / umbel-flat / linear / button；配方 clump（芍药 / 天蓝绣球 / 落新妇）、daisy-stems（松果菊 / 金光菊 / 大滨菊）、spike-clump（薰衣草 / 蓝紫宿根组合 / 林荫鼠尾草 / 猫薄荷 / 大花飞燕草）、fan（鸢尾）、fountain（萱草）、rosette（玉簪 / 矾根 / 观赏蕨）、mound（八宝景天 / 石竹） | `scene/plants/{painters,recipes}/perennials.js` |
+| **B4 观赏草 3 + 球根 4** | 画笔 blade / fine-blade / bottlebrush-plume / silver-plume / cup-tulip / narcissus-corona / allium-sphere / trumpet-recurved；配方 fountain（观赏草组合）、fountain-tall（细叶芒）、fountain-low（苔草）、bulb-stem（郁金香 / 洋水仙 / 大花葱 / 百合）；穗色固定米粉 / 银白，组选色只染叶 | `scene/plants/{painters,recipes}/grasses-bulbs.js` |
+| **集成 + 风格统一** | 合并四路；三机位截图对照统一色调与密度（目录尺寸下的卡缩放：冠幅大的物种 `size` 写小）；足迹卡只在平面模式创建（环绕视角下它是穿过冠层的一条黑带）；曝光从 1.0 降到 0.8、太阳 2.6 → 1.9（草坪粉白）；程序数、贴图预算核对 | `c9a7712` |
+| **验证脚本** | `scripts/model-fidelity-shots.mjs`（`npm run shots:fidelity`：默认设计 + 保真度样例，orbit / eye / close / plan，gl.info + stats 对照预算，`page.on("request")` 无网络断言，before / after 联络表，metrics.md / json）、`scripts/species-gallery.mjs`（`npm run shots:species`：46 种画廊、逐种特写、平面足迹采样、活贴图预算、联络表）、`scripts/stage2c-shots.mjs`（`verify:shots-2c`）；`verify-plan-editing.mjs` 的「平面符号卸掉造型体」阈值从按逐株网格设的 `callsSymbols < callsOverlay × 0.25`（前置 `callsOverlay > 300`）改为 `callsSymbols < callsOverlay && 三角形 < 50%`（前置 `calls > 40 && triangles > 10000`）—— 实例化后每组只剩 ≤ 5 个 draw call，旧阈值无法成立 | `scripts/*.mjs`、`package.json` |
+
+## 前后指标
+
+联络表：[docs/plans/2026-09-04-stage2/model-fidelity/contact-sheet.png](plans/2026-09-04-stage2/model-fidelity/contact-sheet.png)（上排 before = 阶段 1 的 `before/01-orbit.png` / `02-plan.png`，下排 after = 修复后重跑的 `after/*.png`）；逐机位截图与 `metrics.md` / `metrics.json` 同目录。46 种画廊的联络表与逐种特写在 `dist/verify/species/`（不入库，`npm run shots:species` 再生）。默认设计（我的后院设计，7 个物种组约 50 株 + 既有李子树）、1440×1000 视口、SwiftShader。
+
+| 机位 | before（阶段 2A，逐株网格 + 叶卡） | 2C 基础（B0 三样例 + 旧配方兜底，全 512px） | 2C 集成（46 种配方，修复前） | **2C 修复后（本轮结果）** |
+|---|---:|---:|---:|---:|
+| default / orbit：draw calls | 2039（`verify:plan-edit` 记录；三角形未记录） | 140 | 132 | **112** |
+| default / orbit：三角形 | — | 41,828 | 43,214 | **41,318** |
+| default / orbit：植物贴图 | — | 22 张 / 30.8 MiB | 22 张 / 29.3 MiB | **13 张 / 8.3 MiB** |
+| default / orbit：程序 | — | 18 | 18 | **17** |
+| default / orbit：实例 / 部件 | — | 4,739 / 30 | 4,901 / 30 | **4,521 / 20**（足迹卡不再在环绕视角创建） |
+| default / eye | — | 140 calls | 129 calls / 43,182 tris | **110 calls / 41,294 tris** |
+| default / plan | 2038（符号开关前）/ 82（只留符号） | — | 110 calls / 29,100 tris | **89 calls / 27,696 tris**，20 张贴图 / 10.7 MiB，程序累计 26 |
+| 保真度样例 eye / 特写 / plan | — | — | 90 / 69–84 / 76 calls | **90 / 69–84 / 76 calls**，15,342 / ~15,100 / 9,888 tris，6–10 张贴图 / 4.0–5.3 MiB |
+| 物种画廊（46 种同场，预算范围外） | — | — | 全景 253 calls，115 张贴图 / 153 MiB（进平面后） | 全景 **253 calls / 27,040 tris**、特写 243、平面 180；活贴图 **80 张 / 43.7 MiB**（平面 85 / 43.3 MiB） |
+
+预算核对（`metrics.md`）：orbit draw calls 112 ≤ 300（目标 150）PASS、三角形 41,318 ≤ 400k PASS、贴图 8.7 MB ≤ 64 MiB PASS、程序 17 < 20 PASS；plan 89 / 27,696 / 11.2 MB PASS；画廊三机位 calls ≤ 253、贴图 ≤ 45.4 MiB 全部 PASS。程序数只核环绕视角：`gl.info.programs` 是累计缓存，进平面模式后同一批材质再各编译一份无雾 / 无阴影变体（+ 平面符号的 Line 材质，约 +10）。打包体积：主 chunk 1,575 kB（gzip 456 kB）+ 按需加载的 `fern.glb` 980 kB。
+
+## 物种覆盖（46 种）
+
+体型模板 / 叶画笔 / 花画笔 / 组选色染哪部分 来自 `recipes/*.js`（`node` 直接读 `RECIPES` 导出）；「复审」列是阶段 6 观感评审 + 修复后重看画廊特写（`dist/verify/species/<id>.png`）的结论：✓ = 不看标签能认出，△ = 可认但有备注。
+
+**灌木（B1）**
+
+| id | 中文名 | 体型 | 叶画笔 | 花画笔（布局 / 位置） | 选色 | 复审 |
+|---|---|---|---|---|---|---|
+| hydrangea | 绣球 | shrub-mound | broad-serrate | mophead（cross3 / surface） | 花 | ✓ 蓝色球形花序压在大叶团上；修复后花球有不透明底盘、不再漏光 |
+| viburnum | 木绣球 | shrub-mound | broad-serrate | mophead（cross3 / surface） | 花 | ✓ 白色球花 |
+| rose | 灌木月季 | shrub-upright | pinnate-glossy | rose-layered（facing / surface） | 花 | ✓ 修复后花朝外、不再露秃枝 |
+| evergreen | 常绿结构灌木 | shrub-ovoid | tiny-glossy | — | 叶 | ✓ 修复后实心卵球，不再透出天空 |
+| boxwood | 小叶黄杨 | dome | tiny-glossy | — | 叶 | ✓ 小叶圆球 |
+| camellia | 山茶 | dome | glossy-ovate | rose-layered（facing / surface） | 花 | ✓ 修复后花朝外 |
+| azalea | 杜鹃 | dome | small-ovate | funnel-mass（facing2 / surface） | 花 | ✓ |
+| gardenia | 栀子 | dome | glossy-ovate | rose-layered（facing / surface） | 花 | ✓ 修复后白花朝外 |
+| lilac | 紫丁香 | tree-shrub | heart | panicle（cross / surface） | 花 | ✓ 圆头小乔木 + 圆锥花序 |
+| weigela | 锦带花 | shrub-arching | ovate | tubular-cluster（facing2 / surface） | 花 | ✓ 粉色管状花簇（管身在特写下偏淡） |
+| spirea | 绣线菊 | shrub-mound-low | small-ovate | corymb-flat（flat / surface） | 花 | ✓ |
+| nandina | 南天竹 | shrub-cane | pinnate-red | berry-cluster（cross / tips） | 叶 | ✓ 红色羽叶 + 直立茎 |
+
+**乔木 / 藤本 / 地被（B2）**
+
+| id | 中文名 | 体型 | 叶画笔 | 花画笔（布局 / 位置） | 选色 | 复审 |
+|---|---|---|---|---|---|---|
+| osmanthus | 桂花 | tree-round-dense | glossy-ovate | axillary-dots（facing / scatter） | 花 | △ 圆头密冠可认，金色小花散在冠内偏隐蔽 |
+| maple | 鸡爪槭 | tree-layered | palmate | — | 叶 | ✓ 修复后分层掌状叶坐在枝端、叶背酒红不发黑 |
+| crape-myrtle | 紫薇 | tree-vase | ovate | panicle（cross / surface） | 花 | △ 花瓶形树可认；花序在上层侧翼（2.46–3.52 m），特写机位只框到 3 m，仍多在画面顶边 |
+| magnolia | 玉兰 | tree-upright | sparse-ovate | cup-large（facing2 / surface） | 花 | △ 灰干 + 稀疏卵叶 + 白杯花；逆光的杯花发灰，主要靠受光面辨认 |
+| clematis | 铁线莲 | obelisk | ovate | star-flat（facing / surface） | 花 | ✓ 花架 + 星形花 |
+| climbing-rose | 藤本月季 | obelisk | pinnate-glossy | rose-layered（facing / surface） | 花 | ✓ 修复后花 0.16 朝外 |
+| honeysuckle | 金银花 | obelisk | ovate | tubular-pair（facing / surface） | 花 | ✓ |
+| ajuga | 筋骨草 | spike-clump | small-ovate | spike（cross / tips） | 花 | ✓ 矮穗地被 |
+| thyme | 铺地百里香 | mat | tiny | button-mass（flat / surface） | 花 | ✓ 贴地垫 |
+
+**宿根（B3）**
+
+| id | 中文名 | 体型 | 叶画笔 | 花画笔（布局 / 位置） | 选色 | 复审 |
+|---|---|---|---|---|---|---|
+| peony | 芍药 | clump | lobed-peony | peony-bomb（facing2 / tips） | 花 | ✓ 白色重瓣压在裂叶上 |
+| phlox | 天蓝绣球 | clump | lanceolate | panicle-dome（cross3 / tips） | 花 | ✓ |
+| astilbe | 落新妇 | clump | pinnate | plume（cross / tips） | 花 | ✓ 羽状叶 + 羽穗 |
+| echinacea | 松果菊 | daisy-stems | lanceolate | cone-daisy（flat / tips） | 花 | ✓ 锥心菊；平面足迹 0.15 m 在画廊缩放下低于像素阈值 |
+| rudbeckia | 金光菊 | daisy-stems | lanceolate | cone-daisy（深心） | 花 | ✓ |
+| shasta-daisy | 大滨菊 | daisy-stems | lanceolate | cone-daisy（黄心） | 花 | ✓ |
+| lavender | 薰衣草 | spike-clump | linear-grey | spike-lavender（cross / tips） | 花 | ✓ 灰绿细穗丛 |
+| perennial | 蓝紫宿根组合 | spike-clump | linear-grey | spike（cross / tips） | 花 | ✓ |
+| salvia | 林荫鼠尾草 | spike-clump | ovate | spike（cross / tips） | 花 | ✓ |
+| catmint | 猫薄荷 | spike-clump | small-ovate | spike（cross / tips） | 花 | ✓ 修复后叶色 `#6f8a6a`，不再灰白 |
+| delphinium | 大花飞燕草 | spike-clump | lobed | spike（cross / tips） | 花 | ✓ 修复后茎 0.6–0.75 H，高穗 |
+| iris | 鸢尾 | fan | sword | iris-flower（cross / tips） | 花 | ✓ 剑叶扇 + 鸢尾花，修复后两张卡都受光 |
+| daylily | 萱草 | fountain | strap | trumpet（facing / tips） | 花 | ✓ |
+| hosta | 玉簪 | rosette | broad-ribbed | — | 叶 | ✓ 修复后莲座抬起（卡顶 1.06 H），宽叶有脉 |
+| heuchera | 矾根 | rosette | lobed-round | — | 叶 | ✓ 修复后 0.77 H，不再是拳头大的团 |
+| fern | 观赏蕨 | rosette（fallback） | frond | — | 叶 | ✓ **glTF**：Poly Haven 扫描蕨，修复后 `fit: "spread"` 缩到 0.6 m 冠幅；比画笔植物更"照片" |
+| sedum | 八宝景天 | mound | fleshy-round | umbel-flat（flat / surface） | 花 | ✓ |
+| dianthus | 石竹 | mound | linear | button（flat / surface） | 花 | ✓ |
+
+**观赏草 / 球根（B4）**
+
+| id | 中文名 | 体型 | 叶画笔 | 花画笔（布局 / 位置） | 选色 | 复审 |
+|---|---|---|---|---|---|---|
+| grass | 观赏草组合 | fountain | blade | bottlebrush-plume（cross / tips，固定米粉色） | 叶 | ✓ 修复后目录默认色改叶绿 `#8fa35c`，绿丛 + 草穗 |
+| miscanthus | 细叶芒 | fountain-tall | blade | silver-plume（cross / tips，固定银白） | 叶 | ✓ 默认色 `#9aab63`，高喷泉 + 银穗 |
+| carex | 苔草 | fountain-low | fine-blade | — | 叶 | ✓ |
+| tulip | 郁金香 | bulb-stem | sword | cup-tulip（cross / tips） | 花 | ✓ 红杯 + 剑叶；平面足迹 0.15 m 在画廊缩放下约 3 px、低于阈值 |
+| narcissus | 洋水仙 | bulb-stem | linear | narcissus-corona（facing / tips） | 花 | ✓ |
+| allium | 大花葱 | bulb-stem | strap | allium-sphere（cross / tips） | 花 | △ 高茎紫球可认；十字布局的另一张卡在球面投影，球体约为显示色的 0.55 倍偏暗 |
+| lily | 百合 | bulb-stem | lanceolate | trumpet-recurved（facing2 / tips） | 花 | ✓ |
+
+自定义植物：`custom-<目录id>` 复用目录配方，其余按 `type:form` → `type` 兜底（`FORM_DEFAULTS` / `TYPE_DEFAULTS`，recipes.test 覆盖每种 type）。既有李子树（`Structures.ExistingTree`）走 `tree-round` 配方。
+
+## 验证
+
+阶段 5 验证 + 修复后重跑（1440×1000 视口、SwiftShader、scratch DB `dist/verify/garden-verify.db`，日志在 `dist/verify/*.log`）：
+
+| 项目 | 结果 |
+|---|---|
+| `GOTOOLCHAIN=local go test ./...` | PASS：api / planting / prompts / rules / spatial / store（catalog / domain / imagegen / cmd 无测试） |
+| `npm test` | PASS：55 个文件 / **534** 例（修复后重跑仍 534/534；基线 343 → 集成前 444 → 本轮 534，既有测试零删改；`PlantModel.test` 的蕨类断言按 `fit: "spread"` 更新为更强的冠幅 / 高度检查） |
+| `npm run build -- --no-emptyOutDir` | PASS：`index-*.js` 1,575 kB（gzip 456 kB），2.1 s；只有常规的 > 1400 kB chunk 警告 |
+| `npm run shots:fidelity` | PASS：默认设计 orbit / eye / plan + 保真度样例（绣球 ×3 李子树半阴床、薰衣草 ×6 挡土墙沿、鸡爪槭 ×1 西侧向阳床）eye / 三个特写 / plan，8 张 PNG + 联络表 + metrics；预算全部 PASS（上表）；样例设计结束时删除 |
+| 离线断言 | PASS：装载 + 全部机位期间 `page.on("request")` 没有 127.0.0.1 / localhost 以外的请求（保真度与画廊两次运行） |
+| `npm run shots:species` | 46 张特写 + 全景 + 平面 + 联络表；画廊三机位预算 PASS（活贴图 43.7 / 43.7 / 45.4 MiB）；平面足迹 44/46（缺 echinacea、tulip：小足迹低于 45 像素差阈值） |
+| `npm run verify:scene` | PASS：桌面 1440×1000 colors=195 nonWhite=18921；移动 390×900 colors=102 nonWhite=4227 |
+| `npm run probe:drag` | PASS：C / T1 / E / undoAfterE / F / G 全 true（第一次跑失败只因上一轮的 36×30 m 画廊设计被当最新设计打开 —— 截图脚本现在结束时清理画廊 / 样例设计；场景 E 在冷页面首次拖拽偶发滞后，重跑即过） |
+| `npm run verify:plan` | PASS：zoom 75.14，花园 962×646 px 落在自由矩形内，常绿足迹 5/7 可见，平移 / 缩放 / 适应 / 切回环绕 / UI 开合全部通过（地面贴图与曝光没有动到纸底 / 草坪 / 床的像素采样） |
+| `npm run verify:plan-edit` | PASS：缩放（Alt / 吸附）、旋转 90° / Alt 40°、吸附移动、吸边引导线、Alt 移动、平面拟合回归（常绿 5/7）；「平面符号」阈值按实例化改写（见上表） |
+| `npm run verify:polygon` | PASS：四点小径 + 标签「小径 1」、顶点拖拽 + 撤销、山茶落在小径上报「通行净空」硬警告 |
+| `npm run verify:closed-loop`（最后跑） | PASS：版本、brief、评审记录、效果图、清单、无模式植物编辑与布局另存链路全部通过；库里只剩「我的后院设计」 |
+| 截图复审（阶段 4 / 6 / 7） | 联络表 + 24 种四组特写逐张看：无叠影（`stats().instances` 与配方部件一致）、无纯黑 / 纯白卡（芍药 / 草穗刻意白）、土 / 草坪 / 墙上阴影无痤疮、灌木与宿根脚下有接触阴影、地面贴图看不出平铺；平面模式默认设计 23 条标签、每组都留色盘 |
+
+## 评审发现与修复（阶段 6 / 7）
+
+三路只读评审（正确性 / 观感对照物种表 / 性能与回归）共 30 条，核实全部成立，修复提交 `e31e0f7`；要点也记在 [CHECKPOINT.md](plans/2026-09-04-stage2/CHECKPOINT.md)「阶段 2C 复审整改」。
+
+| 编号 | 发现 | 修复 |
+|---|---|---|
+| V1 | 法线弯曲在顶点阶段做，双面卡的背面被 `normal_fragment_begin` 乘 `faceDirection` 翻成朝株心只剩环境光：同一棵槭树一半叶卡发黑、鸢尾一紫一黑、大花葱黑球、绣球藏青卡 | `wind.js` 顶点阶段只传视空间弯向 `vBend`，`#include <normal_fragment_begin>` 之后再 `mix(normal, vBend, uBend)`；wind.test 锁定片元补丁与顺序；槭 / 绣球 / 鸢尾特写两面都受光 |
+| 2c-01 | 蕨类 `fit: "height"`：扫描件高 : 宽 ≈ 1 : 2.3，0.6 m 高的蕨铺成 1.28–1.67 m 宽（目录冠幅 0.6） | `manifest.json` `fit: "spread"`；PlantModel.test 改成按冠幅归一化 + 渲染 xz 包络 ≤ 1.1 × 冠幅 |
+| 2c-07 / perf-01 | `getCardTexture` 插入后才淘汰，且一次挂 46 组时已装进网格、尚未 retain 的贴图被淘汰再重传；46 种的贴图键 117 个 ≈ 156 MiB（全 512px），画廊「40 张 / 55.9 MiB」是漏报 | 插入前淘汰到 `TEXTURE_LIMIT − 1`；`InstancedCards` 在 useMemo 里 `issueMaterial`、layout effect 里 retain + settle，淘汰跳过活着 / 已签发的材质；默认贴图 256px（只有 ≤ 20 个大卡画笔 512）；足迹卡只在平面模式烘；`species-gallery` 改核 `textureBudget()` 的活贴图（43.7 MiB PASS）并写 metrics.md |
+| perf-02 | 取色器每个原生 input 事件都 `updatePlant`，每次烘一张 512px 贴图 + 材质 + 重建 InstancedMesh；`Planting` 的株位 memo 依赖整个 selection 对象 | `ThrottledColorInput`（`useThrottledColor`：首次立即、60ms 尾随、卸载冲刷）；株位 memo 只依赖 plantId / x / z / count / specimens；`releaseMaterial` 归零立即淘汰 |
+| V2 | 观赏草 / 细叶芒 `colorTarget: leaf` 而目录默认色是草秆色，叶片被染成米色 / 银白 | 目录默认色改叶绿（`#8fa35c` / `#9aab63`，Go 目录 + `types.go` + `fixtures.js` + `commands.js` 同步）；`paintBlade` 明暗上限 1.12、尖端染色降低 |
+| V3 | 玉簪 / 矾根莲座卡几乎平躺（卡顶 0.57 H / 0.37 H） | rosette lean [0.45, 0.9]、sizeRef 0.4；玉簪叶 0.42、矾根 0.3（卡顶 1.06 H / 0.77 H）；新 parts.test 断言 46 种卡包络高 ≥ 0.6 H、半径 ≤ 2.2 × 半冠幅 |
+| V4 | 常绿灌木透出天空与地面、偏蓝 | 叶卡 0.3、shrub-ovoid 外壳 75%、`paintTinyGlossy` 加不透明内叶团、光泽 0.4 偏暖 |
+| V5 / V6 / V9 | 月季秃枝 + 花侧视成薄片；山茶 / 栀子 / 藤本月季 facing2 双卡从视平线看是扁椭圆 | 月季叶 120 × 0.24、枝顶 [0.45, 0.8] H、花 0.15 `facing` minY −0.1；山茶 0.19 / 栀子 0.18 / 藤本月季 0.16 改 `facing`；`emitBloom` 上仰 0.45 → 0.3（≈ 23°） |
+| V7 | 紫薇花序只在冠顶 16%（2.95–3.54 m） | bloom minY −0.2、数量 [18, 24]、尺寸 0.34（2.46–3.52 m，上层侧翼） |
+| V8 | 大花葱球体烘成近黑 | 体渐变 1.05 → 0.8、小花 ≥ 0.92、`bakeRadial` 高光 0.26 / 阴影 0.14；剩余暗度来自十字布局自遮挡（遗留） |
+| V10 / V11 | 球根叶卡半径 2.3–2.9 × 半冠幅；飞燕草茎只到 0.62 H、花架 0.70 H | bulb-stem k ≤ 1.5、叶 0.16–0.18（1.6–1.9 ×）；飞燕草茎 [0.6, 0.75] H；花架 `clamp(0.85 H, 0.9, 2.8)` |
+| V12 / V14 | 绣球花球无不透明底、alphaTest 出洞；猫薄荷灰白 | `paintMophead` 先铺 `shade(color, 0.7)` 底盘再画大小花；绣球 minY −0.1；猫薄荷叶 `#6f8a6a` |
+| V13 | 草坪在环绕视角偏淡（薄荷灰绿） | **未做**：改 `ground.js` 草坪底色 / dryMix 会牵动 verify 脚本的像素采样，留到下一轮连同曝光一起调 |
+| 2c-02 | LOD 只每 8 帧修剪，拖拽时远组的 count 在满量与截断之间跳 | 上次 LOD 比例记在 ref，`fillInstances` 后立刻套用 |
+| 2c-03 | 树干几何缓存无上限（结构缩放每 0.01 m 一份） | `trunkGeometryFor` 32 条 LRU，淘汰时 dispose（PlantBodies.test） |
+| 2c-04 / 2c-05 / 2c-06 | `PlantBodies` 头注释与 `Planting` 的 visible 包裹矛盾；glTF 集群不提亮选中株；StrictMode 双调 useMemo | 注释改为「只有 ExistingTree 保留树干」；`selectedIndex` 透传到 `instancePlacement`（× `SELECTED_SHADE`，tested）；StrictMode 行为写进 InstancedCards 头注释 |
+| perf-03 / 04 | 环绕视角也烘 canopy-top 足迹贴图；metrics 没说明程序数为何只核环绕 | `PartMesh` 非平面模式对 disc 返回 null；fidelity / gallery 的 metrics.md 注明程序累计与平面 +10 |
+| perf-06 / 07 / 09 | ARCHITECTURE 仍写 GardenPlant / forms / FoliageCards；`verify-plan-editing` 阈值放宽未记录；`incoming/fern_02` 源文件入库未说明 | 架构文档 plants 子树与 5.6 重写（本文档提交再补光照 / 地面 / glTF / 预算 / 脚本）；阈值理由记进 CHECKPOINT.md；CREDITS.md 记录来源凭证与打包基线 |
+| perf-08 | 每组一个 `WindClock`，每帧分配迭代器判断是否 writer | 模块级 writer 引用，非 writer 直接返回 |
+
+## 架构决策（实际采用）
+
+1. **一个物种组一次渲染、一个部件一个 `InstancedMesh`**：draw call 与株数无关（每组 ≤ 5 × 2 含阴影）；实例按株轮流排布，LOD 截断后每株都还在；`frustumCulled=false`（包围球按原点算会误剔除）。造型体不挂指针事件，命中 / 拖拽路径一行没动。
+2. **精细感来自贴图不是几何**：画笔是纯函数（`ctx, size, { color, species, seed, random }`），一张卡画"一簇"，画完烘焙明暗；实时光照只给整体明暗与阴影。贴图 256px 为主（特写下 0.3 m 的卡只占约 150px），512 只给 ≤ 20 个大卡 / 细构图画笔。
+3. **法线弯曲在片元阶段**（V1）：双面材质的 `faceDirection` 翻转之后再弯，正反面同向朝外；`customProgramCacheKey` 固定，全部叶卡一个 program。
+4. **贴图缓存的生命周期由网格决定**：渲染期 issue → layout effect retain → 卸载 release；淘汰只碰没有引用的贴图，`textureBudget()` 报活贴图 —— 46 种同场 43.7 MiB 是真实数字而不是缓存上限。
+5. **零资产、离线**：PMREM 由场景内 `Sky` 渲一次生成；地面贴图程序化并按世界坐标平铺；glTF 随构建打包、内置 meshopt；`shots:fidelity` 把「无外部请求」当验收项。
+6. **平面模式不变**：不挂雾 / Sky / 阴影 / 接触贴片、曝光 1.0；每株一张足迹卡只在此时创建；`verify:plan` 的纸底 / 草坪 / 常绿足迹像素采样与阶段 1 相同。
+7. **换模型删旧模型**：`GardenPlant.jsx` / `forms.jsx` / `FoliageCards.jsx` / 旧画笔一次性删除，没有保真度开关；既有李子树走同一配方。
+8. **程序数按环绕视角核**：`gl.info.programs` 累计（进平面模式后 +9–10），预算「< 20」对环绕 17 成立，平面行只记录。
+
+## 遗留
+
+### 阶段 2C 未尽事项
+
+- **AI 生成贴图（模块 D）未做**：没有 Gemini / OpenAI key；设计文档 03 §5 保留（`POST /api/imagegen`、色键去背脚本、`textureOverrides.js` 覆盖表）。有 key 后可按物种生成 flower-top / flower-side / leaf 三张覆盖画笔贴图。
+- **glTF 资产只有观赏蕨**：Quaternius CC0 枫树无直链（poly.pizza API 需 key，官网只有 > 100 MB 整包），乔木全部程序化；Poly Haven 其他植物与目录物种不匹配。`@gltf-transform` 未安装（并行 worktree 禁止 `npm install`），`fern.glb` 只是无损重打包（980 KB 按需加载，未 meshopt 压缩 / 减面 / 离线归一化，运行时按包围盒归一化所以观感一致）；扫描件去掉了法线 / ARM 贴图并把 AO 烘进底色，仍比画笔植物更"照片"。关掉只需删 `manifest.json` 的 `models.fern`。
+- **草坪偏淡（V13）**：环绕视角草坪读作薄荷灰绿（`#91aa68` 底色 + dryMix 0.15 + PMREM 0.7 + 半球 0.5，曝光 0.8）；`ORBIT_EXPOSURE` 降到 ~0.72 会更饱和（`dist/verify/exposure-probe` 有探针帧），但草坪 / 床 / 台地底色被验证脚本的像素采样钉住，留到下一轮连同 `GROUND_BUMP_SCALE`（0.3–0.55）、Sky-PMREM 亮度一起调；旋钮都是 `Environment.jsx` / `ground.js` / `ToneExposure.jsx` 的导出常量。雾从 0.55 × maxDistance（≈ 11 m）起，全景远角仍偏向背景色。
+- **个别物种的观感**：大花葱球体约为显示色的 0.55 倍（十字布局的另一张卡在球面投影；要么单张 facing 卡、要么花卡不自遮挡）；紫薇花序已到上层侧翼但画廊特写只框 3 m，仍多在画面顶边；玉兰逆光的白杯花发灰；桂花 `scatter` 的金色小花在 250 张常绿叶卡里偏隐蔽（可提 count 或改 `surface`）；锦带花管身在 13 cm 卡上偏淡；facing2 的花（杜鹃 / 百合 / 芍药）从某些角度仍是薄片。
+- **平面足迹**：画廊 44/46（松果菊、郁金香 0.15 m 的足迹在画廊缩放下约 3 px、株心 vs 土面色差 43 < 45），默认设计的常绿足迹 5/7（脚本最低要求，与阶段 1 相同）；地面贴图在平面模式也显示（材质共享，纸面 / 网格 / 足迹断言仍过），若要纯平涂可在 `view === "top"` 换材质。台地侧面仍是平涂 `#d2c09c`。
+- **预算与缓存**：`gl.info.programs` 累计到 26–28（环绕 17 + 平面变体 + glTF 材质），一次会话摸遍所有模式会超过「< 20」的字面值；花贴图按选色缓存，颜色很多的设计会让 40 张 LRU 周转（`TEXTURE_LIMIT × 1.33 MiB ≈ 53 MiB` 上限）；`LOD_FAR_M = 22 m` 而环绕 maxDistance 20.5 m，只有全景远角的组会降到 `lod.farCards`。
+- **命中与拖拽**：既有乔木的造型体在带 handler 的结构 group 之下，r3f 仍会对它的 InstancedMesh 求交（与旧 FoliageCards 相同，包围球每次重填时失效）；种植株的造型体没有 handler 祖先、永远不被求交。`probe:drag` 场景 E 在冷页面首次拖拽偶发滞后（重跑即过）。
+- **验证脚本**：`verify-plan-editing` 的「平面符号」阈值按实例化改写（理由见 CHECKPOINT.md）；`species-gallery` / `model-fidelity-shots` 会写 scratch 库并在结束时删除自己的设计（`*_KEEP=1` 保留）；`data/garden.db` 里的默认设计仍有三株绣球 / 月季在床外（红色冲突菱形在每张截图里都有，是数据不是渲染）。vitest 偶发一次「Multiple instances of Three.js」警告（worker 模块缓存产物，非失败）。
+- **文档 / 仓库**：`incoming/fern_02/` 的原始源文件（≈ 1.15 MB）刻意入库作来源凭证；打包基线主 chunk 1.58 MB（gzip 457 KB）+ fern.glb 980 KB，新增资产前对照。
+
+### 下一步（计划 2B）
+
+- **Workflow 2B 高级编辑**（裁决 11 / 12）：同物种多组（`PlantSelection.id`，「灌木月季 #2」，清单按物种合并）；⌘/Ctrl 加选、平面模式 Shift 框选、群移、⌘D 复制、对齐 / 等距；植物刷子（B + 沿床拖动按株距落株）；`useDragTool` 的 `group` / `brush` 目标与 `interactionStore.marquee / brush`。
+- 计划外但记录在案：模块 D AI 贴图（需 key）；更多 CC0 glTF（乔木）；草坪 / 曝光调色；布局与设计合并为单文档 + 自动保存；后处理（peer 依赖不符）；地形从矩形平顶台地升级为高程 / 坡度。
+
+---
+
 # 迭代报告：阶段 2A —— 平面编辑器（2026-09-04）
 
 > 日期：2026-09-04。分支 `stage2/route-c`（阶段 1 已 fast-forward 合回 `main`），基线 commit `c499a92`（阶段 2 执行计划 + 三份设计 + 阶段 1 的 before 截图）；本轮 5 个功能提交（`6bdc960` 后端表面 / `6e5c455` 多边形几何与渲染 / `cfb6071` 平面符号 / `08cc9d0` 手柄 / `ca3aab1` 吸附标注）+ 5 次合并 + 集成 `365274f` + 多边形工具 `51d7b79` + 验证脚本 `cfaa969` + 评审修复 `405f621` + 本文档提交。

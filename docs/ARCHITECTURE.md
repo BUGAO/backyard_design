@@ -1,6 +1,6 @@
 # 项目架构（花境设计工作台）
 
-> 本文档描述当前代码库的整体架构，作为后续迭代的基础。最近一次大迭代内容见 [docs/ITERATION-REPORT.md](ITERATION-REPORT.md)（2026-09-04：阶段 2A —— 平面编辑器：平面符号与标签、缩放 / 旋转手柄、网格 / 边缘吸附与尺寸标注、多边形床位与表面材质）；它的执行计划与三份设计见 [docs/plans/2026-09-04-stage2/](plans/2026-09-04-stage2/00-plan.md)。上一轮（2026-09-03 路线 C 阶段 1：地形射线拖拽、撤销/重做、正交平面模式）见 [docs/plans/2026-09-03-stage1/](plans/2026-09-03-stage1/00-plan.md)，动机见 [docs/UX-AUDIT-2026-09-01.md](UX-AUDIT-2026-09-01.md)。
+> 本文档描述当前代码库的整体架构，作为后续迭代的基础。最近一次大迭代内容见 [docs/ITERATION-REPORT.md](ITERATION-REPORT.md)（2026-09-05：阶段 2C —— 精细植物：46 种物种配方 → 画笔贴图 → 实例化叶卡、风摆与法线弯曲、太阳 / 天空 PMREM 光照、程序化地面、CC0 glTF 管线；同一份报告的下一节是 2026-09-04 阶段 2A 平面编辑器）；两轮的执行计划与三份设计见 [docs/plans/2026-09-04-stage2/](plans/2026-09-04-stage2/00-plan.md)，2C 的 before / after 截图与预算指标在 [model-fidelity/](plans/2026-09-04-stage2/model-fidelity/metrics.md)。上一轮（2026-09-03 路线 C 阶段 1：地形射线拖拽、撤销/重做、正交平面模式）见 [docs/plans/2026-09-03-stage1/](plans/2026-09-03-stage1/00-plan.md)，动机见 [docs/UX-AUDIT-2026-09-01.md](UX-AUDIT-2026-09-01.md)。
 > 最初的产品 spec 见 [docs/superpowers/specs/2026-07-09-fixed-backyard-closed-loop-design.md](superpowers/specs/2026-07-09-fixed-backyard-closed-loop-design.md)。
 
 ## 1. 项目定位
@@ -26,15 +26,21 @@
 > 选中项的 8 个缩放手柄与旋转手柄、0.1m 网格 + 其他项边缘的吸附（红色引导线、Alt 反转、尺寸标注）、
 > 逐点绘制的多边形种植床 / 禁植区，以及第三个区域列表 `surfaces`（小径 / 铺装 / 砾石 / 草坪 / 木平台，
 > 前后端同一套多边形判定；小径 / 铺装 / 木平台阻挡种植）。内置后院的中央台阶从矩形禁植区变成六边形小径表面。
+>
+> 2026-09-05 阶段 2C：把植物从 16 个几何造型器换成**物种级程序化模型** —— 46 种目录物种各一条配方（体型模板 × 叶画笔 × 花画笔 × 颜色 × 密度），
+> 画笔把叶簇 / 花序画进带 alpha 的 canvas 并烘焙明暗，体型模板展开成确定性的部件实例，每个部件一个原生 `InstancedMesh`
+> （默认设计 draw call 2039 → 112）；风摆 + 法线弯曲；太阳光 + 阴影 + Sky 生成的 PMREM 环境光 + 程序化草坪 / 床土 / 台地贴图 +
+> 接触阴影贴片；可选 CC0 glTF 资产（观赏蕨）。风格裁决「风格化但精细」：零成本程序化 + CC0，不做后处理，没有保真度开关，
+> 旧造型器 / 叶卡 / 旧画笔全部删除。平面模式仍是纸面（无阴影、网格、每株一张足迹卡）。
 
 ## 2. 技术栈
 
 | 层 | 技术 |
 |---|---|
 | 后端 | Go（标准库 `net/http`，无框架），SQLite（`modernc.org/sqlite`，纯 Go 驱动） |
-| 前端 | React 19 + Vite 7，three.js 0.185 / @react-three/fiber 9 / drei 10（3D 与正交平面模式），zustand 5（编辑器 store 与交互 store，`zustand/vanilla`），lucide-react 图标，全中文界面 |
+| 前端 | React 19 + Vite 7，three.js 0.185 / @react-three/fiber 9 / drei 10（3D 与正交平面模式），zustand 5（编辑器 store 与交互 store，`zustand/vanilla`），lucide-react 图标，全中文界面；植物 = 程序化配方 + Canvas 画笔贴图 + 原生 `InstancedMesh`，可选 CC0 glTF（drei `useGLTF`，内置 meshopt 解码，运行时无任何网络请求） |
 | 图像生成 | Gemini `gemini-3.1-flash-image` / OpenAI `gpt-image-2`（img2img，环境变量 key 启用），mock 占位图兜底 |
-| 测试 | Go `testing`；Vitest + Testing Library（jsdom，Canvas 用桩，`src/test/setup.js` 装一份内存 localStorage）；Playwright 脚本（`scripts/*.mjs`：冒烟、平面模式验收、平面编辑 / 多边形验收、拖拽落点探测、截图自审；共用辅助在 `scripts/lib/garden-verify.mjs`） |
+| 测试 | Go `testing`；Vitest + Testing Library（jsdom，Canvas 用桩，`src/test/setup.js` 装一份内存 localStorage）；Playwright 脚本（`scripts/*.mjs`：冒烟、平面模式验收、平面编辑 / 多边形验收、拖拽落点探测、截图自审、阶段 2C 保真度截图 + gl.info 预算 + 无网络断言、46 种物种画廊；共用辅助在 `scripts/lib/garden-verify.mjs`）；pngjs 拼联络表 |
 
 前端开发时 Vite 把 `/api` 代理到 Go 服务 `127.0.0.1:8791`。
 
@@ -56,6 +62,9 @@ internal/
   api/       router.go     # 路由 + handler；启动时播种内置模板；模板按 state.templateId 解析；POST/PUT 模板先经 spatial.ValidateTemplate
 src/
   app/apiClient.js        # fetch 封装（含 FormData 上传）
+  assets/plants/          # 植物 glTF 资产（阶段 2C 模块 C）：manifest.json（物种 id → 已打包 .glb 的清单，schema 由 modelManifest.js 校验）
+    CREDITS.md            #   来源 / 作者 / 许可 / 校验和登记（只收 CC0 / CC-BY，NC / ND 不收）；models/fern.glb（Poly Haven fern_02，CC0，957 KiB）
+    models/  incoming/    #   打包进构建的 .glb（单文件 ≤ 3 MB，贴图内嵌）/ 原始源文件（fern_02 的 .gltf + .bin + jpg 是刻意入库的来源凭证，不进 bundle）
   styles.css              # 设计令牌 + 面板样式；顶部 @import 四个阶段 1 分层样式文件
   styles/                 # interaction.css（拖拽态/触摸）editor.css（撤销重做按钮、快捷键说明）
                           # plan-layout.css（平面模式面板布局、停靠选中卡、视角工具条）palette.css（库按钮拖拽把手、拖入高亮）
@@ -69,7 +78,9 @@ src/
                           # nextDropPoint / nextTemplateDropPoint（螺旋找空位）、clamp、roundTo、findTemplateItem、状态归一化；
                           # 阶段 2A：多边形（areaPoints / areaContains / polygonProblem / normalizePolygonArea 唯一写入者 / 插删点）、
                           # 表面常量（SURFACE_KINDS / SURFACE_Y）、areaTopY、rotatedRectCorners（旋转结构足迹，符号 / 吸附共用）
-    labels.js  fixtures.js  foliage.js  fields.jsx   # 中文标签 / 测试夹具 / 程序化植被贴图与材质缓存 / 数字与高度步进控件
+    labels.js  fixtures.js  fields.jsx   # 中文标签 / 测试夹具 / 数字与高度步进控件 + ThrottledColorInput（取色器节流）
+    foliage.js            # 植物贴图 / 材质缓存与工厂：画笔 → CanvasTexture（默认 256px、大卡 512px），材质按 贴图 × 风摆 × 弯曲 缓存，
+                          # TEXTURE_LIMIT 40 淘汰（retain / issue 引用计数，活贴图永不淘汰）、textureBudget() / textureStats()；无 Canvas 2D 时退回纯色
     store/                # 状态层（zustand vanilla，每个 Workbench 实例一份）
       history.js          #   纯函数撤销内核：record / undo / redo、批次 begin / end / cancel、合并键滑动窗口（500ms）、上限 100
       commands.js         #   纯命令 (doc, ctx, …) → doc'：植物 / 模板项的增删改移、默认落点、选择集校正；没有变化返回原 doc；
@@ -123,17 +134,22 @@ src/
         wind.js           #     风摆（顶点）+ 法线弯向株心（片元阶段、faceDirection 翻转之后，双面卡正反同向）；WindClock 单写者
         PlantModel.jsx  modelParts.js  modelManifest.js   # 可选 glTF 资产（src/assets/plants/manifest.json，CC0）：归一化 / 变体轮换 / 实例化
         stats.js          #     window.__garden.stats()：{ instances, parts, textures, programs }；foliage.textureBudget() 报活贴图预算
-      ContactBlobs.jsx  ToneExposure.jsx   # 株底接触阴影（实例化贴地卡）/ 曝光调节
-      ground.js           #   地面材质（草坪 / 土 / 覆盖物 / 台地 / 砾石）的程序化贴图，Terrain 使用
+        STYLE.md          #     植物风格指南（画笔约定、色板、密度预算、配方字段、画笔键归属、提交前清单）
+      ContactBlobs.jsx  ToneExposure.jsx   # 株底接触阴影（一个 InstancedMesh 的径向渐变贴片，只在环绕视角）/ 按视角设 ACES 曝光（环绕 0.8、平面 1）
+      ground.js           #   地面材质（草坪 / 床土 / 护根 / 台地 / 砾石）：程序化 512px 贴图 + bump / roughness，按世界坐标平铺、防平铺二次采样，按种类缓存
     panels/               # PlantPanel（植物库，拖拽源）BuildPanel（结构库，拖拽源）ScorePanel VersionPanel DesignBar HistoryControls ShortcutLegend
     cards/SelectionCard.jsx   # 选中上下文卡（左栏打开时停靠进左栏，收起时浮在左下）
     hooks/useEditorShortcuts.js   # window 级快捷键：⌘Z / ⇧⌘Z / ⌃Y、Delete、Esc、方向键、R、?；输入控件 / 输入法 / 拖拽中放行
+    hooks/useThrottledColor.js    # 取色器提交节流（首次立即、60ms 尾随、卸载冲刷）：拖动色盘不再每个原生事件烘一张新贴图
     layout/useOverlayInsets.js    # ResizeObserver 量出左右面板 / 顶栏 / 模式切换条占掉的像素 → 平面模式按自由矩形拟合
 scripts/                  # 本地启动脚本 + Playwright：verify-scene / closed-loop-smoke / verify-plan-mode / drag-accuracy-probe / stage1-shots
                           # 阶段 2A：verify-plan-editing（符号 / 手柄 / 吸附）/ verify-polygon（画小径 → 通行净空）/ stage2a-shots；
                           # 共用辅助在 scripts/lib/garden-verify.mjs（像素采样、拟合断言、探测）
+                          # 阶段 2C：model-fidelity-shots（三机位截图 + gl.info 预算 + 无网络断言 + before/after 联络表）/ species-gallery（46 种画廊、
+                          # 逐种特写、平面足迹采样、贴图预算）/ stage2c-shots（基础截图自审）/ normalize-plant-model + bake-plant-texture（glTF 离线归一化 / 贴图烘焙）
 docs/plans/2026-09-03-stage1/   # 阶段 1 执行计划（裁决与契约）与三份设计（交互层 / 状态层 / 平面模式+布局+拆分）
-docs/plans/2026-09-04-stage2/   # 阶段 2 执行计划（裁决与契约）与三份设计（编辑器功能 / 多边形与表面 / 植物精细化）
+docs/plans/2026-09-04-stage2/   # 阶段 2 执行计划（裁决与契约）与三份设计（编辑器功能 / 多边形与表面 / 植物精细化）；CHECKPOINT.md（暂停 / 复审整改记录）；
+                          # model-fidelity/（2C 的 before / after 截图、contact-sheet.png、metrics.md / json，由 npm run shots:fidelity 再生）
 ```
 
 测试与脚本依赖的导入路径 `./Workbench.jsx`、`./GardenScene.jsx`、`./geometry.js`、`./fixtures.js` 在拆分前后保持不变。
@@ -241,20 +257,44 @@ SQLite 四张表，大字段 JSON 文本存储：`designs`（可变工作稿）�
 
 所有函数以 template 为第一参数；`groundYAt(template, x, z)` 由 terraces 数据计算（无模板特例）；`surfaceYAt` 在其上加种植床板厚度（0.09m，床板以床心地面为准），植株基座、命中代理、悬停 / 选中环、幽灵都站在板面上；`structureBaseY` 决定结构基座（台阶以南缘落地）；`nextDropPoint / nextTemplateDropPoint` 螺旋找空位；模板项可越界 0.2m（墙与栅栏贴边界）；`withNormalizedState` 在加载 / 恢复版本时归一化坐标并迁移遗留自定义植物。
 
-### 5.6 渲染
+### 5.6 渲染（阶段 2C：物种级程序化植物 + 太阳 / 天空光照 + 程序化地面）
 
-3D 植物渲染以 `plantsById`（目录 + 自定义档案合并，selector 单槽缓存）驱动，阶段 2C 起走 `recipe → parts → InstancedMesh`：
+3D 植物渲染以 `plantsById`（目录 + 自定义档案合并，selector 单槽缓存）驱动。阶段 2C 起植物走 **`recipe → parts → 每个部件一个 InstancedMesh（按物种组）`**，旧的 `GardenPlant` / 16 个造型器（`forms.jsx`）/ `FoliageCards` / 256px 旧画笔已全部删除（换模型必删旧模型，场景里没有叠影）。风格裁决：风格化但精细、零成本程序化 + CC0 资产、不做后处理、没有保真度开关。
 
-- **配方**（`scene/plants/recipes/`）：46 个目录物种各一条 `{ silhouette, leaf, bloom?, stem?, colorTarget, plan, wind, lod }`；自定义植物按 `type:form` → `type` 兜底。组选色只染 `colorTarget`（花或叶），其余部件用配方色。
-- **部件实例**（`parts.js` `groupParts`）：体型模板把配方展开成每株的 leaf / bloom / stem / trunk / disc 实例（位置 / 旋转 / 尺寸 / 明暗 / 弯向），按物种 id + 株 id 播种，确定性；各株实例轮流排布，远距 LOD 截断 count 时每株都还在。
-- **渲染**（`PlantBodies.jsx` + `InstancedCards.jsx`）：一个物种组渲染一次，每个部件一个原生 `InstancedMesh`（叶 / 花 / 足迹卡用 alpha 裁剪的画笔贴图，茎 / 干用纯色）；`castShadow` + 同贴图的深度材质；不挂指针事件，命中仍是 `SpecimenHitProxy`。足迹卡（`disc`）只在正交平面模式创建。有 glTF 资产（`manifest.json`，目前 fern）时 `PlantModelCluster` 在局部 Suspense 里替换配方集群。
-- **贴图 / 材质缓存**（`foliage.js`）：贴图按 画笔 × 颜色 [× 物种] 缓存（默认 256px，大卡画笔 512px），材质按 贴图 × 风摆 × 弯曲；`TEXTURE_LIMIT` 超出时淘汰最早且没有 retain / issue 引用的贴图（活贴图永不淘汰，`textureBudget()` 如实上报）。取色器拖动经 `useThrottledColor` 节流提交。
-- **风与光**（`wind.js`、`Environment.jsx`、`ToneExposure.jsx`、`ContactBlobs.jsx`）：一个 `WindClock` 写共享 `uTime`，材质用 `onBeforeCompile` 注入顶点摆动与片元阶段的法线弯向（双面卡背面翻转后再弯，正反同向）；太阳光 + PMREM 环境光 + 曝光；株底一张实例化接触阴影卡。
-- 预算（`window.__garden.stats()`）：默认设计 draw call ≤ 300、三角形 ≤ 400k、贴图 ≤ 64 MiB、program < 20（环绕视角计）。
+**5.6.1 植物：配方 → 部件 → 实例化网格**
+
+- **配方**（`scene/plants/recipes/`，四个物种组文件 `shrubs / trees-climbers-groundcover / perennials / grasses-bulbs` 合并成 `RECIPES`）：46 个目录物种各一条 `{ silhouette, leaf, bloom?, stem?, colorTarget, plan, wind, lod }` —— 体型模板键、叶画笔（键 / 颜色 / 每株卡数 / 卡边长 / 锚点）、花画笔（键 / 颜色 `"selection"` 或固定色 / 数量区间 / 尺寸 / `placement: surface|tips|scatter` / `layout: cross|cross3|facing|facing2|flat` / `minY`）、茎（`twiggy|canes|stems|trunk|frame`）。`recipeFor(profile)`：`RECIPES[id]` → 去掉 `custom-` 前缀 → `FORM_DEFAULTS[type:form]` → `TYPE_DEFAULTS[type]`（自定义植物永远有配方）。组选色只染 `colorTarget`（开花植物染花、观叶植物染叶），其余部件用配方里写死的色板（`STYLE.md` §3）。
+- **部件实例**（`parts.js` `groupParts(recipe, profile, specimens)`，纯函数）：`SILHOUETTES`（25 个体型模板：`shrub-mound / shrub-upright / shrub-ovoid / shrub-arching / shrub-cane / dome / mound / mat / tree-shrub / tree-round(-dense) / tree-layered / tree-vase / tree-upright / obelisk / clump / daisy-stems / spike-clump / fan / fountain(-tall/-low) / rosette / bulb-stem`）把配方展开成每株的 leaf / bloom / stem / trunk / disc 实例 `{ position, rotation, scale, shade, bend }`，按 物种 id × 株 id 播种（确定性：同一设计每次一样）；卡按目录尺寸缓和缩放（灌木 RX/0.6、乔木 RX/1.2、丛生 高/0.6…）；树干由分枝线段经 `mergeGeometries` 合并成一份几何（`trunkGeometryFor` 32 条 LRU）；各株实例轮流排布，远距 LOD 截断 `count` 时每株都还在；每株实例总数受 `INSTANCE_BUDGET`（乔木 460 / 灌木 320 / 藤本 300 / 宿根 200 / 观赏草 160 / 球根 90 / 地被 160）约束。
+- **渲染**（`PlantBodies.jsx` → `InstancedCards.jsx`）：一个物种组渲染一次（`RecipeCluster`），每个部件一个原生 `THREE.InstancedMesh`（`instanceMatrix` / `instanceColor` 明暗抖动 / 实例属性 `aBend`），叶 / 花 / 足迹卡用 alpha 裁剪（0.4）的画笔贴图，花卡用三段弯曲几何，茎 / 干用纯色；`castShadow` + 同贴图同风摆的 `customDepthMaterial`（阴影随叶片摆动、alpha 裁剪）；`frustumCulled=false`；**不挂任何指针事件**（r3f 只对带 handler 的对象求交），命中仍是 `SpecimenHitProxy`。足迹卡（`disc`，`canopy-top` 画笔，叶色）只在正交平面模式创建 —— 环绕视角下它是穿过冠层的一条深色带，非平面模式连贴图也不烘焙。场地既有乔木（`Structures.ExistingTree`）走同一套 `tree-round` 配方（尺寸由结构数据决定）。
+- **画笔**（`scene/plants/painters/`，按组分文件 + `common.js` 公共工具，风格指南 `scene/plants/STYLE.md`）：签名 `painter(ctx, size, { color, species, seed, random })`，只碰 `ctx`、随机数全部来自 `createRandom(seed)`（确定性，painters.test 用记录型 ctx 锁定）；一张卡画"一簇"（叶簇 3–9 片 / 花团 20–70 朵 / 草叶 15–30 根），画完 `bakeShade`（纵向）或 `bakeRadial`（径向）烘焙明暗 —— 这是"精细感"的主要来源，实时光照只给整体明暗。54 个画笔键跨组唯一（recipes.test 校验存在且无重复），`painter.bySpecies = true` 按物种分别缓存（同一 `cone-daisy` 换花心色）；贴图边长默认 256px，只有 ≤ 20 个大卡 / 细构图画笔标 `textureSize = 512`。
+- **贴图 / 材质缓存**（`foliage.js`）：贴图按 画笔 × 颜色 [× 物种] 缓存为 `CanvasTexture`，材质按 贴图 × 风摆 × 弯曲 缓存（`MeshStandardMaterial` 双面 + `MeshDepthMaterial`），同物种无论多少株只有一份 GPU 资源；`TEXTURE_LIMIT = 40`，超出时在插入新键**之前**淘汰最早创建且没有活引用的贴图 —— `InstancedCards` 渲染期 `issueMaterial`、layout effect 里 `retainMaterial` + `settleIssuedMaterials`、卸载 `releaseMaterial`（归零立即淘汰），活着或刚装进网格的材质永不淘汰，`textureBudget()` 如实上报活贴图数 / 字节。没有 Canvas 2D（jsdom）时退回纯色材质，模块加载不碰 `document`。取色器 `<input type="color">` 拖动经 `hooks/useThrottledColor.js`（首次立即、之后 60ms 尾随、卸载冲刷）节流提交，`Planting` 的株位 memo 只依赖 plantId / x / z / count / specimens，换色不重算部件。
+- **风摆与法线弯曲**（`wind.js`）：`applyWind(material)` 用 `onBeforeCompile` 往标准材质与深度材质注入 —— 顶点沿卡的局部 x / z 按 `uv.y` 摆动（幅度 uniform `uWindAmp`，相位由实例世界位置决定，同株同相邻株错相，实例缩放已除掉）；法线朝 `aBend`（株心朝外方向）混合 `uBend`，让一团叶卡有球体明暗。**弯曲在片元阶段做**：卡材质双面，three 的 `normal_fragment_begin` 会把背面法线乘 `faceDirection` 翻转，顶点阶段弯过的法线会被翻成朝株心只剩环境光（复审 V1：同一棵树一半叶卡发黑），所以顶点阶段只传视空间弯向 `vBend`，片元在翻转之后再 `mix`。`customProgramCacheKey` 固定常量：不同幅度只是 uniform，全部叶卡共用一个 program。`WindClock` 每个 `PlantBodies` 挂一份，但只有模块级 writer 那份写共享 `uTime`，其余空转不分配。
+- **选中与平面模式**：`selectedIndex` 把选中株的 `instanceColor` 乘 `SELECTED_SHADE` 提亮（配方集群与 glTF 集群一致）；`plan=true` 不投阴影、创建足迹卡；`foliageVisible=false`（「平面符号」开关）—— `Planting` 把整个 `PlantBodies` 包在 `visible={false}` 的 group 里（种植株整株隐藏只剩符号），`ExistingTree` 直接渲染 `PlantBodies` 所以只隐藏树冠与足迹、树干留着。
+
+**5.6.2 光照与环境**（`Environment.jsx`、`ToneExposure.jsx`、`ContactBlobs.jsx`，计划裁决 8）
+
+- 环绕 / 正面视角：暖白**太阳**方向光（`SUN` 1.9，`#fff1dc`，方向 `[2, 4, 2]` × 18m）+ 2048 阴影贴图，阴影相机 `±0.7 × max(宽, 深)` 覆盖整园（three 默认 ±5m 会裁掉两侧花床），`bias −0.0004 / normalBias 0.03 / radius 3` 压叶卡的阴影痤疮；Canvas `shadows={{ type: PCFShadowMap }}`（`SEAM:renderer`，不用 VSM：薄叶卡漏光）；**半球光**（天青 / 草绿 0.5）+ 弱环境光 0.15 补阴面；**环境光照**用 drei `<Environment frames={1} resolution={256}>` 把子树（同参数的 `Sky` + 一张深绿地面盘）渲进 256 立方贴图，three 自动做 PMREM —— 零资产、无网络（drei 的 preset 会从 CDN 拉 HDR）；子树是无 props 的 memo 组件只渲一次。**不做后处理**（`@react-three/postprocessing` 与 fiber 9.6.1 peer 不符，且 SSAO 对薄叶卡出黑边）。
+- `ToneExposure`：按视角设 `toneMappingExposure`（ACES）—— 环绕 `ORBIT_EXPOSURE = 0.8`（曝光 1.0 下草坪被压成粉白），平面 `PLAN_EXPOSURE = 1`（纸底 / 网格 / 足迹对比由 verify-plan-mode 像素断言把关）。雾从 0.55 × maxDistance 起。
+- `ContactBlobs`：每株脚下一张径向渐变暗色圆片（64px `DataTexture`，半径 = 冠幅 × 0.45，y 抬 0.012m，透明度 0.35），全部株塞进一个 `InstancedMesh`（一次 draw call），位置与 `Planting` 同源（`resolveSpecimenPositions` + `surfaceYAt`，落在表面上的株抬到表面顶）；只在环绕视角挂载。
+- 平面模式保持"纸面"：不挂雾与 Sky（正交下会被吞掉 / 露出盒底）、关阴影、环境光 0.9 + 无阴影平行光 1.6、铺 `PlanGrid`。
+
+**5.6.3 地面材质**（`ground.js`，`Terrain.jsx` 只换材质行）
+
+`getGroundMaterial(kind)`（`lawn / soil / mulch / terrace / gravel`）：程序化 512px `CanvasTexture`（草坪短笔触 + 噪声、床土斑点 + 树皮片、台地偏干草绿）+ 由明度派生的 `bumpMap` / `roughnessMap`，按种类模块级缓存（同种地面无论多少块只有一份 GPU 资源）。贴图坐标不用几何体自带 UV：顶点着色器按**世界坐标**投影（法线朝上取 xz），三种几何体（草坪 Box、床板 Extrude、台地 Plane）同一套按米平铺，拖台地 / 缩放床位时贴图不滑不拉伸；片元二次采样（UV 旋转 37°、缩放 0.53）按 0.5 混合防平铺；`customProgramCacheKey` 固定字符串，所有地面材质共享一个 program。底色沿用旧平涂色（`GROUND_COLORS`：草坪 `#91aa68` / 床土 `#8a6f4d` / 台地 `#a3b578`），验证脚本的像素采样不受影响；无 Canvas 2D 时退回纯色。
+
+**5.6.4 glTF 资产管线（可选，计划裁决 10）**
+
+- 清单 `src/assets/plants/manifest.json`（version 1）按物种 id 登记已打包的 `.glb`：`file / source / author / license（只收 CC0 / CC-BY / MIT）/ heightM / spreadM / pivot / yaw / fit: height|spread / variants / tint / alphaTest / castShadow / triangles`；`modelManifest.js` 用 `import.meta.glob("…/models/*.glb", { query: "?url" })` 在构建期确定 URL（运行时没有任何 CDN / 网络请求），校验条目 schema 与文件存在性，非法条目视为"没有模型"退回配方；单测拒绝孤儿文件与缺文件的条目。
+- `PlantModel.jsx`：`hasPlantModel(id)` / `preloadPlantModels(ids)` / `<PlantModelCluster profile specimens color selectedIndex plan />` —— drei `useGLTF`（内置 meshopt 解码、不装 Draco），`modelParts.js` 按包围盒归一化（底面中心到原点、按 `fit` 缩成株高或冠幅 × 抖动）、按 `variants` 轮换节点、每个 (变体 × mesh part) 一个 `InstancedMesh`，`raycast` 置空、材质按组克隆染色。**只能放在局部 `<Suspense fallback={<RecipeCluster/>}>` 里**（`PlantBodies` 负责），模型加载完成后只剩模型，不叠影。
+- 离线脚本：`scripts/normalize-plant-model.mjs`（`@gltf-transform` 完整路径：dedup → prune → flatten → weld → 归一化 → simplify → meshopt；依赖缺席时 `--pack` 无依赖地把 .gltf + .bin + 贴图合成单个 .glb，`--base-color` 换底色、`--strip-maps` 去法线 / ARM 贴图）与 `scripts/bake-plant-texture.mjs`（漫反射 × AO + 独立 alpha → RGBA PNG，pngjs）。来源与许可登记在 `src/assets/plants/CREDITS.md`（目前只有 Poly Haven **fern_02**，CC0，`models/fern.glb` 957 KiB、4 个变体、`fit: "spread"`；`incoming/fern_02/` 的源文件是刻意入库的来源凭证，不进 bundle）。删掉清单条目即回退程序化配方，不用改代码。
+
+**5.6.5 统计与预算**
+
+`scene/plants/stats.js` 登记活着的实例化部件；dev 下 `window.__garden.stats()`（`sceneApi.js`，`SEAM:plant-stats`）返回 `{ instances, parts, textures: { count, bytes }, programs }`，`window.__garden.textureBudget()` 返回活贴图数 / 字节。预算（默认设计、环绕视角）：draw call ≤ 300（目标 ≤ 150，实测 112）、三角形 ≤ 400k（41k）、植物贴图 ≤ 64 MiB（8.3 MiB；46 种同场 43.7 MiB）、program < 20（17）。程序数只核环绕视角：`gl.info.programs` 是渲染器累计缓存，进平面模式后同一批材质再各编译一份无雾 / 无阴影变体（外加平面符号的 Line 材质，约 +10），plan 行只记录。
 
 规则冲突株（`hardWarnings.relatedSpecimenIds`）头顶渲染红色菱形标记。`PlantCluster` 为 `React.memo`，拖拽时只有被移动的植物组重渲染；幽灵 / 悬停只重渲染订阅了交互 store 的小组件。实时评估：state 变化 180ms 防抖调 `POST /api/evaluate`。
 
-地形（`Terrain.jsx`）按 草坪 → 台地 → 表面 → 床 → 禁植区 的顺序绘制，三种区域都支持矩形 / 圆形 / 多边形：轮廓统一变成 `THREE.Shape`（2D 点用 `(x, −z)`，group 绕 X 轴转 −90°），床是 `ExtrudeGeometry` 实心板（厚 0.09m），表面与禁植区是贴地的 `ShapeGeometry`；表面材质（`surfaceMaterials.js`）第一层纯色、第二层程序化可平铺的 CanvasTexture（按米制 UV 重复，按种类缓存，program 数不随表面数量增长）。多边形描边与吸附引导线用 drei `Line`（像素线宽），软渲染（SwiftShader 等）下退化成原生 `lineLoop`。
+地形（`Terrain.jsx`）按 草坪 → 台地 → 表面 → 床 → 禁植区 的顺序绘制，三种区域都支持矩形 / 圆形 / 多边形：轮廓统一变成 `THREE.Shape`（2D 点用 `(x, −z)`，group 绕 X 轴转 −90°），床是 `ExtrudeGeometry` 实心板（厚 0.09m），表面与禁植区是贴地的 `ShapeGeometry`；草坪顶 / 床板 / 台地面用 `ground.js` 的程序化材质（`receiveShadow`），表面材质（`surfaceMaterials.js`）第一层纯色、第二层程序化可平铺的 CanvasTexture（按米制 UV 重复，按种类缓存，program 数不随表面数量增长）。多边形描边与吸附引导线用 drei `Line`（像素线宽），软渲染（SwiftShader 等）下退化成原生 `lineLoop`。
 
 ### 5.7 视觉体系
 
@@ -265,16 +305,18 @@ SQLite 四张表，大字段 JSON 文本存储：`designs`（可变工作稿）�
 | 层 | 命令 | 说明 |
 |---|---|---|
 | Go 单测 | `go test ./...` | 各包 + 模板 CRUD / 渲染 / 上传 / 删除端点（`GOTOOLCHAIN=local`） |
-| 前端测试 | `npm test` | 33 个文件 / 343 用例：撤销内核与命令（history / commands / editorStore 含多边形 / useDesignEditor）、交互层纯函数与工具（pointerToGround / dragMath / handleMath / snapping / useDragTool / usePolygonDraw / paletteDrag / cursor / interactionStore）、场景组件（Terrain / PlanSymbols / TransformHandles / SnapGuides / DragDimensions / SceneToolbar）、相机与拟合（cameras / CameraRig）、浮层插入量与平面布局（useOverlayInsets / planLayout）、快捷键、Workbench 交互与撤销场景、几何（含多边形）、VersionReview、PlantingPack。测试模式下 Canvas 是桩（`.scene-test-canvas`），WebGL 行为靠 Playwright |
+| 前端测试 | `npm test` | 55 个文件 / 534 用例：撤销内核与命令（history / commands / editorStore 含多边形 / useDesignEditor）、交互层纯函数与工具（pointerToGround / dragMath / handleMath / snapping / useDragTool / usePolygonDraw / paletteDrag / cursor / interactionStore）、场景组件（Terrain / PlanSymbols / TransformHandles / SnapGuides / DragDimensions / SceneToolbar）、相机与拟合（cameras / CameraRig）、浮层插入量与平面布局（useOverlayInsets / planLayout）、快捷键、Workbench 交互与撤销场景、几何（含多边形）、VersionReview、PlantingPack；阶段 2C：植物（recipes 46 个 id 可解析 + 画笔键存在且跨组唯一 / parts 确定性 + 实例预算 + 卡包络高度与半径 / painters 记录型 ctx 确定性 + 每组画笔测试 / wind 片元阶段弯曲补丁 / foliage 缓存淘汰与 retain / InstancedCards / PlantBodies 树干 LRU / PlantModel 清单与归一化 / stats / useThrottledColor）、光照与地面（Environment / ToneExposure / ContactBlobs / ground）、脚本单测（normalize-plant-model / bake-plant-texture / local-test-scripts）。测试模式下 Canvas 是桩（`.scene-test-canvas`），WebGL 行为靠 Playwright |
 | 构建 | `npm run build` | vite 默认清空 `dist/`；若把验证产物放在 `dist/verify`，请用 `npm run build -- --no-emptyOutDir` |
 | 浏览器冒烟 | `npm run verify:scene`、`npm run verify:closed-loop` | 需先起 API + Vite；闭环含 mock 效果图生成、无模式植物编辑与布局另存 |
 | 平面模式验收 | `npm run verify:plan` | 正交相机、整园落在自由矩形内（矩形内不是纸底色 / 外是纸底色、常绿灌木有足迹）、左键拖空白是平移且选中不丢、滚轮缩放夹在 [fit×0.5, fit×6]、「适应花园」回到 fit、切回环绕后旋转恢复且切页签 / 收起左栏不改相机 |
 | 拖拽落点探测 | `npm run probe:drag` | `scripts/drag-accuracy-probe.mjs`：C / T1（跨台地高差）松手后指针下必须是同一对象，E（抓花头顶部平移 150px）+ 撤销回到初始签名，F / G（环绕 / 平面模式拖台地 30 步）落点单调、G 的 zoom 全程不变；`PROBE_OUT` 指定截图目录，不满足则非零退出 |
 | 平面编辑验收 | `npm run verify:plan-edit` | `scripts/verify-plan-editing.mjs`：平面标签可见且不拦截指针、「平面符号」开关；东边手柄 Alt 拖 1m → 宽 4.4 / 西边不动 / 一条历史，吸附开启时吸到平台西边 −1.125 → 宽 4.475 + 引导线；旋转 90° / Alt 自由角；移动吸网格 / 吸边引导线 / 尺寸标注 / Alt 不吸 |
 | 多边形验收 | `npm run verify:polygon` | `scripts/verify-polygon.mjs`：画小径（四点吸 0.1 网格 + 标签 + 选中卡「顶点 4 个」）、拖顶点 + ⌃Z 逐字复原、保存布局后山茶落在小径上触发「通行净空」硬警告（写 scratch DB） |
-| 截图自审 | `npm run verify:shots`、`npm run verify:shots-2a` | `scripts/stage1-shots.mjs` / `scripts/stage2a-shots.mjs`：环绕 / 平面 / 悬停 / attach / 幽灵 / 撤销重做 / 快捷键说明 / 停靠与浮动选中卡；阶段 2A 的符号与标签、手柄、吸附标注、绘制、表面卡、建造面板、工具条开关，输出到 `SHOTS_OUT`，人工查看（无叠影、入口 3 秒可见） |
+| 保真度验收（2C） | `npm run shots:fidelity` | `scripts/model-fidelity-shots.mjs`：默认设计 orbit / eye / plan + 经 API 建「保真度样例」（绣球 ×3 半阴床、薰衣草 ×6 挡土墙沿、鸡爪槭 ×1 西侧向阳床）的 eye / 逐物种特写 / plan，每机位读 `gl.info` 与 `window.__garden.stats()` 对照预算（≤ 300 calls、≤ 400k 三角形、≤ 64 MiB 贴图、< 20 程序，程序数只核环绕），`page.on("request")` 断言无 127.0.0.1 以外的请求；输出 `docs/plans/2026-09-04-stage2/model-fidelity/{after/*.png, contact-sheet.png, metrics.md/json}`（before 是阶段 1 截图）；样例设计结束时删除（`FIDELITY_KEEP=1` 保留） |
+| 物种画廊（2C） | `npm run shots:species` | `scripts/species-gallery.mjs`：经 API 建 36×30m 画廊模板 + 46 种各一株（目录 displayColor），逐种特写（株心前 2.2m、高 1.3m，按株高拉远）叠「id · 中文名」标签、全景、平面视角逐株采样足迹（株心 vs 同床土面），`textureBudget()` 核活贴图预算，pngjs 拼 6 列联络表 → `dist/verify/species/`（`SHOTS_OUT`）；画廊设计结束时删除（`SPECIES_GALLERY_KEEP=1` 保留）；人工复审：不看标签能认出物种、无叠影 |
+| 截图自审 | `npm run verify:shots`、`npm run verify:shots-2a`、`npm run verify:shots-2c` | `scripts/stage1-shots.mjs` / `scripts/stage2a-shots.mjs`：环绕 / 平面 / 悬停 / attach / 幽灵 / 撤销重做 / 快捷键说明 / 停靠与浮动选中卡；阶段 2A 的符号与标签、手柄、吸附标注、绘制、表面卡、建造面板、工具条开关，阶段 2C（`scripts/stage2c-shots.mjs`）的环绕 / 正面 / 平面 / 平面符号 + 绣球 / 薰衣草 / 鸡爪槭 / 既有李子树特写 + metrics.json，输出到 `SHOTS_OUT`，人工查看（无叠影、入口 3 秒可见） |
 
-Playwright 的抓手：`section.scene-panel` 上的 `data-scene-signature`（植物 / 结构 / 区域坐标签名；区域段末尾追加 `:shape:surface:points`，`surfaces` 作为第四段）、`data-view`、`data-dragging`、`data-camera`（相机快照 JSON），`.status-pill` 文案，`.scene-view-hint` 提示行，`.plan-label` / `.drag-dimension`，`document.body.style.cursor`，dev 模式下的 `window.__garden`（`groundHitFromClient` / `beginAttach` / `beginDraw` / `interactionStore`，含 `guides` / `draw`）。跑浏览器脚本时用独立数据库（`GARDEN_DB_PATH=<scratch>/garden-verify.db`），closed-loop 会写库。
+Playwright 的抓手：`section.scene-panel` 上的 `data-scene-signature`（植物 / 结构 / 区域坐标签名；区域段末尾追加 `:shape:surface:points`，`surfaces` 作为第四段）、`data-view`、`data-dragging`、`data-camera`（相机快照 JSON），`.status-pill` 文案，`.scene-view-hint` 提示行，`.plan-label` / `.drag-dimension`，`document.body.style.cursor`，dev 模式下的 `window.__garden`（`groundHitFromClient` / `beginAttach` / `beginDraw` / `interactionStore`，含 `guides` / `draw`；阶段 2C 加 `stats()` / `textureBudget()`）。跑浏览器脚本时用独立数据库（`GARDEN_DB_PATH=<scratch>/garden-verify.db`），closed-loop 会写库。
 
 一键启动：`./scripts/local-test-macos.sh` / Windows PowerShell 脚本。图像服务：启动后端前设置 `GEMINI_API_KEY` 或 `OPENAI_API_KEY`。
 
@@ -294,9 +336,13 @@ Playwright 的抓手：`section.scene-panel` 上的 `data-scene-signature`（植
 12. **换新机制必删旧机制**：拆分后不留死代码（`DragPlane`、`useDragSession`、重复的 `findItem` 已删）；`SEAM:*` 注释标出容器组件里的接缝，新功能优先在接缝处接线而不是改容器内部。
 13. **区域几何只有一套语义**：三个区域列表共用 `SpatialArea`；多边形 `points` 永远是相对锚点的偏移，归心只在前端 `normalizePolygonArea` 做，Go 只校验；点在多边形内的判定前后端同一算法（相同夹具单测）；场景签名的区域段只在末尾追加、`surfaces` 作为新段追加。
 14. **同一时刻只有一个活的工具**：拖拽会话（`interactionStore.drag`）、attach、多边形绘制（`interactionStore.draw`）互斥 —— 绘制中 `beginDrag / beginAttach` 返回 false，库按钮 / 拖入 / 模式切换先取消绘制；吸附只经 `snapper` 接缝进入 `useDragTool`，命令层不再重复吸附（顶点拖拽传 `snap:false`）。
+15. **植物只有一条渲染路径**（阶段 2C）：`recipe → parts → InstancedMesh`，新物种 / 自定义植物只加配方与画笔（`recipes/<组>.js` + `painters/<组>.js`，画笔键跨组唯一、签名固定、只用传入的 `random`），不加造型器；画笔与体型模板是纯函数（同 seed 同结果，parts.test / painters.test 锁定）；每株实例数受 `INSTANCE_BUDGET`、贴图受 `TEXTURE_LIMIT` / 64 MiB、program 受 `customProgramCacheKey`（风摆 / 地面各一个固定键）约束；换模型必删旧模型并截图复审（`shots:fidelity` / `shots:species`）；平面模式每株保留足迹卡（`plan.disc`）。
+16. **零资产、离线**：光照 / 环境 / 地面 / 植物贴图全部程序化生成，glTF 只收 CC0 / CC-BY 且随构建打包（`manifest.json` + `CREDITS.md` 登记，drei 内置 meshopt、不用 Draco / CDN HDR / 网络字体）；`shots:fidelity` 的 `page.on("request")` 断言把这条当验收项。
 
 ## 8. 已知局限
 
 真实图像 API 未实测（无 key）；效果图为氛围级而非逐株精确；自定义地形仅平地矩形台地；模板删除会让旧设计静默回退内置模板；渲染同步阻塞；`fixtures.js` 与后端默认状态双份维护；ID 时间戳（同一毫秒内连续添加结构会撞 id）；上传目录无清理；植物数据为策展估值。
 
-阶段 1 遗留（详见迭代报告「遗留」一节）：抓取点悬空在台地边缘外的植株拖拽会有几像素漂移；布局与设计仍是两套保存、无自动保存；同一物种只能有一组（2B）；plan 模式截图仍是平面视角。阶段 2A 已知局限（详见迭代报告）：标签去重叠按拟合缩放的固定米制尺寸估算，深度缩放后可能多错几行；多边形顶点按 0.01 存储，吸到 −1.125 这类候选边时落在 −1.12 / −1.13；现有乔木仍用叶卡树冠（2C 换程序化配方）；表面从库拖入 / 无画布时只放默认矩形，多边形只能画；模板校验只在 POST / PUT 模板时进行；三份轮廓构造器（`geometry.areaPoints` / `Terrain.areaOutline` / `planSymbols.areaOutlinePoints`）与两套取整 helper 尚未归并。
+阶段 1 遗留（详见迭代报告「遗留」一节）：抓取点悬空在台地边缘外的植株拖拽会有几像素漂移；布局与设计仍是两套保存、无自动保存；同一物种只能有一组（2B）；plan 模式截图仍是平面视角。阶段 2A 已知局限（详见迭代报告）：标签去重叠按拟合缩放的固定米制尺寸估算，深度缩放后可能多错几行；多边形顶点按 0.01 存储，吸到 −1.125 这类候选边时落在 −1.12 / −1.13；表面从库拖入 / 无画布时只放默认矩形，多边形只能画；模板校验只在 POST / PUT 模板时进行；三份轮廓构造器（`geometry.areaPoints` / `Terrain.areaOutline` / `planSymbols.areaOutlinePoints`）与两套取整 helper 尚未归并。
+
+阶段 2C 已知局限（详见迭代报告「遗留」）：AI 生成贴图（设计文档 03 §5 模块 D）没有 key 未做；glTF 只有观赏蕨一件（Quaternius CC0 枫树无直链未获取，`@gltf-transform` 未安装所以 fern.glb 只是无损重打包、未 meshopt 压缩，980 KB 按需加载），扫描件比画笔植物更"照片"；草坪在环绕视角偏淡（改 `ground.js` 底色会牵动验证脚本的像素采样，留待下一轮连同曝光一起调，旋钮都是导出常量）；大花葱球体因十字布局自遮挡偏暗、紫薇花序集中在冠顶、玉兰白花逆光发灰、桂花金色小花偏隐蔽；物种画廊平面足迹 44/46（松果菊、郁金香的小足迹在画廊缩放下低于 45 像素差阈值，默认设计的常绿足迹检查 5/7 照常通过）；`gl.info.programs` 累计到平面模式后 26–28（环绕 17）；花贴图按选色缓存，颜色很多的设计会让 40 张 LRU 周转；`LOD_FAR_M = 22m` 只对全景远角生效；既有乔木的造型体在带 handler 的结构 group 之下仍会被 r3f 射线求交（种植株不会）；地面贴图在平面模式也显示（材质共享，纸面 / 网格 / 足迹像素断言仍过）；台地侧面仍是平涂 `#d2c09c`；`probe:drag` 场景 E 在冷页面第一次拖拽偶发滞后（重跑即过）。

@@ -1,5 +1,13 @@
 // 共享表单字段：选中卡与建造面板共用。
 
+import { useThrottledColor } from "./hooks/useThrottledColor.js";
+
+// 取色器：拖动时按 useThrottledColor 节流提交（首拍立即、尾拍到期），输入框自身跟着草稿走
+export function ThrottledColorInput({ value, onCommit, ...rest }) {
+  const [draft, onChange] = useThrottledColor(value, onCommit);
+  return <input {...rest} type="color" value={draft} onChange={onChange} />;
+}
+
 export function NumberField({ label, value, step = 0.1, min, onChange }) {
   return (
     <label>

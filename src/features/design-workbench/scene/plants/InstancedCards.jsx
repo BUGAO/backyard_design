@@ -2,13 +2,18 @@
 // instanceMatrix / instanceColor / aBend 在 useLayoutEffect 里由 parts.js 给出的确定性实例列表填满；
 // castShadow + customDepthMaterial（同贴图 alpha 裁剪、同风摆）；frustumCulled=false（包围球按原点算，
 // 相机一平移整批会被误剔除）。不挂任何指针事件：r3f 只对带 handler 的对象做射线求交，命中仍走 SpecimenHitProxy。
-// LOD：相机离组心超过 LOD_FAR_M 时把 count 截到 lod.farCards 比例（实例按株轮流排布，截断后每株都还在）。
+// LOD：相机离组心超过 LOD_FAR_M 时把 count 截到 lod.farCards 比例（实例按株轮流排布，截断后每株都还在）；
+// 上次的 LOD 目标记在 ref 里，重填实例后立刻套用，拖拽时远处的组不会在满量与截断之间每 8 帧跳一次。
+// 材质生命周期：渲染期创建网格时 issueMaterial（淘汰贴图时视同活着），layout effect 里 retainMaterial 再
+// settleIssuedMaterials；卸载时 releaseMaterial（归零后可被淘汰）。
+// 已知：开发模式 React.StrictMode 会把 useMemo 回调调两次，多创建一份随即丢弃的 InstancedMesh（几何副本随 GC 回收，
+// 未上传 GPU）；生产构建没有这层开销。
 
 import { useFrame } from "@react-three/fiber";
 import { useEffect, useLayoutEffect, useMemo, useRef } from "react";
 import * as THREE from "three";
 
-import { releaseMaterial, retainMaterial } from "../../foliage.js";
+import { issueMaterial, releaseMaterial, retainMaterial, settleIssuedMaterials } from "../../foliage.js";
 import { LOD_FAR_M } from "./parts.js";
 import { registerPart } from "./stats.js";
 
@@ -100,13 +105,19 @@ export function InstancedCards({
   name = "instanced-part"
 }) {
   const capacity = instances.length;
-  const mesh = useMemo(() => createInstancedPart(geometry, material, capacity), [geometry, material, capacity]);
+  const mesh = useMemo(() => {
+    issueMaterial(material);
+    issueMaterial(depthMaterial);
+    return createInstancedPart(geometry, material, capacity);
+  }, [geometry, material, depthMaterial, capacity]);
   const fullCount = useRef(0);
+  const lodTarget = useRef(null);
   const frame = useRef(0);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     retainMaterial(material);
     retainMaterial(depthMaterial);
+    settleIssuedMaterials();
     return () => {
       releaseMaterial(material);
       releaseMaterial(depthMaterial);
@@ -133,17 +144,21 @@ export function InstancedCards({
 
   useLayoutEffect(() => {
     fullCount.current = fillInstances(mesh, instances, { selectedSpecimen });
+    // 重填后立刻套用上次的 LOD 目标（fillInstances 把 count 写回满量）
+    if (lodTarget.current != null) mesh.count = Math.min(fullCount.current, Math.max(1, Math.round(fullCount.current * lodTarget.current)));
   }, [mesh, instances, selectedSpecimen]);
 
   useFrame(({ camera }) => {
     frame.current += 1;
     if (frame.current % 8) return;
     const full = fullCount.current;
-    let target = full;
+    let ratio = null;
     if (lod && center && !camera.isOrthographicCamera && Number.isFinite(lod.farCards) && lod.farCards < 1) {
       const distance = Math.hypot(camera.position.x - center[0], camera.position.y - center[1], camera.position.z - center[2]);
-      if (distance > LOD_FAR_M) target = Math.max(1, Math.round(full * lod.farCards));
+      if (distance > LOD_FAR_M) ratio = lod.farCards;
     }
+    lodTarget.current = ratio;
+    const target = ratio == null ? full : Math.max(1, Math.round(full * ratio));
     if (mesh.count !== target) mesh.count = target;
   });
 

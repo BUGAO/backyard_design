@@ -90,9 +90,10 @@ export function paintBlade(ctx, size, { color, species, random }) {
       length,
       width,
       curve: t * (miscanthus ? 0.3 : 0.55) + (random() - 0.5) * 0.24,
-      color: shade(color, 0.84 + (1 - Math.abs(t)) * 0.2 + random() * 0.1),
+      // 叶色明暗上限 1.12（STYLE.md 第 3 节；2C 复审 V2：浅色选色下 1.14 + 叶尖提白把草丛漂成近白）
+      color: shade(color, Math.min(1.12, 0.84 + (1 - Math.abs(t)) * 0.2 + random() * 0.1)),
       rootColor: root,
-      tipTint: miscanthus ? 0.2 : 0.3,
+      tipTint: miscanthus ? 0.16 : 0.22,
       midrib: miscanthus ? 0.7 : 0.3,
       edge: 0.35
     });
@@ -417,10 +418,10 @@ export function paintAlliumSphere(ctx, size, { color, random }) {
   const r = size * 0.36;
   const scy = size * 0.42;
   drawStem(ctx, { x0: cx, y0: size, x1: cx, y1: scy + r * 0.6, width: size * 0.026, color: BULB_STEM });
-  // 球体底色
+  // 球体底色（2C 复审 V8：0.85→0.5 再叠径向压暗后整颗球发黑 → 0.95→0.7，径向高光 0.24 / 压暗 0.2）
   const body = ctx.createRadialGradient(cx - r * 0.3, scy - r * 0.3, r * 0.1, cx, scy, r);
-  body.addColorStop(0, shade(color, 0.85));
-  body.addColorStop(1, shade(color, 0.5));
+  body.addColorStop(0, shade(color, 1.05));
+  body.addColorStop(1, shade(color, 0.8));
   ctx.fillStyle = body;
   ctx.beginPath();
   ctx.arc(cx, scy, r * 0.94, 0, TAU);
@@ -446,7 +447,7 @@ export function paintAlliumSphere(ctx, size, { color, random }) {
     const x = cx + Math.cos(floret.a) * r * floret.d;
     const y = scy + Math.sin(floret.a) * r * floret.d;
     const light = clamp(1 - Math.hypot(Math.cos(floret.a) * floret.d + 0.3, Math.sin(floret.a) * floret.d + 0.35) / 1.6, 0, 1);
-    const tone = shade(color, 0.72 + light * 0.45 + random() * 0.08);
+    const tone = shade(color, 0.92 + light * 0.28 + random() * 0.08);
     if (floret.rim) {
       const radius = size * 0.018 * (0.85 + random() * 0.3);
       const spin = random() * Math.PI;
@@ -459,7 +460,7 @@ export function paintAlliumSphere(ctx, size, { color, random }) {
     }
     drawFloret(ctx, { x, y, radius: size * (0.03 - floret.d * 0.008) * (0.85 + random() * 0.3), color: tone, petals: 6, spin: random() * Math.PI, centerTint: 0.45, edge: 0.3 });
   }
-  bakeRadial(ctx, size, { cx: cx - r * 0.3, cy: scy - r * 0.35, radius: r * 1.32, highlight: 0.2, shadow: 0.38 });
+  bakeRadial(ctx, size, { cx: cx - r * 0.3, cy: scy - r * 0.35, radius: r * 1.32, highlight: 0.26, shadow: 0.14 });
 }
 
 // 一朵盛开的百合（正面略侧视）：六片披针形花被片向外反卷（瓣尖一弯浅色卷边、各有浅色中脉），
@@ -570,6 +571,10 @@ export function paintTrumpetRecurved(ctx, size, { color, random }) {
   for (const flower of flowers) drawLilyFlower(ctx, { ...flower, color, random });
   bakeShade(ctx, size, { bottom: 0.26, top: 0.14 });
 }
+
+// 512px 贴图：整丛草叶（卡边长 0.4–0.9 m）与细叶芒的银穗；其余默认 256px（见 foliage.js）
+paintBlade.textureSize = 512;
+paintSilverPlume.textureSize = 512;
 
 export const grassBulbPainters = {
   blade: paintBlade,

@@ -3,20 +3,29 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 
 import {
   CARD_ALPHA_TEST,
+  CARD_TEXTURE_SIZE,
+  DEFAULT_CARD_TEXTURE_SIZE,
   TEXTURE_BYTES,
+  TEXTURE_BYTE_BUDGET,
   TEXTURE_LIMIT,
   cacheSizes,
   getCardDepthMaterial,
   getCardMaterial,
   getCardTexture,
   getSolidMaterial,
+  issueMaterial,
+  issuedMaterialCount,
   luminanceOf,
   pruneTextures,
   releaseMaterial,
   resetFoliageCache,
   retainMaterial,
+  settleIssuedMaterials,
   shadeColor,
+  textureBudget,
+  textureBytesFor,
   textureKey,
+  textureSizeFor,
   textureStats
 } from "../../foliage.js";
 import { createRecordingContext } from "./painters/ctx.testkit.js";
@@ -126,6 +135,80 @@ describe("foliage.js：贴图 / 材质缓存", () => {
     expect(luminanceOf("zzz")).toBeCloseTo(luminanceOf("#888888"), 9);
   });
 
+  test("同一次渲染里装进网格的材质（issueMaterial）在 retain 之前不会被淘汰：一口气建 TEXTURE_LIMIT+6 张贴图，一张都不 dispose", () => {
+    withCanvas();
+    const disposed = new Set();
+    const materials = [];
+    for (let index = 1; index <= TEXTURE_LIMIT + 6; index += 1) {
+      const color = `#${index.toString(16).padStart(6, "0")}`;
+      const material = getCardMaterial("ovate", color, { wind: 0.02 });
+      const depth = getCardDepthMaterial("ovate", color, { wind: 0.02 });
+      material.addEventListener("dispose", () => disposed.add(material));
+      depth.addEventListener("dispose", () => disposed.add(depth));
+      // InstancedCards 的 useMemo：创建网格时登记
+      issueMaterial(material);
+      issueMaterial(depth);
+      materials.push([material, depth]);
+    }
+    expect(disposed.size).toBe(0);
+    expect(cacheSizes().textures).toBe(TEXTURE_LIMIT + 6);
+    expect(issuedMaterialCount()).toBe((TEXTURE_LIMIT + 6) * 2);
+    for (const [material, depth] of materials) {
+      expect(getCardMaterial("ovate", material.userData.textureKey.split(":")[1], { wind: 0.02 })).toBe(material);
+      expect(depth.map).toBe(material.map);
+    }
+    // layout effect：retain 后清掉待定集 → 活贴图仍不可淘汰，数量如实超出上限（stats 不少算）
+    for (const [material, depth] of materials) {
+      retainMaterial(material);
+      retainMaterial(depth);
+    }
+    settleIssuedMaterials();
+    expect(issuedMaterialCount()).toBe(0);
+    expect(pruneTextures()).toBe(0);
+    const budget = textureBudget();
+    expect(budget.liveCount).toBe(TEXTURE_LIMIT + 6);
+    expect(budget.overLimit).toBe(true);
+    expect(budget.count).toBe(TEXTURE_LIMIT + 6);
+    expect(budget.overBudget).toBe(budget.bytes > TEXTURE_BYTE_BUDGET);
+    expect(disposed.size).toBe(0);
+    // 释放到零：立刻淘汰到上限（换色拖拽的中间贴图不用等下一次新建贴图）
+    for (const [material, depth] of materials) {
+      releaseMaterial(material);
+      releaseMaterial(depth);
+    }
+    expect(cacheSizes().textures).toBeLessThanOrEqual(TEXTURE_LIMIT);
+    expect(disposed.size).toBeGreaterThan(0);
+    expect(textureBudget().liveCount).toBe(0);
+    // 未 retain 也未登记的贴图照常可淘汰
+    resetFoliageCache();
+    withCanvas();
+    for (let index = 1; index <= TEXTURE_LIMIT + 3; index += 1) getCardMaterial("ovate", `#${index.toString(16).padStart(6, "0")}`);
+    expect(cacheSizes().textures).toBe(TEXTURE_LIMIT);
+  });
+
+  test("贴图边长按画笔：默认 256px，标了 textureSize 的画笔 512px；字节数按边长计", () => {
+    expect(DEFAULT_CARD_TEXTURE_SIZE).toBe(256);
+    expect(CARD_TEXTURE_SIZE).toBe(512);
+    expect(textureBytesFor(512)).toBe(TEXTURE_BYTES);
+    expect(textureSizeFor("ovate")).toBe(DEFAULT_CARD_TEXTURE_SIZE);
+    expect(textureSizeFor("mophead")).toBe(CARD_TEXTURE_SIZE);
+    expect(textureSizeFor("blade")).toBe(CARD_TEXTURE_SIZE);
+    expect(textureSizeFor("canopy-top")).toBe(DEFAULT_CARD_TEXTURE_SIZE);
+    expect(textureSizeFor("no-such-painter")).toBe(DEFAULT_CARD_TEXTURE_SIZE);
+    for (const [key, painter] of Object.entries(PAINTERS)) {
+      if (painter.textureSize !== undefined) expect([256, 512], key).toContain(painter.textureSize);
+    }
+    withCanvas();
+    const small = getCardTexture("ovate", "#4f7344");
+    const large = getCardTexture("mophead", "#7fa8d6");
+    expect(small.image.width).toBe(256);
+    expect(large.image.width).toBe(512);
+    expect(textureStats()).toEqual({ count: 2, bytes: textureBytesFor(256) + textureBytesFor(512) });
+    // 512px 的画笔不超过 20 个键：46 种同场（叶 + 花 ≈ 80 张）也在 64 MiB 预算内
+    const large512 = Object.values(PAINTERS).filter((painter) => painter.textureSize === 512).length;
+    expect(large512).toBeLessThanOrEqual(20);
+  });
+
   test("resetFoliageCache 清空全部缓存", () => {
     withCanvas();
     getCardMaterial("ovate", "#4f7344");
@@ -133,5 +216,6 @@ describe("foliage.js：贴图 / 材质缓存", () => {
     getSolidMaterial("#5b3a26");
     resetFoliageCache();
     expect(cacheSizes()).toEqual({ textures: 0, materials: 0, depthMaterials: 0, solids: 0, live: 0 });
+    expect(issuedMaterialCount()).toBe(0);
   });
 });

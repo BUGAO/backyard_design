@@ -1,5 +1,6 @@
 import { useEffect } from "react";
 
+import { textureBudget } from "../foliage.js";
 import { plantStats } from "../scene/plants/stats.js";
 import { groundHitFromClient, rayFromClient } from "./cameraRay.js";
 import { interactionStore } from "./interactionStore.js";
@@ -19,7 +20,9 @@ export function useSceneApi({ sceneApiRef, dragTool, drawTool, bridgeRef, templa
       rayFromClient: (clientX, clientY) => rayFromClient(bridgeRef?.current, clientX, clientY),
       getCamera: () => bridgeRef?.current?.get?.()?.camera || null,
       // SEAM:plant-stats —— 植物渲染预算：{ instances, parts, textures: { count, bytes }, programs }
-      stats: () => plantStats(bridgeRef?.current?.get?.()?.gl)
+      stats: () => plantStats(bridgeRef?.current?.get?.()?.gl),
+      // 贴图预算：{ count, bytes, liveCount, liveBytes, limit, byteBudget, overLimit, overBudget }（活贴图永不被淘汰，数字如实）
+      textureBudget: () => textureBudget()
     };
     if (sceneApiRef) sceneApiRef.current = api;
     const debug = import.meta.env?.DEV && typeof window !== "undefined";

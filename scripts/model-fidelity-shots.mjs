@@ -114,6 +114,7 @@ export function metricsMarkdown({ views, checks, externalRequests, errors, notes
   }
   lines.push("", "## 预算核对（默认设计）", "");
   lines.push(`预算：draw calls ≤ ${budget.calls}（目标 ≤ ${budget.callsTarget}）、三角形 ≤ ${fmt(budget.triangles)}、贴图 ≤ ${budget.textureBytes / 1024 / 1024} MiB、程序 < ${budget.programs}。`, "");
+  lines.push("程序数只核环绕视角：gl.info.programs 是渲染器的累计缓存，进平面模式后同一批材质再各编译一份无雾 / 无阴影变体（外加平面符号的 Line 材质，约 +10），所以「plan」行的 programs 只作记录。46 种同场的贴图预算见 dist/verify/species/metrics.md（npm run shots:species）。", "");
   lines.push("| 检查 | 值 | 上限 | 结果 |", "|---|---:|---:|---|");
   for (const check of checks) lines.push(`| ${check.label} | ${fmt(check.value)} | ${fmt(check.limit)} | ${check.ok ? "PASS" : "FAIL"} |`);
   lines.push("", "## 离线断言", "");

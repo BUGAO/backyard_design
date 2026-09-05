@@ -8,11 +8,12 @@
 // 密度在 STYLE.md 第 4 节的灌木预算内：叶卡 70–130、花 5–18 朵 × 布局卡数、茎 5–8（茎数由体型模板决定）。
 
 export const shrubRecipes = {
-  // （集成复审：与木绣球等同组灌木对齐密度，110 → 120 张，枝条不再从叶隙里露出来）
+  // （集成复审：与木绣球等同组灌木对齐密度，110 → 120 张，枝条不再从叶隙里露出来；
+  //   2C 复审 V12：花球 minY -0.1，一部分花球落到冠层侧面，不全挤在顶盖上）
   hydrangea: {
     silhouette: "shrub-mound",
     leaf: { painter: "broad-serrate", color: "#4f7344", cards: 120, size: 0.25 },
-    bloom: { painter: "mophead", color: "selection", count: [6, 10], size: 0.2, placement: "surface", layout: "cross3" },
+    bloom: { painter: "mophead", color: "selection", count: [6, 10], size: 0.2, placement: "surface", layout: "cross3", minY: -0.1 },
     stem: { kind: "twiggy", color: "#6b5a3e" },
     colorTarget: "bloom",
     plan: { disc: true },
@@ -31,11 +32,13 @@ export const shrubRecipes = {
     wind: 0.02,
     lod: { farCards: 0.4 }
   },
-  // 灌木月季：直立枝条、羽状复叶、重瓣花朝外（facing2）
+  // 灌木月季：直立枝条、羽状复叶、重瓣花朝外
+  //（2C 复审 V5：90 × 0.2 的叶带太薄、枝条从叶带上方光秃地伸出、0.11 的 facing2 花对从眼高看只剩细条 →
+  //  叶 120 × 0.24，枝条上限压到株高 80%（shrub-upright），花 0.15 单张朝外（facing）、minY -0.1 铺满外壳侧面）
   rose: {
     silhouette: "shrub-upright",
-    leaf: { painter: "pinnate-glossy", color: "#3f6a3a", cards: 90, size: 0.2 },
-    bloom: { painter: "rose-layered", color: "selection", count: [8, 14], size: 0.11, placement: "surface", layout: "facing2" },
+    leaf: { painter: "pinnate-glossy", color: "#3f6a3a", cards: 120, size: 0.24 },
+    bloom: { painter: "rose-layered", color: "selection", count: [8, 14], size: 0.15, placement: "surface", layout: "facing", minY: -0.1 },
     stem: { kind: "canes", color: "#5d5a3a" },
     colorTarget: "bloom",
     plan: { disc: true },
@@ -43,9 +46,11 @@ export const shrubRecipes = {
     lod: { farCards: 0.5 }
   },
   // 常绿结构灌木：卵球形、密而小的革质叶，无花，选色染叶（默认深绿）
+  //（2C 复审 V4：130 × 0.2 的细枝卡散在整个椭球体内，从中间能看穿天空 → 卡 0.3、体型 shrub-ovoid 把卡推到外壳 75% 以外，
+  //  tiny-glossy 画笔加不透明的深色内叶团）
   evergreen: {
     silhouette: "shrub-ovoid",
-    leaf: { painter: "tiny-glossy", color: "#31543a", cards: 130, size: 0.2 },
+    leaf: { painter: "tiny-glossy", color: "#31543a", cards: 130, size: 0.3 },
     stem: { kind: "twiggy", color: "#4d3f2c" },
     colorTarget: "leaf",
     plan: { disc: true },
@@ -64,10 +69,11 @@ export const shrubRecipes = {
   },
   // 山茶：深绿革质叶 + 覆瓦状重瓣花（rose-layered 按物种画成山茶构图）
   // （集成复审：1.5 m 冠幅把卡放大 1.25 倍，叶 0.22 → 0.28 m 的大叶稀疏空心、0.1 的花只剩细条 → 叶 0.15 / 130 张，花 0.14 / 10–16 朵）
+  //（2C 复审 V6：facing2 的成对花卡在高圆顶上从眼高看是扁平的椭圆 → 单张朝外（facing）、0.19、minY 0 铺满整个外壳）
   camellia: {
     silhouette: "dome",
     leaf: { painter: "glossy-ovate", color: "#2f5233", cards: 130, size: 0.2 },
-    bloom: { painter: "rose-layered", color: "selection", count: [10, 16], size: 0.14, placement: "surface", layout: "facing2" },
+    bloom: { painter: "rose-layered", color: "selection", count: [10, 16], size: 0.19, placement: "surface", layout: "facing", minY: 0 },
     colorTarget: "bloom",
     plan: { disc: true },
     wind: 0.012,
@@ -85,10 +91,11 @@ export const shrubRecipes = {
   },
   // 栀子：深绿革质叶 + 白色蜡质重瓣花（rose-layered 按物种画成栀子构图，白花靠深描边分瓣）
   // （集成复审：90 张 0.17 m 卡的圆顶漏空、白花只剩细条 → 120 张，花 0.13 / 8–12 朵）
+  //（2C 复审 V6：同山茶，白花改单张朝外 0.18、minY 0）
   gardenia: {
     silhouette: "dome",
     leaf: { painter: "glossy-ovate", color: "#2e5a35", cards: 120, size: 0.24 },
-    bloom: { painter: "rose-layered", color: "selection", count: [8, 12], size: 0.13, placement: "surface", layout: "facing2" },
+    bloom: { painter: "rose-layered", color: "selection", count: [8, 12], size: 0.18, placement: "surface", layout: "facing", minY: 0 },
     colorTarget: "bloom",
     plan: { disc: true },
     wind: 0.012,

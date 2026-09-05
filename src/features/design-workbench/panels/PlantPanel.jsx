@@ -1,5 +1,6 @@
 import { useState } from "react";
 
+import { ThrottledColorInput } from "../fields.jsx";
 import { specimenFootprint } from "../geometry.js";
 import { paletteDragProps } from "../interaction/paletteDrag.js";
 import {
@@ -66,11 +67,10 @@ export function PlantEditor({ state, plants, plantsById, selection, onSelectPlan
               </label>
               <label className="count-inline">
                 <span>颜色</span>
-                <input
+                <ThrottledColorInput
                   aria-label={`${name}颜色`}
-                  type="color"
                   value={plantSelection.color}
-                  onChange={(event) => updatePlant(plantSelection.plantId, { color: event.target.value })}
+                  onCommit={(color) => updatePlant(plantSelection.plantId, { color })}
                 />
               </label>
               <button type="button" className="icon-button danger" aria-label={`移除${name}`} title={`移除${name}`} onClick={() => removePlant(plantSelection.plantId)}>

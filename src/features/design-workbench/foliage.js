@@ -1,10 +1,16 @@
 // 植被贴图 / 材质缓存与工厂。
 //
-// 画笔（scene/plants/painters）把叶簇 / 花序画进 512px 带透明通道的 CanvasTexture，贴在实例化的卡片几何上做
+// 画笔（scene/plants/painters）把叶簇 / 花序画进带透明通道的 CanvasTexture，贴在实例化的卡片几何上做
 // alpha 裁剪渲染；贴图按 (画笔 × 颜色 [× 物种]) 缓存，材质再按 (贴图 × 风摆 × 法线弯曲) 缓存，
 // 同物种无论多少株只产生一份 GPU 资源。阴影用的深度材质共用同一张贴图与同一份风摆偏移（阴影随叶片摆动）。
+// 贴图尺寸：默认 DEFAULT_CARD_TEXTURE_SIZE（256px，特写机位下一张 0.3 m 的卡只占约 150px，256 已是 1:1），
+// 画大卡 / 细构图的画笔标 painter.textureSize = CARD_TEXTURE_SIZE（512px）。46 种同场（物种画廊）时贴图总量
+// 才能落在 64 MiB 预算内（阶段 2C 复审 perf-2c-01）。
 // 贴图只在渲染路径里生成：没有 Canvas 2D（jsdom、受限环境）时材质退回纯色，模块加载不碰 document。
 // 缓存上限 TEXTURE_LIMIT：超出时淘汰最早创建且当前没有活着的实例化部件引用的贴图（retain / release 计数）。
+// 淘汰在插入新键之前做，且跳过"已装进 InstancedMesh 但尚未 retain"的材质（InstancedCards 在渲染期创建网格时
+// issueMaterial，layout effect 里 retain 后 settleIssuedMaterials 清掉待定集），否则一次挂 46 组时同一次渲染里
+// 后建的贴图会把前面已装进网格、还没 retain 的贴图淘汰掉再重传（阶段 2C 复审 correctness-2c-07）。
 
 import * as THREE from "three";
 
@@ -13,16 +19,23 @@ import { PAINTERS } from "./scene/plants/painters/index.js";
 import { applyWind } from "./scene/plants/wind.js";
 
 export const CARD_TEXTURE_SIZE = 512;
+export const DEFAULT_CARD_TEXTURE_SIZE = 256;
 export const CARD_ALPHA_TEST = 0.4;
 export const TEXTURE_LIMIT = 40;
+// 64 MiB：植物贴图字节预算（stats / 脚本核对）
+export const TEXTURE_BYTE_BUDGET = 64 * 1024 * 1024;
 // RGBA + 完整 mip 链 ≈ 4/3 倍
-export const TEXTURE_BYTES = Math.round(CARD_TEXTURE_SIZE * CARD_TEXTURE_SIZE * 4 * (4 / 3));
+export function textureBytesFor(size) {
+  return Math.round(size * size * 4 * (4 / 3));
+}
+export const TEXTURE_BYTES = textureBytesFor(CARD_TEXTURE_SIZE);
 
 const textureCache = new Map(); // textureKey → { texture, bytes }
 const materialCache = new Map(); // materialKey → material
 const depthMaterialCache = new Map();
 const solidMaterialCache = new Map();
 const liveMaterials = new Map(); // material → 引用计数
+const issuedMaterials = new Set(); // 已装进网格、尚未 retain 的材质（淘汰时视同活着）
 
 export function shadeColor(hex, factor) {
   const value = hex?.startsWith("#") ? hex.slice(1) : "4f7344";
@@ -66,8 +79,15 @@ export function textureKey(painterKey, color, species) {
   return `${painterKey}:${normalizeColor(color)}:${speciesKey}`;
 }
 
+// 画笔的贴图边长：painter.textureSize（512 = CARD_TEXTURE_SIZE）或默认 256
+export function textureSizeFor(painterKey) {
+  const painter = PAINTERS[painterKey];
+  const size = Number(painter?.textureSize);
+  return Number.isFinite(size) && size > 0 ? size : DEFAULT_CARD_TEXTURE_SIZE;
+}
+
 // 调用画笔把卡画进 ctx（渲染路径与测试共用）
-export function paintCard(ctx, painterKey, color, { species, size = CARD_TEXTURE_SIZE } = {}) {
+export function paintCard(ctx, painterKey, color, { species, size = textureSizeFor(painterKey) } = {}) {
   const painter = PAINTERS[painterKey] || PAINTERS.ovate;
   const normalized = normalizeColor(color);
   const seed = hashSeed(painterKey, normalized, species || "");
@@ -79,10 +99,13 @@ export function paintCard(ctx, painterKey, color, { species, size = CARD_TEXTURE
 export function getCardTexture(painterKey, color, { species } = {}) {
   const key = textureKey(painterKey, color, species);
   if (textureCache.has(key)) return textureCache.get(key).texture;
-  const target = createCanvas2D(CARD_TEXTURE_SIZE);
+  // 先给新贴图腾位置（淘汰只碰旧的、没有活引用 / 待定引用的键），再插入
+  pruneTextures(TEXTURE_LIMIT - 1);
+  const size = textureSizeFor(painterKey);
+  const target = createCanvas2D(size);
   let texture = null;
   if (target) {
-    paintCard(target.ctx, painterKey, color, { species });
+    paintCard(target.ctx, painterKey, color, { species, size });
     texture = new THREE.CanvasTexture(target.canvas);
     texture.colorSpace = THREE.SRGBColorSpace;
     texture.anisotropy = 4;
@@ -90,8 +113,7 @@ export function getCardTexture(painterKey, color, { species } = {}) {
     texture.wrapT = THREE.ClampToEdgeWrapping;
     texture.userData.key = key;
   }
-  textureCache.set(key, { texture, bytes: texture ? TEXTURE_BYTES : 0 });
-  pruneTextures();
+  textureCache.set(key, { texture, bytes: texture ? textureBytesFor(size) : 0 });
   return texture;
 }
 
@@ -136,6 +158,21 @@ export function getCardDepthMaterial(painterKey, color, { species, wind = 0 } = 
   return material;
 }
 
+// 渲染期把材质装进网格时登记：retain 之前视同活着（同一次渲染里后建的贴图不会把它淘汰掉）
+export function issueMaterial(material) {
+  if (material) issuedMaterials.add(material);
+  return material;
+}
+
+// InstancedCards 在 layout effect 里 retain 之后调用：这次提交装进网格的材质都已登记，待定集清空
+export function settleIssuedMaterials() {
+  issuedMaterials.clear();
+}
+
+export function issuedMaterialCount() {
+  return issuedMaterials.size;
+}
+
 // 纯色实心材质（树干 / 茎 / 花架），按颜色 × 粗糙度缓存
 export function getSolidMaterial(color, { roughness = 0.9 } = {}) {
   const key = `${normalizeColor(color)}:${roughness}`;
@@ -151,11 +188,16 @@ export function retainMaterial(material) {
   liveMaterials.set(material, (liveMaterials.get(material) || 0) + 1);
 }
 
+// 引用归零时立刻按上限淘汰一轮：换色拖拽留下的中间贴图不用等下一次新建贴图才回收
 export function releaseMaterial(material) {
   if (!material) return;
   const count = (liveMaterials.get(material) || 0) - 1;
-  if (count <= 0) liveMaterials.delete(material);
-  else liveMaterials.set(material, count);
+  if (count <= 0) {
+    liveMaterials.delete(material);
+    pruneTextures();
+  } else {
+    liveMaterials.set(material, count);
+  }
 }
 
 function materialsUsing(tKey) {
@@ -165,14 +207,14 @@ function materialsUsing(tKey) {
   return found;
 }
 
-// 超出上限时按创建顺序淘汰没有活引用的贴图（连同用它的材质）
+// 超出上限时按创建顺序淘汰没有活引用（也没有待定引用）的贴图（连同用它的材质）
 export function pruneTextures(limit = TEXTURE_LIMIT) {
   if (textureCache.size <= limit) return 0;
   let removed = 0;
   for (const [tKey, entry] of textureCache) {
     if (textureCache.size <= limit) break;
     const users = materialsUsing(tKey);
-    if (users.some(([, , material]) => liveMaterials.has(material))) continue;
+    if (users.some(([, , material]) => liveMaterials.has(material) || issuedMaterials.has(material))) continue;
     for (const [cache, key, material] of users) {
       material.dispose();
       cache.delete(key);
@@ -195,6 +237,23 @@ export function textureStats() {
   return { count, bytes };
 }
 
+// 预算视角：活着的贴图（有 retain 的材质在用）数 / 字节，以及是否超出数量上限或 64 MiB 字节预算。
+// 淘汰永远不碰活贴图，所以 count 超上限就是"真的在用这么多"，stats 会如实报告而不是少算。
+export function textureBudget() {
+  let liveCount = 0;
+  let liveBytes = 0;
+  const liveKeys = new Set();
+  for (const material of liveMaterials.keys()) if (material.userData?.textureKey) liveKeys.add(material.userData.textureKey);
+  for (const key of liveKeys) {
+    const entry = textureCache.get(key);
+    if (!entry?.texture) continue;
+    liveCount += 1;
+    liveBytes += entry.bytes;
+  }
+  const { count, bytes } = textureStats();
+  return { count, bytes, liveCount, liveBytes, limit: TEXTURE_LIMIT, byteBudget: TEXTURE_BYTE_BUDGET, overLimit: liveCount > TEXTURE_LIMIT, overBudget: bytes > TEXTURE_BYTE_BUDGET };
+}
+
 export function cacheSizes() {
   return { textures: textureCache.size, materials: materialCache.size, depthMaterials: depthMaterialCache.size, solids: solidMaterialCache.size, live: liveMaterials.size };
 }
@@ -210,4 +269,5 @@ export function resetFoliageCache() {
   depthMaterialCache.clear();
   solidMaterialCache.clear();
   liveMaterials.clear();
+  issuedMaterials.clear();
 }

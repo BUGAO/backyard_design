@@ -8,9 +8,10 @@
 `recipe → parts → 每个部件一个 InstancedMesh（按物种组）`
 
 - `recipes/<组>.js`：物种配方（体型模板 × 叶画笔 × 花画笔 × 颜色 × 密度）。
-- `painters/<组>.js`：512px 画笔，画进带 alpha 的 canvas；`painters/common.js` 是公共工具。
+- `painters/<组>.js`：画笔按传入的 `size`（默认 256px，大卡画笔 512px）画进带 alpha 的 canvas；`painters/common.js` 是公共工具。
 - `parts.js`：体型模板（SILHOUETTES）把配方变成实例列表；纯函数、确定性。
-- `foliage.js`：贴图 / 材质缓存；`InstancedCards.jsx`：一个部件一个 InstancedMesh；`wind.js`：风摆 + 法线弯曲。
+- `foliage.js`：贴图 / 材质缓存；`InstancedCards.jsx`：一个部件一个 InstancedMesh；`wind.js`：风摆 + 法线弯曲
+  （弯曲在片元阶段、双面材质的 faceDirection 翻转之后做，正反面同向朝外——别搬回顶点阶段，背面卡会发黑）。
 - `PlantBodies.jsx`：`<PlantBodies profile specimens color selectedIndex foliageVisible plan />`，一个组渲染一次。
 
 B1–B4 只改自己的 `recipes/<组>.js` 与 `painters/<组>.js`；需要新的体型模板或布局请在报告里提出，不要私自改 `parts.js`。
@@ -21,7 +22,7 @@ B1–B4 只改自己的 `recipes/<组>.js` 与 `painters/<组>.js`；需要新�
 
 - 只碰 `ctx`：不读 `document` / `window` / `Math.random`；随机数全部来自 `random`（`createRandom(seed)`），
   同样的输入必须画出同样的像素（painters.test 用记录型 ctx 锁定确定性）。
-- 画满 512px 的正方形卡；卡在场景里等比缩放成 `size` 米的正方形，**不要假设会被拉伸**。
+- 画满 `size` px 的正方形卡（默认 256、标了 `textureSize` 的画笔 512）；卡在场景里等比缩放成配方 `size` 米的正方形，**不要假设会被拉伸**。
   叶簇卡把叶子画到边缘附近（留 ≤ 6% 边距），花穗卡把穗画在中央竖条上（周围是透明，alpha 裁剪不显示）。
 - 锚点：`anchor: "base"` 的卡以底边中点为基点（叶片 / 花穗从基点长出），画时把根部放在画布底部中央；
   `anchor: "center"`（默认）以卡心为原点，构图居中。
@@ -32,6 +33,9 @@ B1–B4 只改自己的 `recipes/<组>.js` 与 `painters/<组>.js`；需要新�
 - 花：`drawPetal` / `drawFloret`；花心用互补或更亮的颜色；重瓣用由外向内三圈收拢；穗状用由下而上收窄的轮生小花。
 - 一张卡是"一簇"不是"一片"：叶簇 3–9 片、花团 20–70 朵、草叶 15–30 根。远看密度靠实例数量，近看层次靠卡内数量。
 - `painter.bySpecies = true` 时贴图按物种分别缓存（例如同一 `cone-daisy` 画笔按物种换花心色），否则同画笔同色只有一张贴图。
+- 贴图边长默认 256px（特写机位下一张 0.3 m 的卡只占约 150px，256 已够 1:1）；只有画大卡（草叶丛 / 剑叶 / 掌状叶 / 大杯花）或细构图
+  （绣球花球、重瓣花）的画笔标 `painter.textureSize = 512`，且 512 的画笔总数 ≤ 20——46 种同场时贴图总量才落在 64 MiB 预算内。
+  画笔按传入的 `size` 作画，不要写死像素数。
 
 ## 3. 颜色规则
 

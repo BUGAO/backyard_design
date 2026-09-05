@@ -2,9 +2,12 @@
 // 一个物种组渲染一次：配方（recipes）→ 部件实例（parts.groupParts）→ 每个部件一个 InstancedMesh（InstancedCards）。
 //   - specimens = [{ id, x, y, z }]：y 是植株所站表面的高度（Planting 用 surfaceYAt 算好传入）；
 //   - color：组的选色，只染配方 colorTarget 指向的部件（花或叶），其余部件用配方颜色；
-//   - selectedIndex：选中株整体提亮；foliageVisible=false 只隐藏叶 / 花 / 足迹卡，树干与茎照常（平面符号模式）；
-//   - plan：正交平面模式，不投阴影（灯光本来也不投），足迹卡只在这里显示——环绕视角下它是一张穿过冠层的水平深色卡
-//     （树冠中段一条黑带，阶段 2C 第 4 步截图复审发现），所以非平面模式一律隐藏。
+//   - selectedIndex：选中株整体提亮（配方集群与 glTF 集群都提亮）；
+//   - foliageVisible=false 只隐藏叶 / 花 / 足迹卡，树干与茎照常——这只对直接渲染 PlantBodies 的场地既有乔木
+//     （Structures.ExistingTree）生效；种植组的 Planting 把整个 PlantBodies 包在 visible={foliageVisible} 的 group 里，
+//     平面符号模式下种植株整株隐藏（只剩平面符号），这是刻意的；
+//   - plan：正交平面模式，不投阴影（灯光本来也不投），足迹卡只在这里创建 / 显示——环绕视角下它是一张穿过冠层的
+//     水平深色卡（树冠中段一条黑带，阶段 2C 第 4 步截图复审发现），非平面模式连 canopy-top 贴图也不烘焙。
 // 有 glTF 资产（PlantModel.hasPlantModel，清单 src/assets/plants/manifest.json）时在局部 Suspense 里渲染
 // PlantModelCluster，配方集群做 fallback（模型加载完成后只剩模型，不叠影）。
 // 造型体不挂任何指针事件；命中 / 拖拽仍由 Planting 的 SpecimenHitProxy 负责。
@@ -22,13 +25,31 @@ const FOLIAGE_PARTS = new Set(["leaf", "bloom", "disc"]);
 // 花卡用三段弯曲几何（花瓣立体感），叶 / 足迹卡用平面
 const CURVED_PARTS = new Set(["bloom"]);
 
+// 树干几何按 (物种 × 尺寸) 键缓存：同组各株共用，拖拽每帧重算实例时不重建几何。
+// 有界 LRU（结构缩放 / 自定义植物改尺寸每档都会烘一份新几何），超出时释放最久未用的那份。
+export const TRUNK_GEOMETRY_LIMIT = 32;
 const trunkGeometries = new Map();
 
-// 树干几何按 (物种 × 尺寸) 键缓存：同组各株共用，拖拽每帧重算实例时不重建几何
 export function trunkGeometryFor(part) {
   const key = String(part.key);
-  if (!trunkGeometries.has(key)) trunkGeometries.set(key, buildTrunkGeometry(part.segments));
-  return trunkGeometries.get(key);
+  const cached = trunkGeometries.get(key);
+  if (cached) {
+    trunkGeometries.delete(key);
+    trunkGeometries.set(key, cached);
+    return cached;
+  }
+  const geometry = buildTrunkGeometry(part.segments);
+  trunkGeometries.set(key, geometry);
+  while (trunkGeometries.size > TRUNK_GEOMETRY_LIMIT) {
+    const [oldestKey, oldest] = trunkGeometries.entries().next().value;
+    trunkGeometries.delete(oldestKey);
+    oldest.dispose();
+  }
+  return geometry;
+}
+
+export function trunkGeometryCacheSize() {
+  return trunkGeometries.size;
 }
 
 export function PlantBodies({ profile, specimens, color, selectedIndex = null, foliageVisible = true, plan = false }) {
@@ -39,7 +60,7 @@ export function PlantBodies({ profile, specimens, color, selectedIndex = null, f
   if (hasPlantModel(profile?.id)) {
     return (
       <Suspense fallback={cluster}>
-        <PlantModelCluster profile={profile} specimens={specimens} color={color} plan={plan} />
+        <PlantModelCluster profile={profile} specimens={specimens} color={color} selectedIndex={selectedIndex} plan={plan} />
       </Suspense>
     );
   }
@@ -70,6 +91,8 @@ export function RecipeCluster({ profile, specimens, color, selectedIndex = null,
 }
 
 function PartMesh({ part, recipe, color, species, selectedIndex, visible, plan, center }) {
+  // 足迹卡只在平面模式存在：环绕视角不创建网格、不烘焙 canopy-top 贴图
+  if (part.name === "disc" && !plan) return null;
   const style = resolvePartStyle(recipe, part.name, color);
   if (!style) return null;
   let geometry;

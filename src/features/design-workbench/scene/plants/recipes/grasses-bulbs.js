@@ -10,7 +10,8 @@
 // 这样选深红得到紫叶狼尾草、选绿得到夏季观赏草，穗始终是米粉 / 银白。
 // 密度按 STYLE.md 第 4 节：观赏草 叶 24–36 / 穗 5–10 / 秆 5–10（上限 160）；球根 叶 5–9 / 花 1–4 / 茎 1–3（上限 90）。
 // 花与茎的数量区间写成一致，让每根花茎顶上都有花。
-// 卡边长以目录成株尺寸为准：bulb-stem 体型按 高度 ÷ 0.4 放大（大花葱、百合 ×2），所以它们的 size 按放大后的实物尺寸倒推。
+// 卡边长以目录成株尺寸为准：bulb-stem 体型按 高度 ÷ 0.4 放大（上限 1.5 倍；2C 复审 V10：×2 让大花葱 / 百合的叶伸到
+// 冠幅 2.3–2.9 倍之外），所以它们的 size 按放大后的实物尺寸倒推，叶卡 0.16 左右。
 
 const CULM = "#a89a6a"; // 草秆（STYLE.md 色表）
 const BULB_STEM = "#6f9a62";
@@ -38,10 +39,10 @@ export const grassBulbRecipes = {
     wind: 0.05,
     lod: { farCards: 0.5 }
   },
-  // 金边苔草：0.4 m 常绿低矮叶丛，无花无秆
+  // 金边苔草：0.4 m 常绿低矮叶丛，无花无秆（2C 复审：0.34 的叶卡拱到冠幅两倍之外 → 0.26）
   carex: {
     silhouette: "fountain-low",
-    leaf: { painter: "fine-blade", color: "#c9b458", cards: 30, size: 0.34, anchor: "base" },
+    leaf: { painter: "fine-blade", color: "#c9b458", cards: 30, size: 0.26, anchor: "base" },
     colorTarget: "leaf",
     plan: { disc: true },
     wind: 0.03,
@@ -50,7 +51,7 @@ export const grassBulbRecipes = {
   // 郁金香：几片宽剑叶托着 2–3 根花梗，梗顶一只杯
   tulip: {
     silhouette: "bulb-stem",
-    leaf: { painter: "sword", color: "#6f9a62", cards: 5, size: 0.22, anchor: "base" },
+    leaf: { painter: "sword", color: "#6f9a62", cards: 5, size: 0.17, anchor: "base" },
     bloom: { painter: "cup-tulip", color: "selection", count: [2, 3], size: 0.11, placement: "tips", layout: "cross", anchor: "base" },
     stem: { kind: "stems", color: BULB_STEM, count: [2, 3], radius: 0.005 },
     colorTarget: "bloom",
@@ -61,7 +62,7 @@ export const grassBulbRecipes = {
   // 洋水仙：线形叶丛，2–3 朵花朝外上方（facing 卡）
   narcissus: {
     silhouette: "bulb-stem",
-    leaf: { painter: "linear", color: "#6f9a62", cards: 7, size: 0.22, anchor: "base" },
+    leaf: { painter: "linear", color: "#6f9a62", cards: 7, size: 0.18, anchor: "base" },
     bloom: { painter: "narcissus-corona", color: "selection", count: [2, 3], size: 0.09, placement: "tips", layout: "facing" },
     stem: { kind: "stems", color: BULB_STEM, count: [2, 3], radius: 0.004 },
     colorTarget: "bloom",
@@ -69,21 +70,21 @@ export const grassBulbRecipes = {
     wind: 0.02,
     lod: { farCards: 0.7 }
   },
-  // 大花葱：带状基生叶（×2 后约 0.45 m），1–2 根粗梗顶着 0.13 m 的紫球
+  // 大花葱：带状基生叶（×1.5 后约 0.25 m），1–2 根粗梗顶着 0.14 m 的紫球
   allium: {
     silhouette: "bulb-stem",
-    leaf: { painter: "strap", color: "#6f9a62", cards: 5, size: 0.22, anchor: "base" },
-    bloom: { painter: "allium-sphere", color: "selection", count: [1, 2], size: 0.09, placement: "tips", layout: "cross", anchor: "base" },
+    leaf: { painter: "strap", color: "#6f9a62", cards: 5, size: 0.16, anchor: "base" },
+    bloom: { painter: "allium-sphere", color: "selection", count: [1, 2], size: 0.1, placement: "tips", layout: "cross", anchor: "base" },
     stem: { kind: "stems", color: "#7fa06a", count: [1, 2], radius: 0.006, height: [0.75, 0.85] },
     colorTarget: "bloom",
     plan: { disc: true },
     wind: 0.025,
     lod: { farCards: 0.7 }
   },
-  // 百合：披针叶丛（×2 后约 0.4 m），2–3 根花茎，茎顶一簇反卷喇叭花（facing2 两张卡）
+  // 百合：披针叶丛（×1.5 后约 0.25 m），2–3 根花茎，茎顶一簇反卷喇叭花（facing2 两张卡）
   lily: {
     silhouette: "bulb-stem",
-    leaf: { painter: "lanceolate", color: "#4f7a45", cards: 9, size: 0.2, anchor: "base" },
+    leaf: { painter: "lanceolate", color: "#4f7a45", cards: 9, size: 0.16, anchor: "base" },
     bloom: { painter: "trumpet-recurved", color: "selection", count: [2, 3], size: 0.13, placement: "tips", layout: "facing2" },
     stem: { kind: "stems", color: "#5f7a45", count: [2, 3], radius: 0.006, height: [0.72, 0.88] },
     colorTarget: "bloom",

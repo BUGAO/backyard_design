@@ -100,14 +100,15 @@ export function targetExtent(entry, profile) {
   return Math.max(profile?.matureHeightM || entry?.heightM || 0.5, 0.15);
 }
 
-// 单株摆放：位置来自 specimen（y 缺省为 0，Planting 传入 surfaceYAt 的结果）、偏转与缩放按序号确定。
-export function instancePlacement(specimen, index, entry, profile) {
+// 单株摆放：位置来自 specimen（y 缺省为 0，Planting 传入 surfaceYAt 的结果）、偏转与缩放按序号确定；
+// selectedIndex 指向的那株明暗乘 selectedShade（与配方集群的选中提亮一致）。
+export function instancePlacement(specimen, index, entry, profile, { selectedIndex = null, selectedShade = 1 } = {}) {
   const scale = targetExtent(entry, profile) * specimenJitter(index);
   return {
     position: [specimen?.x || 0, specimen?.y || 0, specimen?.z || 0],
     yaw: specimenYaw(index),
     scale,
-    shade: specimenShade(index)
+    shade: specimenShade(index) * (selectedIndex != null && index === selectedIndex ? selectedShade : 1)
   };
 }
 

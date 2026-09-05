@@ -29,12 +29,13 @@ export const treeClimberGroundcoverRecipes = {
     wind: 0.028,
     lod: { farCards: 0.4 }
   },
-  // 紫薇：花瓶形树冠、光滑浅褐树皮；圆锥花序顶生在冠层上部（minY 0.35），底锚站在冠面上
-  //（集成复审：3.5 m 的树上 0.23 m 的花序几乎看不见 → 0.3 / 14–20 支、anchor base）
+  // 紫薇：花瓶形树冠、光滑浅褐树皮；圆锥花序顶生在冠层上层的外壳上，底锚站在冠面上
+  //（集成复审：3.5 m 的树上 0.23 m 的花序几乎看不见 → 0.3 / 14–20 支、anchor base；
+  //  2C 复审 V7：minY 0.35 让花序全挤在冠顶 16% 的高度带、特写里只在画框上沿露一点粉 → minY -0.2 落到上层冠的侧面）
   "crape-myrtle": {
     silhouette: "tree-vase",
     leaf: { painter: "ovate", color: "#4f7a45", cards: 240, size: 0.3 },
-    bloom: { painter: "panicle", color: "selection", count: [14, 20], size: 0.3, placement: "surface", layout: "cross", anchor: "base", minY: 0.35 },
+    bloom: { painter: "panicle", color: "selection", count: [18, 24], size: 0.34, placement: "surface", layout: "cross", anchor: "base", minY: -0.2 },
     stem: { kind: "trunk", color: "#a58a6d" },
     colorTarget: "bloom",
     plan: { disc: true },
@@ -66,11 +67,11 @@ export const treeClimberGroundcoverRecipes = {
     wind: 0.025,
     lod: { farCards: 0.5 }
   },
-  // 藤本月季：羽状光泽叶 + 重瓣花（两张成角卡）
+  // 藤本月季：羽状光泽叶 + 重瓣花（单张朝外；2C 复审 V9：0.11 的成对卡在 2 m 花架上只剩几道粉色细条 → 0.16 朝外）
   "climbing-rose": {
     silhouette: "obelisk",
     leaf: { painter: "pinnate-glossy", color: "#3f6a3a", cards: 110, size: 0.2 },
-    bloom: { painter: "rose-layered", color: "selection", count: [10, 18], size: 0.11, placement: "surface", layout: "facing2" },
+    bloom: { painter: "rose-layered", color: "selection", count: [10, 18], size: 0.16, placement: "surface", layout: "facing" },
     stem: { kind: "frame", color: "#8a6f4d" },
     colorTarget: "bloom",
     plan: { disc: true },

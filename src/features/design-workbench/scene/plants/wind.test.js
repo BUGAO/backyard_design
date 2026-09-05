@@ -8,7 +8,7 @@ function standardShader() {
   return {
     uniforms: {},
     vertexShader: "#include <common>\nvoid main() {\n#include <begin_vertex>\n#include <defaultnormal_vertex>\n#include <project_vertex>\n}",
-    fragmentShader: "void main() {}"
+    fragmentShader: "#include <common>\nvoid main() {\n#include <normal_fragment_begin>\n#include <lights_fragment_begin>\n}"
   };
 }
 
@@ -43,10 +43,31 @@ describe("wind.js：风摆与法线弯曲的材质补丁", () => {
     expect(shader.vertexShader).toContain("attribute vec3 aBend;");
     expect(shader.vertexShader).toContain("transformed.x +=");
     expect(shader.vertexShader).toContain("transformed.z +=");
-    expect(shader.vertexShader).toContain("transformedNormal = normalize(mix(");
+    expect(shader.vertexShader).toContain("vBend = normalize((modelViewMatrix * vec4(aBend, 0.0)).xyz)");
     // 注入点都保留在原 include 之后
     expect(shader.vertexShader.indexOf("#include <begin_vertex>")).toBeLessThan(shader.vertexShader.indexOf("transformed.x +="));
-    expect(shader.vertexShader.indexOf("#include <defaultnormal_vertex>")).toBeLessThan(shader.vertexShader.indexOf("transformedNormal = normalize(mix("));
+    expect(shader.vertexShader.indexOf("#include <begin_vertex>")).toBeLessThan(shader.vertexShader.indexOf("vBend = "));
+    expect(shader.vertexShader).toContain("#include <defaultnormal_vertex>");
+  });
+
+  test("法线弯曲在片元阶段、faceDirection 翻转之后做：顶点阶段不碰 transformedNormal，双面卡正反面同向朝外", () => {
+    const material = applyWind(new THREE.MeshStandardMaterial(), 0.02, { bend: 0.65 });
+    const shader = standardShader();
+    material.onBeforeCompile(shader);
+    // 顶点阶段只传 varying，不再把 transformedNormal 弯向 aBend（否则背面被 normal_fragment_begin 翻成朝内、发黑）
+    expect(shader.vertexShader).not.toContain("transformedNormal = normalize(mix(");
+    expect(shader.vertexShader).toContain("varying vec3 vBend;");
+    // 片元阶段：uBend / vBend 声明在 common 之后，弯曲注入在 normal_fragment_begin（含 normal *= faceDirection）之后
+    expect(shader.fragmentShader).toContain("uniform float uBend;");
+    expect(shader.fragmentShader).toContain("varying vec3 vBend;");
+    expect(shader.fragmentShader).toContain("normal = normalize(mix(normal, normalize(vBend), uBend));");
+    expect(shader.fragmentShader).toContain("nonPerturbedNormal = normal;");
+    const begin = shader.fragmentShader.indexOf("#include <normal_fragment_begin>");
+    const bend = shader.fragmentShader.indexOf("normal = normalize(mix(normal, normalize(vBend), uBend));");
+    expect(begin).toBeGreaterThanOrEqual(0);
+    expect(bend).toBeGreaterThan(begin);
+    expect(bend).toBeLessThan(shader.fragmentShader.indexOf("#include <lights_fragment_begin>"));
+    expect(shader.fragmentShader.indexOf("#include <common>")).toBeLessThan(shader.fragmentShader.indexOf("uniform float uBend;"));
   });
 
   test("深度材质没有 defaultnormal_vertex：只注入风摆，不报错", () => {
@@ -55,6 +76,7 @@ describe("wind.js：风摆与法线弯曲的材质补丁", () => {
     expect(() => material.onBeforeCompile(shader)).not.toThrow();
     expect(shader.vertexShader).toContain("transformed.x +=");
     expect(shader.vertexShader).not.toContain("transformedNormal");
+    expect(shader.fragmentShader).not.toContain("vBend");
     expect(shader.uniforms.uTime).toBe(windUniforms.uTime);
   });
 

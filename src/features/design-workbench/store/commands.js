@@ -64,7 +64,7 @@ export function defaultColorFor(profile) {
     tree: "#b34f5c",
     shrub: "#e8b9c8",
     perennial: "#8f7bb7",
-    grass: "#c5a36b",
+    grass: "#8fa35c",
     bulb: "#e3a23c",
     climber: "#d96f85",
     groundcover: "#6f9c61"

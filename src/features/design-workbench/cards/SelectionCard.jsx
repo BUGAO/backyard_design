@@ -1,6 +1,6 @@
 import { PenTool, Trash2 } from "lucide-react";
 
-import { HeightField, NumberField } from "../fields.jsx";
+import { HeightField, NumberField, ThrottledColorInput } from "../fields.jsx";
 import { MIN_POLYGON_POINTS, areaPoints, findTemplateItem, isPolygon, plantCenter, polygonArea, resolveSpecimenPositions, roundTo } from "../geometry.js";
 import {
   LIGHT_OPTIONS,
@@ -174,11 +174,10 @@ function PlantCard({ plant, profile, template, specimenIndex, onSelect, movePlan
         </label>
         <label>
           <span>颜色</span>
-          <input
+          <ThrottledColorInput
             aria-label={`选中${name}颜色`}
-            type="color"
             value={plant.color}
-            onChange={(event) => updatePlant(plant.plantId, { color: event.target.value })}
+            onCommit={(color) => updatePlant(plant.plantId, { color })}
           />
         </label>
         <button type="button" className="icon-button danger" aria-label={`移除选中${name}`} onClick={() => removePlant(plant.plantId)}>

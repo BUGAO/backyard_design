@@ -232,7 +232,8 @@ export function bloomCluster({
 function emitBloom(out, { random, position, normal, size, layout, anchor, shade }) {
   const tone = () => between(random, shade[0], shade[1]);
   const horizontal = normalize([normal[0], 0, normal[2]].every((v) => Math.abs(v) < 1e-6) ? [1, 0, 0] : [normal[0], 0, normal[2]]);
-  const outwardUp = mixDir(horizontal, UP, 0.45);
+  // 朝外略上仰约 23°（2C 复审 V6：0.45 的上仰约 39°，圆顶上的花从眼高看成了扁椭圆）
+  const outwardUp = mixDir(horizontal, UP, 0.3);
   const lift = anchor === "base" ? 0 : size * 0.3;
   const base = add3(position, scale3(normal, size * 0.12));
   const yaw = random() * TAU;
@@ -507,7 +508,7 @@ function clumpBody(recipe, dims, random, o = {}) {
 // 叶从基盘长出的家族（穗状丛 / 观赏草 / 叶丛 / 球根）
 function bladeBody(recipe, dims, random, o = {}) {
   const RX = dims.spread * 0.5;
-  const k = clamp(dims.height / (o.sizeRef ?? 0.5), 0.5, 2);
+  const k = clamp(dims.height / (o.sizeRef ?? 0.5), 0.5, o.maxK ?? 2);
   const leaf = bladeCards({
     random,
     count: recipe.leaf.cards,
@@ -531,7 +532,11 @@ function bladeBody(recipe, dims, random, o = {}) {
     });
   }
   const bloom = bloomFor(recipe, random, k, { rx: RX, ry: dims.height * 0.4, cy: dims.height * 0.3, tips: stemPart.tips });
-  return { leaf, bloom, stem: stemPart.instances, trunk: null, disc: { y: dims.height * (o.discY ?? 0.3), radius: RX * 0.95 } };
+  // 足迹半径跟叶片实际伸展走，但不超过半冠幅（足迹直径 ≈ 冠幅，grasses-bulbs.test 锁定；2C 复审 V10）
+  const lean = o.lean ?? [0.3, 0.8];
+  const leafReach = RX * (o.baseSpread ?? 0.4) + recipe.leaf.size * k * Math.sin((lean[0] + lean[1]) / 2) * 0.9;
+  const discRadius = clamp(leafReach, RX * 0.95, RX);
+  return { leaf, bloom, stem: stemPart.instances, trunk: null, disc: { y: dims.height * (o.discY ?? 0.3), radius: discRadius } };
 }
 
 // 多干直立（南天竹）：几根竖直的茎，叶卡挂在茎的上半段，果串在茎顶
@@ -563,7 +568,8 @@ function caneBody(recipe, dims, random) {
 
 // 方尖碑花架 + 攀附枝叶：四根斜撑交汇于顶，叶卡贴在锥面上，花散在锥面
 function obeliskBody(recipe, dims, random) {
-  const frameHeight = clamp(dims.height * 0.7, 0.9, 2.2);
+  // 花架高度跟成株高度走（2C 复审 V11：0.7 × H 上限 2.2 让 3 m 的藤本月季只到 2.1 m）
+  const frameHeight = clamp(dims.height * 0.85, 0.9, 2.8);
   const half = clamp(dims.spread * 0.24, 0.16, 0.3);
   const apex = [0, frameHeight, 0];
   const stem = [];
@@ -607,8 +613,10 @@ function obeliskBody(recipe, dims, random) {
 export const SILHOUETTES = {
   "shrub-mound": (recipe, dims, random) => ellipsoidBody(recipe, dims, random, { rx: 0.5, ry: 0.5, cy: 0.5, stems: { count: 6, top: [0.5, 0.85] } }),
   "shrub-mound-low": (recipe, dims, random) => ellipsoidBody(recipe, dims, random, { rx: 0.52, ry: 0.5, cy: 0.5, stems: { count: 5, top: [0.4, 0.8] } }),
-  "shrub-upright": (recipe, dims, random) => ellipsoidBody(recipe, dims, random, { rx: 0.45, ry: 0.52, cy: 0.5, stems: { count: 8, top: [0.55, 0.95], lean: 0.15 } }),
-  "shrub-ovoid": (recipe, dims, random) => ellipsoidBody(recipe, dims, random, { rx: 0.5, ry: 0.5, cy: 0.5, bias: 0.6, faceJitter: 0.4 }),
+  // 直立（月季）：枝条顶到株高 45%–80%，藏在叶团里（2C 复审 V5：0.95 让 8 根光杆从叶团上方戳出来）
+  "shrub-upright": (recipe, dims, random) => ellipsoidBody(recipe, dims, random, { rx: 0.45, ry: 0.52, cy: 0.5, stems: { count: 8, top: [0.45, 0.8], lean: 0.15 } }),
+  // 卵球：卡集中在外壳 75% 以外（2C 复审 V4：0.6 从中间能看穿）
+  "shrub-ovoid": (recipe, dims, random) => ellipsoidBody(recipe, dims, random, { rx: 0.5, ry: 0.5, cy: 0.5, bias: 0.75, faceJitter: 0.4 }),
   "shrub-arching": (recipe, dims, random) =>
     ellipsoidBody(recipe, dims, random, { rx: 0.55, ry: 0.5, cy: 0.5, pitchDown: 0.3, bias: 0.62, stems: { count: 8, top: [0.6, 0.95], lean: 0.5, spread: 0.2 } }),
   "shrub-cane": (recipe, dims, random) => caneBody(recipe, dims, random),
@@ -662,8 +670,9 @@ export const SILHOUETTES = {
   fountain: (recipe, dims, random) => bladeBody(recipe, dims, random, { baseSpread: 0.2, lean: [0.35, 0.95], stemHeight: [0.95, 1.15], stemSpread: 0.25, sizeRef: 0.75, discY: 0.35 }),
   "fountain-tall": (recipe, dims, random) => bladeBody(recipe, dims, random, { baseSpread: 0.2, lean: [0.25, 0.8], stemHeight: [0.9, 1.1], stemSpread: 0.25, sizeRef: 1.6, discY: 0.4 }),
   "fountain-low": (recipe, dims, random) => bladeBody(recipe, dims, random, { baseSpread: 0.25, lean: [0.45, 1.1], sizeRef: 0.4, discY: 0.3 }),
-  rosette: (recipe, dims, random) => bladeBody(recipe, dims, random, { baseSpread: 0.12, lean: [0.7, 1.2], yawJitter: 0.3, sizeRef: 0.5, discY: 0.35 }),
-  "bulb-stem": (recipe, dims, random) => bladeBody(recipe, dims, random, { baseSpread: 0.5, lean: [0.15, 0.5], stemHeight: [0.75, 0.95], stemSpread: 0.3, sizeRef: 0.4, discY: 0.3 })
+  // 莲座：叶扇仰角 26°–52°（2C 复审 V3：0.7–1.2 rad 把玉簪 / 矾根的叶铺得几乎贴地）
+  rosette: (recipe, dims, random) => bladeBody(recipe, dims, random, { baseSpread: 0.12, lean: [0.45, 0.9], yawJitter: 0.3, sizeRef: 0.4, discY: 0.35 }),
+  "bulb-stem": (recipe, dims, random) => bladeBody(recipe, dims, random, { baseSpread: 0.5, lean: [0.15, 0.5], stemHeight: [0.75, 0.95], stemSpread: 0.3, sizeRef: 0.4, maxK: 1.5, discY: 0.3 })
 };
 
 export const SILHOUETTE_NAMES = Object.keys(SILHOUETTES);

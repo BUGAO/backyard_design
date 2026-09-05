@@ -5,6 +5,10 @@
 运行时不会请求任何外部 URL——所有模型都随构建打包（`models/*.glb` → `import.meta.glob` 的 `?url`），
 drei `useGLTF` 只用内置 meshopt 解码器（不装 Draco，不拉 CDN）。
 
+> `incoming/fern_02/` 里的原始 Poly Haven 源文件（.gltf / .bin / 三张 jpg，约 1.15 MB）是**刻意入库的来源凭证**：
+> 只有 `models/fern.glb` 参与打包（vite 只打包 `manifest.json` 登记的文件），源文件用于复核校验和与重新归一化，不进 bundle。
+> 打包体积：主 chunk 约 1.58 MB（gzip 457 KB）+ 按需加载的 fern.glb 980 KB；新增资产前先对照这个基线。
+
 ## 已打包（`manifest.json` 登记，`hasPlantModel(id) === true`）
 
 | 物种 id | 资产 | 来源 | 作者 | 许可 | 打包文件 | 下载日期 |

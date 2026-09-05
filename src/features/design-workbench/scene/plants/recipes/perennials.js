@@ -106,9 +106,10 @@ export const perennialRecipes = {
     wind: 0.03,
     lod: { farCards: 0.5 }
   },
+  // 猫薄荷（2C 复审 V14：灰绿叶 #7f9478 配浅蓝紫穗在阳光下发白 → 叶略深 #6f8a6a）
   catmint: {
     silhouette: "spike-clump",
-    leaf: { painter: "small-ovate", color: "#7f9478", cards: 30, size: 0.15, anchor: "base" },
+    leaf: { painter: "small-ovate", color: "#6f8a6a", cards: 30, size: 0.15, anchor: "base" },
     bloom: { painter: "spike", color: "selection", count: [12, 18], size: 0.16, placement: "tips", layout: "cross", anchor: "base" },
     stem: { kind: "stems", color: "#8b9a7c", count: [12, 18], radius: 0.004 },
     colorTarget: "bloom",
@@ -120,8 +121,9 @@ export const perennialRecipes = {
     silhouette: "spike-clump",
     leaf: { painter: "lobed", color: "#4a6f3f", cards: 22, size: 0.2, anchor: "base" },
     // 集成复审：1.2 m 株高让体型模板把卡放大 2 倍，0.26 的穗卡成了 0.52 m 的蓝色大块 → 0.2（穗高约 0.4 m）
+    // 2C 复审 V11：茎顶只到株高 55%、穗尖 0.88 H → 茎 [0.6, 0.75]，穗尖到约 1.05 H
     bloom: { painter: "spike", color: "selection", count: [4, 7], size: 0.2, placement: "tips", layout: "cross", anchor: "base" },
-    stem: STEMS([4, 7], 0.006, { height: [0.42, 0.55] }),
+    stem: STEMS([4, 7], 0.006, { height: [0.6, 0.75] }),
     colorTarget: "bloom",
     plan: { disc: true },
     wind: 0.03,
@@ -148,9 +150,11 @@ export const perennialRecipes = {
     wind: 0.025,
     lod: { farCards: 0.5 }
   },
+  //（2C 复审 V3：莲座体型把卡放得太平、太小（叶顶只到株高 57%）→ 玉簪 0.42 / 矾根 0.3，rosette 的倾角与 sizeRef 同步收紧，
+  //  叶扇顶到约 1.05 × 株高、半径约 1.6 × 半冠幅——卡角比画出的叶尖高一截，实际叶尖略低于卡角）
   hosta: {
     silhouette: "rosette",
-    leaf: { painter: "broad-ribbed", color: "#6f9c61", cards: 14, size: 0.32, anchor: "base" },
+    leaf: { painter: "broad-ribbed", color: "#6f9c61", cards: 14, size: 0.42, anchor: "base" },
     colorTarget: "leaf",
     plan: { disc: true },
     wind: 0.015,
@@ -158,7 +162,7 @@ export const perennialRecipes = {
   },
   heuchera: {
     silhouette: "rosette",
-    leaf: { painter: "lobed-round", color: "#8a4a6b", cards: 16, size: 0.2, anchor: "base" },
+    leaf: { painter: "lobed-round", color: "#8a4a6b", cards: 16, size: 0.3, anchor: "base" },
     colorTarget: "leaf",
     plan: { disc: true },
     wind: 0.012,

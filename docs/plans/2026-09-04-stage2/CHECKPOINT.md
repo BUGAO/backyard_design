@@ -43,3 +43,17 @@ Workflow({
 
 - 预览服务已全部停止；数据库 `data/garden.db` 未被 workflow 修改（验证一律用 `dist/verify/` 下的副本）。
 - node/npm 需 `export PATH=/opt/homebrew/bin:$PATH`；Go 在 `/Users/skyerstorm/.local/go/bin/go`（`GOTOOLCHAIN=local`）。
+
+## 阶段 2C 复审整改（phase 7，2026-09-05）
+
+复审清单（visual V1–V14、correctness-2c-01…07、performance-perf-2c-01…09）已按 `fix: address stage-2C review findings` 落地，要点：
+
+- **V1 法线弯曲搬到片元阶段**（`wind.js`）：双面卡的背面被 `normal_fragment_begin` 乘 `faceDirection` 翻转，顶点阶段弯过的法线会指向株心、只剩环境光（同一棵槭树一半叶卡发黑）。现在顶点阶段只传视空间弯向 `vBend`，片元阶段在翻转之后再 `mix(normal, vBend, uBend)`，正反面同向朝外。
+- **贴图预算**（`foliage.js`）：默认 256px（512 只给 ≤ 20 个大卡 / 细构图画笔）；淘汰在插入前做、跳过"已装进网格未 retain"的材质（`issueMaterial` / `settleIssuedMaterials`），活贴图永不淘汰、`textureBudget()` 如实上报；足迹卡只在平面模式创建；取色器提交经 `useThrottledColor` 节流；`Planting` 的株位 memo 只依赖 plantId / x / z / count / specimens。
+- **fern.glb 按冠幅缩放**（`manifest.json` `fit: "spread"`）：扫描蕨高 : 宽 ≈ 1 : 2.3，按高度缩放会把 0.6 m 的蕨铺成 1.4–1.7 m 宽。
+- 配方 / 画笔：月季 / 山茶 / 栀子 / 藤本月季的花改单张朝外（`facing`，上仰 23°）并铺满外壳；紫薇花序 minY -0.2；常绿灌木卡 0.3 + 外壳 75% + 不透明内叶团；玉簪 / 矾根莲座抬起（lean 0.45–0.9）；球根叶卡缩小（k ≤ 1.5）；飞燕草茎 0.6–0.75 H；花架高度 0.85 H（上限 2.8）；大花葱球体 0.95→0.7 + 高光 0.24；绣球花球加不透明底盘；观赏草 / 细叶芒目录默认色改叶绿（穗色固定米粉 / 银白），草叶明暗上限 1.12。
+- 程序数预算只核**环绕视角**：`gl.info.programs` 是渲染器的累计缓存，进平面模式后同一批材质再各编译一份无雾 / 无阴影变体（外加平面符号的 Line 材质，约 +10，28 个常驻），metrics.md 已注明。
+- `verify-plan-editing.mjs` 的阈值在阶段 2C 从 `callsSymbols < callsOverlay × 0.25` 放宽为 `callsSymbols < callsOverlay && 三角形 < 50%`、前置条件从 `callsOverlay > 300` 改为 `calls > 40 && triangles > 10000`：实例化后每组只剩 ≤ 5 个 draw call，原来按逐株网格设的 300 / 25% 无法成立，改按三角形量核"平面符号确实卸掉了造型体"。
+- 打包体积基线：主 chunk 约 1.58 MB（gzip 457 KB）+ 按需 fern.glb 980 KB；`incoming/fern_02/` 源文件是刻意入库的来源凭证（CREDITS.md）。
+- 未做 / 待观察：V13 草坪偏淡（改 `ground.js` 草坪底色会牵动 verify 脚本的像素采样，留到下一轮连同曝光一起调）。
+

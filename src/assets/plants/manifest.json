@@ -10,7 +10,7 @@
       "spreadM": 0.99,
       "pivot": "ground-center",
       "yaw": 0,
-      "fit": "height",
+      "fit": "spread",
       "castShadow": true,
       "triangles": 6232,
       "variants": ["fern_02_b", "fern_02_c", "fern_02_a", "fern_02_d"],

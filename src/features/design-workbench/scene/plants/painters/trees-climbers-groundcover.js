@@ -593,6 +593,10 @@ export function paintButtonMass(ctx, size, { color, random }) {
   bakeRadial(ctx, size, { cx: cx - radius * 0.25, cy: cy - radius * 0.3, radius: radius * 1.3, highlight: 0.2, shadow: 0.36 });
 }
 
+// 512px 贴图：乔木大叶卡 / 大杯花（足迹卡 canopy-top 只在平面模式用，保持默认 256px）
+paintPalmate.textureSize = 512;
+paintCupLarge.textureSize = 512;
+
 export const treeClimberGroundcoverPainters = {
   palmate: paintPalmate,
   "canopy-top": paintCanopyTop,

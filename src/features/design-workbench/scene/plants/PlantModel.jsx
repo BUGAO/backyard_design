@@ -1,6 +1,7 @@
 import { useGLTF } from "@react-three/drei";
 import { useEffect, useLayoutEffect, useMemo, useRef } from "react";
 
+import { SELECTED_SHADE } from "./InstancedCards.jsx";
 import { resolvePlantModel } from "./modelManifest.js";
 import {
   assignVariants,
@@ -16,13 +17,14 @@ import {
 // 对外三件套：
 //   hasPlantModel(speciesId)                 清单里有合法条目且 .glb 已打包 → true
 //   preloadPlantModels(speciesIds)           预热 useGLTF 缓存（返回预热的 URL 列表；测试模式不发请求）
-//   <PlantModelCluster profile specimens color plan />   一组同物种的全部植株：每个 (变体 × mesh part) 一个 InstancedMesh
+//   <PlantModelCluster profile specimens color selectedIndex plan />   一组同物种的全部植株：每个 (变体 × mesh part) 一个 InstancedMesh
 // 约定：
 //   - 只能放在局部 <Suspense fallback={<RecipeCluster/>}> 里（useGLTF 会挂起），整场不会因加载而消失；
 //   - 解码：drei 内置 meshopt（three-stdlib 内联 wasm），不装 Draco（useDraco=false），无任何网络请求；
 //   - 不挂任何指针事件，raycast 置空——命中永远走 SpecimenHitProxy；
 //   - specimens: [{ id, x, z, y? }]，y 由调用方（Planting → surfaceYAt）给出，缺省 0；
 //   - 染色：清单 tint 里标 "selection" 的材质用该组选色；材质按组克隆、卸载时 dispose，贴图共享不动；
+//   - selectedIndex：选中株的 instanceColor 乘 SELECTED_SHADE（与配方集群同样提亮）；
 //   - plan=true（正交平面模式）只关阴影，模型本身从上方仍是可见色块。
 
 export { resolvePlantModel } from "./modelManifest.js";
@@ -47,10 +49,10 @@ export function preloadPlantModels(speciesIds = []) {
   return urls;
 }
 
-export function PlantModelCluster({ profile, specimens = [], color, plan = false }) {
+export function PlantModelCluster({ profile, specimens = [], color, selectedIndex = null, plan = false }) {
   const entry = resolvePlantModel(profile?.id);
   if (!entry || specimens.length === 0) return null;
-  return <LoadedModelCluster entry={entry} profile={profile} specimens={specimens} color={color} plan={plan} />;
+  return <LoadedModelCluster entry={entry} profile={profile} specimens={specimens} color={color} selectedIndex={selectedIndex} plan={plan} />;
 }
 
 // 解析结果按 gltf 场景 × 清单条目缓存：同物种多组共用一份烘焙几何
@@ -67,7 +69,7 @@ function cachedVariants(scene, entry) {
   return byEntry.get(key);
 }
 
-function LoadedModelCluster({ entry, profile, specimens, color, plan }) {
+function LoadedModelCluster({ entry, profile, specimens, color, selectedIndex, plan }) {
   const gltf = useGLTF(entry.url, false, true);
   const variants = useMemo(() => cachedVariants(gltf.scene, entry), [gltf.scene, entry]);
   // 该组专属材质：按变体 / part 克隆一次（受 tint 与选色影响），卸载或换色时 dispose
@@ -94,8 +96,8 @@ function LoadedModelCluster({ entry, profile, specimens, color, plan }) {
   );
   const buckets = useMemo(() => assignVariants(specimens, variants.length), [specimens, variants.length]);
   const placements = useMemo(
-    () => buckets.map((bucket) => bucket.map(({ specimen, index }) => instancePlacement(specimen, index, entry, profile))),
-    [buckets, entry, profile]
+    () => buckets.map((bucket) => bucket.map(({ specimen, index }) => instancePlacement(specimen, index, entry, profile, { selectedIndex, selectedShade: SELECTED_SHADE }))),
+    [buckets, entry, profile, selectedIndex]
   );
 
   return (

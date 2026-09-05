@@ -1039,6 +1039,11 @@ export function paintButton(ctx, size, { color, random }) {
   bakeRadial(ctx, size, { cx: size * 0.42, cy: size * 0.4, radius: size * 0.52, highlight: 0.16, shadow: 0.28 });
 }
 
+// 512px 贴图：大叶卡（鸢尾剑叶 0.42 m、玉簪 0.42 m、蕨叶 0.36 m）；其余默认 256px（见 foliage.js）
+paintSword.textureSize = 512;
+paintBroadRibbed.textureSize = 512;
+paintFrond.textureSize = 512;
+
 export const perennialPainters = {
   "linear-grey": paintLinearGrey,
   "spike-lavender": paintSpikeLavender,

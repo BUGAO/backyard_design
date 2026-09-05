@@ -191,6 +191,19 @@ export function paintPinnateGlossy(ctx, size, { color, random }) {
 // 黄杨 / 常绿结构灌木叶：五根细枝从底部中心扇开，每根着生 5–6 对圆钝小叶 + 顶叶，枝梢新叶偏亮、有光泽
 export function paintTinyGlossy(ctx, size, { color, random }) {
   const origin = { x: size * 0.5, y: size * 0.95 };
+  // 不透明的深色内叶团（2C 复审 V4：只有细枝与小叶时 alpha 裁剪后满是缝隙，从灌木中间能看穿背景）
+  const inner = shade(color, 0.5);
+  for (const [dx, dy, rx, ry] of [
+    [0, -0.4, 0.3, 0.3],
+    [-0.2, -0.26, 0.2, 0.18],
+    [0.2, -0.26, 0.2, 0.18],
+    [0, -0.62, 0.22, 0.18]
+  ]) {
+    ctx.fillStyle = inner;
+    ctx.beginPath();
+    ctx.ellipse(origin.x + dx * size, origin.y + dy * size, rx * size, ry * size, 0, 0, Math.PI * 2);
+    ctx.fill();
+  }
   const sprigs = [
     { angle: -0.95, length: 0.5 },
     { angle: 0.95, length: 0.5 },
@@ -213,13 +226,14 @@ export function paintTinyGlossy(ctx, size, { color, random }) {
       spread: 0.95,
       shape: "round",
       veins: 1,
-      gloss: 0.7,
+      // 高光 0.4 + 偏暖（2C 复审 V4：0.7 的冷白高光让深绿灌木泛蓝青）
+      gloss: 0.4,
       edge: 0.5,
       twigWidth: Math.max(1.5, size * 0.007),
       twigColor: TWIG,
       leaf: (t) => {
         const len = size * (0.078 + random() * 0.022) * (1 - t * 0.18);
-        return { length: len, width: len * 0.72, color: shade(color, 0.86 + t * 0.24 + random() * 0.1) };
+        return { length: len, width: len * 0.72, color: shade(mix(color, "#8a9a3a", 0.08), 0.86 + t * 0.24 + random() * 0.1) };
       },
       random
     });
@@ -567,6 +581,11 @@ export function paintMophead(ctx, size, { color, random }) {
   const cx = size * 0.5;
   const cy = size * 0.5;
   const radius = size * 0.43;
+  // 不透明的底盘（2C 复审 V12：小花之间的缝隙经 alpha 裁剪成了透空的孔）
+  ctx.fillStyle = shade(color, 0.7);
+  ctx.beginPath();
+  ctx.arc(cx, cy, radius * 0.93, 0, Math.PI * 2);
+  ctx.fill();
   const florets = [];
   for (let index = 0; index < 74; index += 1) {
     const angle = random() * Math.PI * 2;
@@ -575,7 +594,7 @@ export function paintMophead(ctx, size, { color, random }) {
   }
   florets.sort((a, b) => b.d - a.d);
   for (const floret of florets) {
-    const r = size * (0.052 + random() * 0.018) * (1 - floret.d * 0.28);
+    const r = size * (0.06 + random() * 0.02) * (1 - floret.d * 0.28);
     drawFloret(ctx, {
       x: floret.x,
       y: floret.y,
@@ -845,6 +864,11 @@ export function paintBerryCluster(ctx, size, { color, random }) {
   }
   bakeRadial(ctx, size, { cx: x - rx * 0.3, cy: cy - ry * 0.3, radius: rx * 1.5, highlight: 0.2, shadow: 0.35 });
 }
+
+// 512px 贴图：大叶卡（丁香心形叶 0.34 m）与细构图的花（绣球花球、重瓣花）；其余默认 256px（见 foliage.js）
+paintHeart.textureSize = 512;
+paintMophead.textureSize = 512;
+paintRoseLayered.textureSize = 512;
 
 export const shrubPainters = {
   "broad-serrate": paintBroadSerrate,

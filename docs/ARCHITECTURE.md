@@ -103,7 +103,7 @@ src/
       GardenWorld.jsx     #   组合根：CameraBridge + Environment + Terrain（含 PolygonHandles / DrawPreview）+ Structures + Planting
                           #   + TransformHandles + SnapGuides + DragDimensions + GhostProxy + CameraRig + PlanSymbols（plan 模式）
       cameras.jsx         #   cameraPresetsFor、planFit（按自由矩形拟合）、CameraRig（正交相机 + 同一个 OrbitControls 两套映射）、cameraSnapshot
-      Environment.jsx     #   背景 / 雾 / Sky / 灯光；plan 模式换"纸面"环境 + PlanGrid（0.5m 细格 / 5m 主格，草坪与台地顶面各一层）
+      Environment.jsx     #   背景 / 雾 / Sky / 太阳光 + PMREM 环境光；plan 模式换"纸面"环境 + PlanGrid（0.5m 细格 / 5m 主格，草坪与台地顶面各一层）
       Terrain.jsx  Structures.jsx  Planting.jsx  markers.jsx   # 数据驱动地形（矩形 / 圆形 / 多边形床、表面、禁植区）/ 硬景观 / 种植
                           #   （造型体 + 命中代理，foliageVisible 开关）/ 选中足迹、多边形描线（软渲染退化 lineLoop）与冲突标记
       surfaceMaterials.js #   表面（小径 / 铺装 / 砾石 / 草坪 / 木平台）的底色与程序化贴图（按种类缓存）
@@ -112,7 +112,19 @@ src/
       SceneToolbar.jsx    #   视角工具条（环绕 / 正面 / 平面 / 适应 / 重置）+ 相机操作提示行（attach / 绘制期间换提示）+「吸附」「平面符号」开关
       PlanSymbols.jsx  PlanLabel.jsx  planSymbols.js   # 平面符号：冠幅圆（两个 InstancedMesh）、模板项描边（drei Line）、名称标签（drei Html，
                           #   缩放阈值过滤、≤ 30 条预算、相撞往下错行）；纯函数在 planSymbols.js，叶子按值记忆化
-      plants/GardenPlant.jsx  forms.jsx  FoliageCards.jsx   # form 分派器 + 16 个造型器（不挂任何指针事件）+ 交叉叶卡
+      plants/             #   植物造型（阶段 2C：配方 → 部件实例 → 每部件一个 InstancedMesh；不挂任何指针事件）
+        PlantBodies.jsx   #     <PlantBodies profile specimens color selectedIndex foliageVisible plan />：一个物种组渲染一次；
+                          #     有 glTF 资产时在局部 Suspense 里渲染 PlantModelCluster，配方集群做 fallback；足迹卡只在 plan 模式创建
+        recipes/          #     物种配方（体型模板 × 叶画笔 × 花画笔 × 颜色 × 密度）：shrubs / trees-climbers-groundcover / perennials / grasses-bulbs，
+                          #     index.js 合并成 RECIPES + FORM_DEFAULTS / TYPE_DEFAULTS（自定义植物按 type:form → type 兜底）与 resolvePartStyle
+        parts.js          #     体型模板（SILHOUETTES）把配方变成确定性的实例列表（groupParts）；trunk 线段 → mergeGeometries
+        painters/         #     画笔：把叶簇 / 花序画进带 alpha 的 canvas（默认 256px，大卡画笔标 textureSize 512）；common.js 公共工具
+        InstancedCards.jsx  #   一个部件一个原生 InstancedMesh（instanceMatrix / instanceColor / aBend），castShadow + 同贴图深度材质，远距 LOD
+        wind.js           #     风摆（顶点）+ 法线弯向株心（片元阶段、faceDirection 翻转之后，双面卡正反同向）；WindClock 单写者
+        PlantModel.jsx  modelParts.js  modelManifest.js   # 可选 glTF 资产（src/assets/plants/manifest.json，CC0）：归一化 / 变体轮换 / 实例化
+        stats.js          #     window.__garden.stats()：{ instances, parts, textures, programs }；foliage.textureBudget() 报活贴图预算
+      ContactBlobs.jsx  ToneExposure.jsx   # 株底接触阴影（实例化贴地卡）/ 曝光调节
+      ground.js           #   地面材质（草坪 / 土 / 覆盖物 / 台地 / 砾石）的程序化贴图，Terrain 使用
     panels/               # PlantPanel（植物库，拖拽源）BuildPanel（结构库，拖拽源）ScorePanel VersionPanel DesignBar HistoryControls ShortcutLegend
     cards/SelectionCard.jsx   # 选中上下文卡（左栏打开时停靠进左栏，收起时浮在左下）
     hooks/useEditorShortcuts.js   # window 级快捷键：⌘Z / ⇧⌘Z / ⌃Y、Delete、Esc、方向键、R、?；输入控件 / 输入法 / 拖拽中放行
@@ -231,7 +243,16 @@ SQLite 四张表，大字段 JSON 文本存储：`designs`（可变工作稿）�
 
 ### 5.6 渲染
 
-3D 植物渲染以 `plantsById`（目录 + 自定义档案合并，selector 单槽缓存）驱动：`form` 花型决定轮廓（`GardenPlant` 分派到 16 个程序化造型器），成熟株高 / 冠幅决定尺度，株序号提供确定性抖动；常绿锥体带实心内核以便正交俯视有足迹。规则冲突株（`hardWarnings.relatedSpecimenIds`）头顶渲染红色菱形标记。`PlantCluster` 为 `React.memo`，拖拽时只有被移动的植物组重渲染；幽灵 / 悬停只重渲染订阅了交互 store 的小组件。实时评估：state 变化 180ms 防抖调 `POST /api/evaluate`。
+3D 植物渲染以 `plantsById`（目录 + 自定义档案合并，selector 单槽缓存）驱动，阶段 2C 起走 `recipe → parts → InstancedMesh`：
+
+- **配方**（`scene/plants/recipes/`）：46 个目录物种各一条 `{ silhouette, leaf, bloom?, stem?, colorTarget, plan, wind, lod }`；自定义植物按 `type:form` → `type` 兜底。组选色只染 `colorTarget`（花或叶），其余部件用配方色。
+- **部件实例**（`parts.js` `groupParts`）：体型模板把配方展开成每株的 leaf / bloom / stem / trunk / disc 实例（位置 / 旋转 / 尺寸 / 明暗 / 弯向），按物种 id + 株 id 播种，确定性；各株实例轮流排布，远距 LOD 截断 count 时每株都还在。
+- **渲染**（`PlantBodies.jsx` + `InstancedCards.jsx`）：一个物种组渲染一次，每个部件一个原生 `InstancedMesh`（叶 / 花 / 足迹卡用 alpha 裁剪的画笔贴图，茎 / 干用纯色）；`castShadow` + 同贴图的深度材质；不挂指针事件，命中仍是 `SpecimenHitProxy`。足迹卡（`disc`）只在正交平面模式创建。有 glTF 资产（`manifest.json`，目前 fern）时 `PlantModelCluster` 在局部 Suspense 里替换配方集群。
+- **贴图 / 材质缓存**（`foliage.js`）：贴图按 画笔 × 颜色 [× 物种] 缓存（默认 256px，大卡画笔 512px），材质按 贴图 × 风摆 × 弯曲；`TEXTURE_LIMIT` 超出时淘汰最早且没有 retain / issue 引用的贴图（活贴图永不淘汰，`textureBudget()` 如实上报）。取色器拖动经 `useThrottledColor` 节流提交。
+- **风与光**（`wind.js`、`Environment.jsx`、`ToneExposure.jsx`、`ContactBlobs.jsx`）：一个 `WindClock` 写共享 `uTime`，材质用 `onBeforeCompile` 注入顶点摆动与片元阶段的法线弯向（双面卡背面翻转后再弯，正反同向）；太阳光 + PMREM 环境光 + 曝光；株底一张实例化接触阴影卡。
+- 预算（`window.__garden.stats()`）：默认设计 draw call ≤ 300、三角形 ≤ 400k、贴图 ≤ 64 MiB、program < 20（环绕视角计）。
+
+规则冲突株（`hardWarnings.relatedSpecimenIds`）头顶渲染红色菱形标记。`PlantCluster` 为 `React.memo`，拖拽时只有被移动的植物组重渲染；幽灵 / 悬停只重渲染订阅了交互 store 的小组件。实时评估：state 变化 180ms 防抖调 `POST /api/evaluate`。
 
 地形（`Terrain.jsx`）按 草坪 → 台地 → 表面 → 床 → 禁植区 的顺序绘制，三种区域都支持矩形 / 圆形 / 多边形：轮廓统一变成 `THREE.Shape`（2D 点用 `(x, −z)`，group 绕 X 轴转 −90°），床是 `ExtrudeGeometry` 实心板（厚 0.09m），表面与禁植区是贴地的 `ShapeGeometry`；表面材质（`surfaceMaterials.js`）第一层纯色、第二层程序化可平铺的 CanvasTexture（按米制 UV 重复，按种类缓存，program 数不随表面数量增长）。多边形描边与吸附引导线用 drei `Line`（像素线宽），软渲染（SwiftShader 等）下退化成原生 `lineLoop`。
 

@@ -1,3 +1,4 @@
+import * as THREE from "three";
 import { describe, expect, test } from "vitest";
 
 import { createBuiltinTemplate, createDefaultState } from "../../fixtures.js";
@@ -41,6 +42,26 @@ const CARD_TRIANGLES = 2;
 
 function finiteInstance(item) {
   return [...item.position, ...item.rotation, ...item.scale, item.shade, ...(item.bend || [0, 1, 0])].every(Number.isFinite);
+}
+
+// 卡四角在世界坐标里的最高点 / 最远水平距离（YXZ 欧拉角与 fillInstances 一致）
+const cardEuler = new THREE.Euler();
+const cardQuaternion = new THREE.Quaternion();
+const cardCorner = new THREE.Vector3();
+function cardExtent(item, anchor) {
+  cardEuler.set(item.rotation[0], item.rotation[1], item.rotation[2], "YXZ");
+  cardQuaternion.setFromEuler(cardEuler);
+  const ys = anchor === "base" ? [0, 1] : [-0.5, 0.5];
+  let top = -Infinity;
+  let radius = 0;
+  for (const cx of [-0.5, 0.5]) {
+    for (const cy of ys) {
+      cardCorner.set(cx * item.scale[0], cy * item.scale[1], 0).applyQuaternion(cardQuaternion);
+      top = Math.max(top, item.position[1] + cardCorner.y);
+      radius = Math.max(radius, Math.hypot(item.position[0] + cardCorner.x, item.position[2] + cardCorner.z));
+    }
+  }
+  return { top, radius };
 }
 
 function partTriangles(part, trunkTriangles = 0) {
@@ -111,6 +132,48 @@ describe("parts.js：体型模板 → 部件实例（纯函数）", () => {
         else expect(parts.bloom).toEqual([]);
       }
     }
+  });
+
+  test("46 个目录物种：卡的包围高度 ≥ 0.6 × 成株高度（莲座 / 藤本 / 球根不再矮一截），水平半径 ≤ 2.2 × 半冠幅", () => {
+    for (const plant of CATALOG) {
+      const recipe = recipeFor(plant);
+      const dims = specimenDims(plant);
+      let top = 0;
+      let radius = 0;
+      for (const seed of [1, 77, 4096]) {
+        const parts = specimenParts(recipe, dims, seed, { trunkSeed: seed });
+        for (const item of parts.leaf) {
+          const extent = cardExtent(item, recipe.leaf.anchor);
+          top = Math.max(top, extent.top);
+          radius = Math.max(radius, extent.radius);
+        }
+        for (const item of parts.bloom) {
+          const extent = cardExtent(item, recipe.bloom?.anchor);
+          top = Math.max(top, extent.top);
+          radius = Math.max(radius, extent.radius);
+        }
+      }
+      expect(top, `${plant.id} 卡顶 ${top.toFixed(2)} m / 株高 ${dims.height}`).toBeGreaterThanOrEqual(dims.height * 0.6);
+      expect(radius, `${plant.id} 卡半径 ${radius.toFixed(2)} m / 半冠幅 ${dims.spread / 2}`).toBeLessThanOrEqual((dims.spread / 2) * 2.2);
+    }
+    // 2C 复审 V3 / V10 / V11 的具体物种
+    const measure = (id) => {
+      const plant = BY_ID[id];
+      const recipe = recipeFor(plant);
+      const dims = specimenDims(plant);
+      let top = 0;
+      let radius = 0;
+      for (const item of specimenParts(recipe, dims, 7).leaf) {
+        const extent = cardExtent(item, recipe.leaf.anchor);
+        top = Math.max(top, extent.top);
+        radius = Math.max(radius, extent.radius);
+      }
+      return { top: top / dims.height, radius: radius / (dims.spread / 2) };
+    };
+    expect(measure("hosta").top).toBeGreaterThan(0.8);
+    expect(measure("heuchera").top).toBeGreaterThan(0.6);
+    for (const id of ["allium", "lily", "tulip", "narcissus"]) expect(measure(id).radius, id).toBeLessThan(2);
+    for (const id of ["clematis", "climbing-rose", "honeysuckle"]) expect(measure(id).top, id).toBeGreaterThan(0.8);
   });
 
   test("自定义植物的 type:form / type 兜底配方也在预算内", () => {

@@ -102,7 +102,8 @@ describe("PlantModel public API with the shipped manifest (fern bundled)", () =>
     expect(listPlantModelIds()).toEqual(["fern"]);
     const fern = resolvePlantModel("fern");
     expect(fern.url).toMatch(/fern[^/]*\.glb$/);
-    expect(fern).toMatchObject({ id: "fern", pivot: "ground-center", fit: "height", alphaTest: 0.5, castShadow: true, receiveShadow: true, license: "CC0-1.0" });
+    // fit=spread（2C 复审 correctness-2c-01）：扫描蕨高 : 宽 ≈ 1 : 2.3，按高度缩放会把 0.6 m 的蕨铺成 1.4–1.7 m 宽
+    expect(fern).toMatchObject({ id: "fern", pivot: "ground-center", fit: "spread", alphaTest: 0.5, castShadow: true, receiveShadow: true, license: "CC0-1.0" });
     expect(fern.variants).toEqual(["fern_02_b", "fern_02_c", "fern_02_a", "fern_02_d"]);
     expect(preloadPlantModels(["fern", "fern", "maple"])).toEqual([fern.url]);
     expect(preloadPlantModels()).toEqual([]);
@@ -112,10 +113,11 @@ describe("PlantModel public API with the shipped manifest (fern bundled)", () =>
     const specimens = [{ id: "fern-1", x: 0, z: 0 }];
     expect(PlantModelCluster({ profile: { id: "maple", matureHeightM: 4 }, specimens, color: "#4a7340" })).toBeNull();
     expect(PlantModelCluster({ profile: { id: "fern", matureHeightM: 0.6 }, specimens: [], color: "#4a7340" })).toBeNull();
-    const element = PlantModelCluster({ profile: { id: "fern", matureHeightM: 0.6 }, specimens, color: "#4a7340" });
+    const element = PlantModelCluster({ profile: { id: "fern", matureHeightM: 0.6 }, specimens, color: "#4a7340", selectedIndex: 0 });
     expect(element).not.toBeNull();
     expect(element.props.entry.id).toBe("fern");
     expect(element.props.specimens).toBe(specimens);
+    expect(element.props.selectedIndex).toBe(0);
     const source = readFileSync(join(process.cwd(), "src/features/design-workbench/scene/plants/PlantModel.jsx"), "utf8");
     expect(source).not.toMatch(/onPointer(Down|Up|Over|Out|Move)|onClick/);
     expect(source).toContain("useGLTF(entry.url, false, true)");
@@ -162,7 +164,7 @@ describe("shipped fern.glb end to end", () => {
     expect(material.aoMap).toBeNull();
   });
 
-  test("runtime normalisation: every variant becomes one unit-height ground-centred part, 6232 triangles in total", async () => {
+  test("runtime normalisation: every variant becomes one unit-spread ground-centred part, 6232 triangles in total", async () => {
     const gltf = await parseShippedGlb("fern.glb");
     const entry = resolvePlantModel("fern");
     const variants = collectModelParts(gltf.scene, entry);
@@ -174,10 +176,12 @@ describe("shipped fern.glb end to end", () => {
       expect(part.materialName).toBe("fern_02");
       const box = part.geometry.boundingBox;
       expect(box.min.y).toBeCloseTo(0, 5);
-      expect(box.max.y).toBeCloseTo(1, 5);
+      // fit=spread：xz 最大边归一到 1 m，高度随扫描比例落在 0.36–0.47（高 : 宽 ≈ 1 : 2.1–2.8）
+      expect(Math.max(box.max.x - box.min.x, box.max.z - box.min.z)).toBeCloseTo(1, 5);
+      expect(box.max.y).toBeGreaterThan(0.3);
+      expect(box.max.y).toBeLessThan(0.5);
       expect((box.min.x + box.max.x) / 2).toBeCloseTo(0, 5);
       expect((box.min.z + box.max.z) / 2).toBeCloseTo(0, 5);
-      expect(Math.max(box.max.x - box.min.x, box.max.z - box.min.z)).toBeGreaterThan(1); // 扫描蕨偏宽（高 : 宽 ≈ 1 : 2.3）
       triangles += part.geometry.index.count / 3;
       const material = tintedMaterial(part.sourceMaterial, entry, "#4a7340", { materialName: part.materialName });
       expect(material.alphaTest).toBe(0.5);
@@ -190,9 +194,23 @@ describe("shipped fern.glb end to end", () => {
       expect(depth.side).toBe(THREE.DoubleSide);
     }
     expect(triangles).toBe(entry.triangles);
-    // 一株成株 0.6 m 的观赏蕨：按高度缩放
-    const placement = instancePlacement({ x: 1, y: 0.2, z: 2 }, 0, entry, { id: "fern", matureHeightM: 0.6, matureSpreadM: 0.6 });
+    // 一株成株 0.6 m 冠幅的观赏蕨：按冠幅缩放，渲染出的 xz 尺寸 ≤ 目录冠幅 × 抖动上限 1.07 × 1.1（不再是 1.3–1.7 m 的大蕨）
+    const profile = { id: "fern", matureHeightM: 0.6, matureSpreadM: 0.6 };
+    const placement = instancePlacement({ x: 1, y: 0.2, z: 2 }, 0, entry, profile);
     expect(placement.scale).toBeCloseTo(0.6 * specimenJitter(0), 9);
+    for (let index = 0; index < 8; index += 1) {
+      const { scale } = instancePlacement({ x: 0, y: 0, z: 0 }, index, entry, profile);
+      for (const variant of variants) {
+        const box = variant.parts[0].geometry.boundingBox;
+        const extent = Math.max(box.max.x - box.min.x, box.max.z - box.min.z) * scale;
+        expect(extent, `${variant.name} #${index}`).toBeLessThanOrEqual(profile.matureSpreadM * 1.1);
+        expect(box.max.y * scale, `${variant.name} #${index} 高度`).toBeGreaterThan(0.2);
+        expect(box.max.y * scale, `${variant.name} #${index} 高度`).toBeLessThan(profile.matureHeightM);
+      }
+    }
+    // 选中株：明暗乘 SELECTED_SHADE
+    expect(instancePlacement({ x: 0, y: 0, z: 0 }, 2, entry, profile, { selectedIndex: 2, selectedShade: 1.28 }).shade).toBeCloseTo(specimenShade(2) * 1.28, 9);
+    expect(instancePlacement({ x: 0, y: 0, z: 0 }, 1, entry, profile, { selectedIndex: 2, selectedShade: 1.28 }).shade).toBeCloseTo(specimenShade(1), 9);
     expect(assignVariants(Array.from({ length: 6 }, (_, index) => ({ id: `f${index}` })), variants.length).map((bucket) => bucket.length)).toEqual([2, 2, 1, 1]);
   });
 });

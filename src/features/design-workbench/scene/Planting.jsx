@@ -52,16 +52,18 @@ const PlantCluster = memo(function PlantCluster({
 }) {
   const enabled = Boolean(selection.enabled) && selection.count > 0;
   const spacingM = profile?.spacingM;
-  // 造型体的 specimens（含所站表面高度）：只在模板 / 选择 / 间距变化时重算，PlantBodies 按引用记忆化部件实例
+  // 造型体的 specimens（含所站表面高度）：只在模板 / 株位（plantId、x、z、count、specimens）/ 间距变化时重算，
+  // 换色 / 改 zoneId 不重算（resolveSpecimenPositions 只读这几个字段），PlantBodies 按引用记忆化部件实例
+  const { plantId, x: centerXRaw, z: centerZRaw, count, specimens: rawSpecimens } = selection;
   const placed = useMemo(() => {
     if (!enabled) return [];
-    return resolveSpecimenPositions(template, selection, spacingM).map((specimen) => ({
+    return resolveSpecimenPositions(template, { plantId, x: centerXRaw, z: centerZRaw, count, specimens: rawSpecimens }, spacingM).map((specimen) => ({
       id: specimen.id,
       x: specimen.x,
       z: specimen.z,
       y: surfaceYAt(template, specimen.x, specimen.z)
     }));
-  }, [enabled, template, selection, spacingM]);
+  }, [enabled, template, plantId, centerXRaw, centerZRaw, count, rawSpecimens, spacingM]);
   if (!enabled) return null;
   const [centerX, centerZ] = plantCenter(selection);
   const { radius: proxyRadius, height: proxyHeight } = specimenFootprint(profile);

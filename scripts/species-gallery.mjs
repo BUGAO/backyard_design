@@ -3,6 +3,8 @@
 // 在运行中的工作台里（需要 go run ./cmd/server 与 npm run dev；建议 GARDEN_DB_PATH 指向 scratch 库）：
 //   1. 默认设计：读环绕 / 平面两个机位的 gl.info（draw calls / 三角形）与 window.__garden.stats()
 //      （实例 / 部件 / 贴图字节 / 着色器程序），对照预算（≤ 300 calls、≤ 400k 三角形、≤ 64 MiB 贴图、< 20 程序）；
+//      画廊（46 种同场）三个机位另核 window.__garden.textureBudget()（活贴图数 / 字节，活贴图永不被淘汰所以如实）
+//      对照 64 MiB 贴图预算与 draw call / 三角形上限，结果一并写进 metrics.json 与 metrics.md；
 //   2. 经 API 新建一张 36×30 m 的画廊模板 + 一个设计：目录 46 种各一株，按目录顺序排成 8 列网格（列距 4.5 m、行距 5 m），
 //      选色用目录 displayColor（面板里添加时的默认色）；
 //   3. 每种一张特写：相机在株心正前方（+Z 侧）2.2 m、高 1.3 m，注视株高一半（高于 1.3 m 的植株按高度拉远 / 抬高相机，
@@ -106,19 +108,49 @@ export function footprintGapPoint(specimen, index, layout, grid = GRID) {
 // 预算核对：返回 [{ label, value, limit, ok }]。
 // program 数只核环绕视角（风摆 / 法线弯曲材质的 program 预算）：gl.info.programs 是渲染器的累计缓存，
 // 切到平面模式后同一批材质会因为无雾 / 无阴影再各编译一份，外加平面符号的 Line 材质，所以平面数 = 环绕数 + 平面独有份，只作记录。
-export function budgetChecks(metrics, budget = BUDGET) {
+// 贴图字节：有 textureBudget（活贴图统计）时按活贴图字节核，否则按缓存字节核。
+export function budgetChecks(metrics, budget = BUDGET, { views = ["orbit", "plan"], prefix = "" } = {}) {
   const checks = [];
-  for (const view of ["orbit", "plan"]) {
+  for (const view of views) {
     const info = metrics[view];
     if (!info) continue;
-    checks.push({ label: `${view} draw calls`, value: info.calls, limit: budget.calls, ok: info.calls <= budget.calls });
-    checks.push({ label: `${view} triangles`, value: info.triangles, limit: budget.triangles, ok: info.triangles <= budget.triangles });
+    const label = `${prefix}${view}`;
+    checks.push({ label: `${label} draw calls`, value: info.calls, limit: budget.calls, ok: info.calls <= budget.calls });
+    checks.push({ label: `${label} triangles`, value: info.triangles, limit: budget.triangles, ok: info.triangles <= budget.triangles });
     if (info.plants) {
-      checks.push({ label: `${view} texture bytes`, value: info.plants.textures?.bytes ?? 0, limit: budget.textureBytes, ok: (info.plants.textures?.bytes ?? 0) <= budget.textureBytes });
-      if (view === "orbit") checks.push({ label: `${view} programs`, value: info.plants.programs, limit: budget.programs, ok: info.plants.programs < budget.programs });
+      const bytes = info.textureBudget?.liveBytes ?? info.plants.textures?.bytes ?? 0;
+      checks.push({ label: `${label} texture bytes`, value: bytes, limit: budget.textureBytes, ok: bytes <= budget.textureBytes });
+      if (view === "orbit") checks.push({ label: `${label} programs`, value: info.plants.programs, limit: budget.programs, ok: info.plants.programs < budget.programs });
     }
   }
   return checks;
+}
+
+function fmt(value) {
+  return typeof value === "number" ? value.toLocaleString("en-US") : String(value ?? "—");
+}
+
+// metrics.md：默认设计 + 画廊各机位的指标与预算核对（画廊行按活贴图统计）
+export function galleryMetricsMarkdown({ metrics, checks, footprints, externalRequests, errors, budget = BUDGET }) {
+  const lines = ["# 物种画廊指标（阶段 2C）", "", `生成：${new Date().toISOString()}（scripts/species-gallery.mjs）`, ""];
+  lines.push("## 机位指标", "", "| 设计 / 机位 | draw calls | 三角形 | programs(gl) | 实例 | 部件 | 缓存贴图数 / MiB | 活贴图数 / MiB |", "|---|---:|---:|---:|---:|---:|---:|---:|");
+  for (const bucket of ["default", "gallery"]) {
+    for (const [view, info] of Object.entries(metrics[bucket] || {})) {
+      if (!info) continue;
+      const plants = info.plants || {};
+      const mib = (bytes) => (bytes != null ? (bytes / 1024 / 1024).toFixed(1) : "—");
+      const live = info.textureBudget;
+      lines.push(`| ${bucket}/${view} | ${fmt(info.calls)} | ${fmt(info.triangles)} | ${fmt(info.programs)} | ${fmt(plants.instances)} | ${fmt(plants.parts)} | ${fmt(plants.textures?.count)} / ${mib(plants.textures?.bytes)} | ${live ? `${fmt(live.liveCount)} / ${mib(live.liveBytes)}` : "—"} |`);
+    }
+  }
+  lines.push("", "## 预算核对", "", `预算：draw calls ≤ ${budget.calls}（目标 ≤ ${budget.callsTarget}）、三角形 ≤ ${fmt(budget.triangles)}、贴图 ≤ ${budget.textureBytes / 1024 / 1024} MiB、程序 < ${budget.programs}（程序数只核环绕视角：gl.info.programs 是累计缓存，进平面模式后同一批材质再编译一份无雾 / 无阴影变体，外加平面符号的 Line 材质）。`, "");
+  lines.push("| 检查 | 值 | 上限 | 结果 |", "|---|---:|---:|---|");
+  for (const check of checks) lines.push(`| ${check.label} | ${fmt(check.value)} | ${fmt(check.limit)} | ${check.ok ? "PASS" : "FAIL"} |`);
+  const hidden = (footprints || []).filter((item) => !item.visible);
+  lines.push("", "## 平面足迹", "", `${(footprints || []).length - hidden.length}/${(footprints || []).length} 种在平面视角留下可见足迹${hidden.length ? `（缺：${hidden.map((item) => item.id).join("、")}）` : ""}。`);
+  lines.push("", "## 离线断言", "", externalRequests?.length ? `FAIL：出现 ${externalRequests.length} 个外部请求。` : "PASS：没有 127.0.0.1 / localhost 以外的请求。");
+  lines.push("", "## 控制台错误 / 警告", "", errors?.length ? errors.map((error) => `- ${error}`).join("\n") : "无。");
+  return `${lines.join("\n")}\n`;
 }
 
 // 把 png 的 (sx, sy, size, size) 区域按 factor 盒式缩小后贴到 sheet 的 (dx, dy)
@@ -236,7 +268,8 @@ async function main() {
                   geometries: memory.geometries,
                   textures: memory.textures,
                   programs: programs?.length ?? null,
-                  plants: window.__garden.stats?.() ?? null
+                  plants: window.__garden.stats?.() ?? null,
+                  textureBudget: window.__garden.textureBudget?.() ?? null
                 });
               });
             });
@@ -385,13 +418,17 @@ async function main() {
     const sheet = buildContactSheet(files);
     writeFileSync(`${outDir}/contact-sheet.png`, PNG.sync.write(sheet));
 
-    // 汇总
-    const checks = budgetChecks(metrics.default);
+    // 汇总：默认设计 + 画廊三机位（46 种同场的贴图字节按活贴图核对 64 MiB）
+    const checks = [
+      ...budgetChecks(metrics.default),
+      ...budgetChecks(metrics.gallery, BUDGET, { views: ["overview", "closeup-last", "plan"], prefix: "gallery " })
+    ];
     metrics.budget = checks;
     metrics.footprints = footprints;
     metrics.externalRequests = [...externalRequests];
     metrics.errors = errors;
     writeFileSync(`${outDir}/metrics.json`, JSON.stringify(metrics, null, 2));
+    writeFileSync(`${outDir}/metrics.md`, galleryMetricsMarkdown({ metrics, checks, footprints, externalRequests: [...externalRequests], errors }));
     console.log(notes.join("\n"));
     for (const check of checks) console.log(`${check.ok ? "PASS" : "FAIL"} ${check.label}: ${check.value} (limit ${check.limit})`);
     if (externalRequests.size) console.log(`external requests (${externalRequests.size}):\n${[...externalRequests].slice(0, 10).join("\n")}`);

@@ -1,4 +1,5 @@
-import { findTemplateItem, templateSize } from "../geometry.js";
+import { findTemplateItem, isPolygon, polygonBounds, templateSize } from "../geometry.js";
+import { rotatedRectCorners } from "../scene/planSymbols.js";
 import { interactionStore, selectSnap, setGuides } from "./interactionStore.js";
 
 // 吸附（纯函数 + 会话对象）：0.1m 网格、其他模板项的边 / 中心线、花园边界；引导线写入 interactionStore.guides。
@@ -39,41 +40,6 @@ function roundToStep(value, step) {
   return clean(Math.round(value / step) * step);
 }
 
-// —— 私有几何助手 ——
-// TODO(integrate): 用 geometry.areaPoints / polygonBounds（G）替换。points 是相对锚点 (x, z) 的偏移 [[dx, dz], …]。
-function relativePolygonBounds(points) {
-  let minX = Infinity;
-  let maxX = -Infinity;
-  let minZ = Infinity;
-  let maxZ = -Infinity;
-  for (const point of points || []) {
-    const [dx, dz] = Array.isArray(point) ? point : [point?.x, point?.z];
-    if (!Number.isFinite(dx) || !Number.isFinite(dz)) continue;
-    minX = Math.min(minX, dx);
-    maxX = Math.max(maxX, dx);
-    minZ = Math.min(minZ, dz);
-    maxZ = Math.max(maxZ, dz);
-  }
-  if (!Number.isFinite(minX) || !Number.isFinite(minZ)) return null;
-  return { minX, maxX, minZ, maxZ };
-}
-
-// TODO(integrate): 用 planSymbols.rotatedRectCorners（F1）替换。与 Structures.jsx 同一约定：rotation.y = −θ，
-// 局部 (lx, lz) → 世界 c + lx·u + lz·v，u = (cos θ, sin θ)，v = (−sin θ, cos θ)。顺序 nw, ne, se, sw。
-function rotatedRectCorners(x, z, width, depth, rotationDeg) {
-  const theta = ((rotationDeg || 0) * Math.PI) / 180;
-  const cos = Math.cos(theta);
-  const sin = Math.sin(theta);
-  const hw = (width || 0) / 2;
-  const hd = (depth || 0) / 2;
-  return [
-    [-hw, -hd],
-    [hw, -hd],
-    [hw, hd],
-    [-hw, hd]
-  ].map(([lx, lz]) => [x + lx * cos - lz * sin, z + lx * sin + lz * cos]);
-}
-
 // 0 / 90 / 180 / 270°（含负角）视为轴对齐：包围盒就是（可能交换宽深的）矩形，边吸附仍然有意义。
 export function isAxisAligned(rotationDeg = 0) {
   const remainder = Math.abs(rotationDeg || 0) % 90;
@@ -81,25 +47,23 @@ export function isAxisAligned(rotationDeg = 0) {
 }
 
 // 项相对锚点 (x, z) 的范围：{ minDx, maxDx, minDz, maxDz, circle, radius, rotated }
-//   矩形：±width/2、±depth/2；圆：±radius；多边形：相对点的包围盒；结构按 rotationDeg 取旋转角点的包围盒，
-//   rotated = 非轴对齐（只吸尺寸与中心）。
+//   矩形：±width/2、±depth/2；圆：±radius；多边形（points 是相对锚点的偏移）：相对点的包围盒；
+//   结构按 rotationDeg 取旋转角点（planSymbols.rotatedRectCorners）的包围盒，rotated = 非轴对齐（只吸尺寸与中心）。
 export function itemExtent(kind, item) {
   if (!item) return null;
   if (item.shape === "circle") {
     const radius = Math.max(item.radius || 0, 0);
     return { minDx: -radius, maxDx: radius, minDz: -radius, maxDz: radius, circle: true, radius, rotated: false };
   }
-  if (item.shape === "polygon") {
-    const bounds = relativePolygonBounds(item.points);
-    if (bounds) {
-      return { minDx: bounds.minX, maxDx: bounds.maxX, minDz: bounds.minZ, maxDz: bounds.maxZ, circle: false, radius: 0, rotated: false };
-    }
+  if (isPolygon(item)) {
+    const bounds = polygonBounds(item.points);
+    return { minDx: bounds.minX, maxDx: bounds.maxX, minDz: bounds.minZ, maxDz: bounds.maxZ, circle: false, radius: 0, rotated: false };
   }
   const width = item.width || 0;
   const depth = item.depth || 0;
   const rotationDeg = kind === "structure" ? item.rotationDeg || 0 : 0;
   if (rotationDeg) {
-    const bounds = relativePolygonBounds(rotatedRectCorners(0, 0, width, depth, rotationDeg));
+    const bounds = polygonBounds(rotatedRectCorners(0, 0, width, depth, rotationDeg));
     return {
       minDx: clean(bounds.minX),
       maxDx: clean(bounds.maxX),
@@ -135,12 +99,9 @@ const ITEM_LISTS = [
   ["surface", "surfaces"]
 ];
 
-// TODO(integrate): G 给 geometry.findTemplateItem 加 "surface" 分支后删掉这里的兜底，直接用 findTemplateItem。
+// 被拖项 / 手柄目标的模板项（床位 / 禁植区 / 表面 / 台地 / 结构）：找不到返回 null 而不是 undefined。
 export function lookupTemplateItem(template, kind, id) {
-  const found = findTemplateItem(template, kind, id);
-  if (found) return found;
-  if (kind === "surface") return (template?.surfaces || []).find((item) => item.id === id) || null;
-  return null;
+  return findTemplateItem(template, kind, id) || null;
 }
 
 // 候选线：{ xs: [line], zs: [line] }，line = { value, id, kind, edge: "min" | "max" | "center", span: [lo, hi] }

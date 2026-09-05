@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 
-import { specimenFootprint } from "../geometry.js";
-import { STRUCTURE_KIND_LABELS } from "../labels.js";
-import { STRUCTURE_DEFAULTS, TEMPLATE_ITEM_DEFAULTS } from "../store/commands.js";
+import { SURFACE_Y, specimenFootprint } from "../geometry.js";
+import { STRUCTURE_KIND_LABELS, SURFACE_KIND_LABELS } from "../labels.js";
+import { STRUCTURE_DEFAULTS, SURFACE_DEFAULTS, TEMPLATE_ITEM_DEFAULTS } from "../store/commands.js";
 import { groundHitFromClient } from "./cameraRay.js";
 import { cancelFrame, requestFrame } from "./frame.js";
 import { interactionStore } from "./interactionStore.js";
@@ -16,10 +16,11 @@ import { interactionStore } from "./interactionStore.js";
 //
 // payload: { kind: "plant", plantId } | { kind: "structure", structureKind } | { kind: "terrace" }
 //        | { kind: "bed" } | { kind: "exclusion", shape: "circle" | "rectangle" }
+//        | { kind: "surface", surface: "path" | "paving" | "gravel" | "lawn" | "deck" }
 
 export const PALETTE_MIME = "application/x-garden-palette";
 
-const PAYLOAD_KINDS = new Set(["plant", "structure", "terrace", "bed", "exclusion"]);
+const PAYLOAD_KINDS = new Set(["plant", "structure", "terrace", "bed", "exclusion", "surface"]);
 
 export function encodePalettePayload(payload) {
   return JSON.stringify(payload);
@@ -35,6 +36,8 @@ export function normalizePalettePayload(raw) {
       return Object.hasOwn(STRUCTURE_KIND_LABELS, raw.structureKind) ? { kind: "structure", structureKind: raw.structureKind } : null;
     case "exclusion":
       return { kind: "exclusion", shape: raw.shape === "circle" ? "circle" : "rectangle" };
+    case "surface":
+      return Object.hasOwn(SURFACE_KIND_LABELS, raw.surface) ? { kind: "surface", surface: raw.surface } : null;
     default:
       return { kind: raw.kind };
   }
@@ -76,6 +79,9 @@ export function paletteFootprint(payload, profile) {
       return payload.shape === "circle"
         ? { ...TEMPLATE_ITEM_DEFAULTS.exclusion.circle, height: 0.02 }
         : { ...TEMPLATE_ITEM_DEFAULTS.exclusion.rectangle, height: 0.02 };
+    case "surface":
+      // 表面是贴地的薄片（SURFACE_Y 高于地面）：幽灵按种类的默认矩形体量，盒子高度取片的抬升量
+      return { ...(SURFACE_DEFAULTS[payload.surface] || SURFACE_DEFAULTS.path), height: SURFACE_Y };
     default:
       return null;
   }

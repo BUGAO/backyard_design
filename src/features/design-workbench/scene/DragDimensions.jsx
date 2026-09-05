@@ -1,9 +1,9 @@
 import { Html } from "@react-three/drei";
 
-import { BED_SLAB_HEIGHT, groundYAt, structureBaseY, surfaceYAt } from "../geometry.js";
+import { BED_SLAB_HEIGHT, findTemplateItem, groundYAt, structureBaseY, surfaceYAt } from "../geometry.js";
 import { dragTargetCenter } from "../interaction/dragMath.js";
 import { selectDrag, useInteraction } from "../interaction/interactionStore.js";
-import { itemExtent, lookupTemplateItem } from "../interaction/snapping.js";
+import { itemExtent } from "../interaction/snapping.js";
 
 // 拖动尺寸标注（Canvas 内，drei Html）：拖模板项 / 手柄时在对象中心上方显示「3.40 m × 1.90 m」+ 位置，
 // 圆形显示 r，旋转手柄显示角度，多边形取包围盒，植株只显示 (x, z)。
@@ -71,7 +71,7 @@ export function DragDimensions({ template, state, plantsById }) {
     z = center.z;
     y = surfaceYAt(template, x, z) + 0.2;
   } else {
-    item = lookupTemplateItem(template, kind, target.id);
+    item = findTemplateItem(template, kind, target.id);
     if (!item) return null;
     x = item.x;
     z = item.z;

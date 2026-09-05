@@ -4,7 +4,7 @@ import { useShallow } from "zustand/react/shallow";
 
 import { createDefaultState } from "../fixtures.js";
 import { findTemplateItem, withNormalizedState } from "../geometry.js";
-import { STRUCTURE_KIND_LABELS } from "../labels.js";
+import { STRUCTURE_KIND_LABELS, SURFACE_KIND_LABELS } from "../labels.js";
 import { cloneTemplate, templateItemName } from "./commands.js";
 import { createEditorStore } from "./editorStore.js";
 import {
@@ -132,17 +132,20 @@ export function useDesignEditor(api) {
   // 这里不再另挂 blur 监听——它注册得更早、先把批次关掉，随后拖拽工具落地的那一帧就会多记一条历史。
 
   // —— 目标 / 标签 ——
-  // target: { kind: "plant", id, index?, scope? } | { kind: "structure"|"terrace"|"area"|"exclusion", id }
+  // target: { kind: "plant", id, index?, scope? } | { kind: "structure"|"terrace"|"area"|"exclusion"|"surface", id }
+  //       | { kind: "handle", itemKind, id, handle }（缩放 / 旋转手柄：名字取 itemKind 的项）
 
   function targetName(target) {
     if (!target) return "对象";
     if (target.kind === "plant") return selectPlantsById(store.getState())[target.id]?.commonName || target.id;
-    return templateItemName(target.kind, findTemplateItem(selectTemplate(store.getState()), target.kind, target.id));
+    const kind = target.kind === "handle" ? target.itemKind : target.kind;
+    return templateItemName(kind, findTemplateItem(selectTemplate(store.getState()), kind, target.id));
   }
 
   function dragLabel(target) {
     if (!target) return "拖动";
     const name = targetName(target);
+    if (target.kind === "handle") return target.handle === "rotate" ? `旋转${name}` : `调整${name}尺寸`;
     if (target.kind === "plant" && target.scope !== "cluster" && Number.isInteger(target.index)) return `拖动${name}第${target.index + 1}株`;
     return `拖动${name}`;
   }
@@ -205,6 +208,10 @@ export function useDesignEditor(api) {
     return addAndAttach(() => actions.addStructure(kind, at), !at);
   }
 
+  function addSurface(surface, at) {
+    return addAndAttach(() => actions.addSurface(surface, at), !at);
+  }
+
   // —— 从库拖入画布：payload 来自 paletteDrag（已校验），x/z 是指针处的地面命中；无相机桥时为 undefined，
   // 命令退回 nextDropPoint / nextTemplateDropPoint。落点的边界夹紧与取整在命令里做。 ——
   function placeFromPalette(payload, x, z) {
@@ -234,6 +241,10 @@ export function useDesignEditor(api) {
         break;
       case "exclusion":
         changed = actions.addExclusion(payload.shape === "circle" ? "circle" : "rectangle", at);
+        break;
+      case "surface":
+        if (!Object.hasOwn(SURFACE_KIND_LABELS, payload.surface)) return false;
+        changed = actions.addSurface(payload.surface, at);
         break;
       default:
         return false;
@@ -449,6 +460,7 @@ export function useDesignEditor(api) {
     addExclusion,
     addTerrace,
     addStructure,
+    addSurface,
     placeFromPalette,
     resetTerrain,
     switchEditTarget: actions.setEditTarget,

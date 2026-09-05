@@ -1,5 +1,16 @@
-import { BED_SLAB_HEIGHT, groundYAt, resolveSpecimenPositions, specimenFootprint, structureBaseY, surfaceYAt } from "../geometry.js";
-import { structureKindLabel } from "../labels.js";
+import { shadeColor } from "../foliage.js";
+import {
+  MIN_POLYGON_POINTS,
+  areaPoints,
+  areaTopY,
+  polygonBounds,
+  resolveSpecimenPositions,
+  specimenFootprint,
+  structureBaseY,
+  surfaceYAt
+} from "../geometry.js";
+import { SURFACE_KIND_LABELS, structureKindLabel } from "../labels.js";
+import { SURFACE_COLORS } from "./surfaceMaterials.js";
 
 // 平面符号（plan 模式）的纯函数：冠幅圆、植物组标签、模板项描边与标签、缩放阈值、结构旋转足迹角点。
 // 全部只读 state / template / plantsById / selection，不碰 three，jsdom 可测；PlanSymbols.jsx 只负责把结果画出来。
@@ -16,14 +27,16 @@ export const CIRCLE_OUTLINE_SEGMENTS = 48;
 export const ITEM_LABEL_INSET_M = 0.15;
 // 选中项的描边 / 冠幅环颜色（与 SelectionFootprint 同色）。
 export const SELECTED_COLOR = "#f3c64e";
-// 各类模板项的描边颜色；表面按材质色的深一档，读得出材质又不与填充混在一起。
+// 各类模板项的描边颜色；表面按材质色（scene/surfaceMaterials.js）压暗一档，读得出材质又不与填充混在一起。
 export const OUTLINE_COLORS = { area: "#7a5b3a", exclusion: "#cf6c5a", terrace: "#8a7a55", structure: "#5c5f58" };
-// TODO(integrate): 与 G 的 scene/surfaceMaterials.js 材质色对齐（path #c9b99a / paving #b9b3a6 / gravel #cfc6b2 / lawn #9cb86f / deck #a87c4f 的深一档）。
-export const SURFACE_OUTLINE_COLORS = { path: "#a08d6c", paving: "#8c877b", gravel: "#a39a86", lawn: "#6d8c47", deck: "#7c5836" };
+const SURFACE_OUTLINE_SHADE = 0.78;
+export const SURFACE_OUTLINE_COLORS = Object.fromEntries(
+  Object.entries(SURFACE_COLORS).map(([kind, color]) => [kind, shadeColor(color, SURFACE_OUTLINE_SHADE)])
+);
 const SURFACE_FALLBACK_COLOR = "#8f8a7e";
-// TODO(integrate): 换成 labels.surfaceKindLabel（G 在 labels.js 加 SURFACE_KIND_LABELS 后）。
-const SURFACE_LABELS = { path: "小径", paving: "铺装", gravel: "砾石", lawn: "草坪", deck: "木平台" };
 const DEFAULT_PLANT_COLOR = "#6f9c61";
+// 描边 / 标签抬离区域顶面（geometry.areaTopY）的高度：床板顶 +0.02、禁植区色片 +0.015（= 地面 +0.08）、表面片 +0.02（= 地面 +0.05）。
+const AREA_OUTLINE_LIFT = { area: 0.02, exclusion: 0.015, surface: 0.02 };
 
 const DEG = Math.PI / 180;
 
@@ -36,36 +49,19 @@ function isDrawnGroup(group) {
   return Boolean(group?.enabled) && (group.count ?? 0) > 0;
 }
 
-// —— 多边形私有助手 ——
-// TODO(integrate): 换成 geometry.areaPoints / polygonBounds（G 的多边形助手合入后删除这两个）。
-function polygonAbsolutePoints(area) {
-  const points = Array.isArray(area?.points) ? area.points : [];
-  return points
-    .filter((point) => Array.isArray(point) && Number.isFinite(point[0]) && Number.isFinite(point[1]))
-    .map(([dx, dz]) => [(area.x || 0) + dx, (area.z || 0) + dz]);
+// 多边形的绝对顶点：只取有效顶点（坏数据不进描边），≥3 个走 geometry.areaPoints（锚点 + 偏移）；
+// 退化多边形（顶点不足）只把有效顶点按锚点平移，描边 / 标签自行按点数兜底。
+function polygonOutlinePoints(area) {
+  const valid = (Array.isArray(area?.points) ? area.points : []).filter(
+    (point) => Array.isArray(point) && Number.isFinite(point[0]) && Number.isFinite(point[1])
+  );
+  if (valid.length >= MIN_POLYGON_POINTS) return areaPoints({ ...area, points: valid });
+  return valid.map(([dx, dz]) => [(area.x || 0) + dx, (area.z || 0) + dz]);
 }
 
-function pointsBounds(points) {
-  let minX = Infinity;
-  let minZ = Infinity;
-  let maxX = -Infinity;
-  let maxZ = -Infinity;
-  for (const [x, z] of points) {
-    if (x < minX) minX = x;
-    if (x > maxX) maxX = x;
-    if (z < minZ) minZ = z;
-    if (z > maxZ) maxZ = z;
-  }
-  return { minX, minZ, maxX, maxZ };
-}
-
-// 区域顶面高度：床板顶、禁植区色片、表面片各自略高于所在地面，描边与标签都站在上面。
-// TODO(integrate): 换成 geometry.areaTopY(template, kind, area)。
-function areaTopY(template, kind, area) {
-  const ground = groundYAt(template, area.x || 0, area.z || 0);
-  if (kind === "area") return ground + BED_SLAB_HEIGHT + 0.02;
-  if (kind === "exclusion") return ground + 0.08;
-  return ground + 0.05;
+// 区域描边 / 标签的高度：区域顶面（geometry.areaTopY）再抬一点，压过床板 / 色片 / 表面片本身。
+function areaOutlineY(template, kind, area) {
+  return areaTopY(template, kind, area) + (AREA_OUTLINE_LIFT[kind] ?? AREA_OUTLINE_LIFT.surface);
 }
 
 function terraceTopY(terrace) {
@@ -105,7 +101,7 @@ export function areaOutlinePoints(area) {
       return [(area.x || 0) + Math.cos(angle) * radius, (area.z || 0) + Math.sin(angle) * radius];
     });
   }
-  if (area.shape === "polygon") return polygonAbsolutePoints(area);
+  if (area.shape === "polygon") return polygonOutlinePoints(area);
   return rotatedRectCorners(area.x, area.z, area.width, area.depth, 0);
 }
 
@@ -181,7 +177,7 @@ export function itemOutlines(template, selection = null) {
     for (const area of list) {
       const points = areaOutlinePoints(area);
       if (points.length < 3) continue;
-      const y = areaTopY(template, kind, area);
+      const y = areaOutlineY(template, kind, area);
       const selected = isSelectedItem(selection, kind, area.id);
       outlines.push({
         id: area.id,
@@ -229,7 +225,7 @@ export function itemLabelText(kind, item) {
   if (kind === "structure") return structureKindLabel(item?.kind);
   if (kind === "terrace") return "台地";
   if (kind === "area") return "种植床";
-  if (kind === "surface") return SURFACE_LABELS[item?.surface] || "表面";
+  if (kind === "surface") return SURFACE_KIND_LABELS[item?.surface] || "表面";
   return "禁植区";
 }
 
@@ -237,9 +233,9 @@ export function itemLabelText(kind, item) {
 function areaLabelAnchor(area) {
   if (area.shape === "circle") return { x: area.x || 0, z: area.z || 0, anchor: "center" };
   if (area.shape === "polygon") {
-    const points = polygonAbsolutePoints(area);
+    const points = polygonOutlinePoints(area);
     if (points.length === 0) return { x: area.x || 0, z: area.z || 0, anchor: "center" };
-    const bounds = pointsBounds(points);
+    const bounds = polygonBounds(points);
     return { x: bounds.minX + ITEM_LABEL_INSET_M, z: bounds.minZ + ITEM_LABEL_INSET_M, anchor: "nw" };
   }
   return {
@@ -273,7 +269,7 @@ export function itemLabels(template, selection = null) {
         text: itemLabelText(kind, area),
         x,
         z,
-        y: areaTopY(template, kind, area),
+        y: areaOutlineY(template, kind, area),
         anchor,
         selected: isSelectedItem(selection, kind, area.id)
       });

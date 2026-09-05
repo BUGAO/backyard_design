@@ -1,7 +1,7 @@
 /* 阶段 2 吸附与标注（工具条「吸附」开关 / 拖动尺寸标注）样式。所有者：F3 吸附标注 agent。 */
 
-/* —— 「吸附」开关：与视角工具条同一行、同一种胶囊外观；aria-pressed 决定按下态 —— */
-.scene-snap-toggle {
+/* —— dock 里的开关胶囊（「吸附」「平面符号」）：与视角工具条同一行、同一种胶囊外观；aria-pressed 决定按下态 —— */
+.scene-dock-toggle {
   align-items: center;
   background: rgba(255, 254, 251, 0.92);
   border: 1px solid var(--line);
@@ -17,13 +17,13 @@
   white-space: nowrap;
 }
 
-.scene-snap-toggle:hover {
+.scene-dock-toggle:hover {
   color: var(--primary-deep);
   filter: none;
 }
 
-.scene-snap-toggle.active,
-.scene-snap-toggle[aria-pressed="true"] {
+.scene-dock-toggle.active,
+.scene-dock-toggle[aria-pressed="true"] {
   background: var(--primary);
   border-color: var(--primary);
   color: #fff;

@@ -559,4 +559,42 @@ describe("useDragTool：手柄缩放 / 旋转与吸附接缝", () => {
     act(() => window.dispatchEvent(pointerEvent("pointerup", at([platform.x + 2, platformY, platform.z]))));
     expect(snapper.end).toHaveBeenCalledTimes(2);
   });
+
+  test("移动模板项：snapper 返回新点时按吸附值原样提交（半宽 1.125 的平台不被 0.05 取整推离吸附边）；返回同一点时仍按 0.05 取整", () => {
+    const snapper = {
+      move: vi.fn((target, point) => ({ ...point, x: -3.375, z: -0.52 })),
+      edge: vi.fn((target, axis, value) => value),
+      size: vi.fn((value) => value),
+      angle: vi.fn((deg) => deg),
+      end: vi.fn()
+    };
+    const { tool, tick, callbacks, at, downEvent } = setup({ snapper });
+    const target = { kind: "structure", id: platform.id };
+    act(() => {
+      tool.beginDrag(downEvent([platform.x, platform.height, platform.z]), target);
+    });
+    act(() => {
+      window.dispatchEvent(pointerEvent("pointermove", at([1, platform.height, 2.5])));
+      tick();
+    });
+    expect(snapper.move).toHaveBeenCalledTimes(1);
+    expect(snapper.move.mock.calls[0][0]).toBe(target);
+    expect(callbacks.onMoveTemplateItem).toHaveBeenLastCalledWith("structure", platform.id, -3.375, -0.52);
+
+    // 吸附关闭 / 不适用：snapper 原样返回同一个点 → 沿用 0.05 取整
+    snapper.move.mockImplementation((_, point) => point);
+    act(() => {
+      window.dispatchEvent(pointerEvent("pointermove", at([1.03, platform.height, 2.57])));
+      tick();
+    });
+    expect(snapper.move).toHaveBeenCalledTimes(2);
+    const [, , x, z] = callbacks.onMoveTemplateItem.mock.calls.at(-1);
+    expect(Math.abs(x / 0.05 - Math.round(x / 0.05))).toBeLessThan(1e-6);
+    expect(Math.abs(z / 0.05 - Math.round(z / 0.05))).toBeLessThan(1e-6);
+    // 抓取偏移 + 取整后仍落在指针附近（不再是上一帧的吸附值）
+    expect(Math.abs(x - 1.03)).toBeLessThan(0.1);
+    expect(Math.abs(z - 2.57)).toBeLessThan(0.1);
+    act(() => window.dispatchEvent(pointerEvent("pointerup", at([1.03, platform.height, 2.57]))));
+    expect(snapper.end).toHaveBeenCalledTimes(1);
+  });
 });

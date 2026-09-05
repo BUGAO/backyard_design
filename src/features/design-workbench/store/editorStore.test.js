@@ -1,4 +1,4 @@
-import { describe, expect, test } from "vitest";
+import { afterEach, describe, expect, test, vi } from "vitest";
 
 import { createBuiltinTemplate, createDefaultState } from "../fixtures.js";
 import { templateBounds, withNormalizedState } from "../geometry.js";
@@ -23,6 +23,8 @@ function setup(options = {}) {
 
 const rose = (store) => store.getState().doc.state.plants.find((plant) => plant.plantId === "rose");
 const past = (store) => store.getState().history.past;
+
+afterEach(() => vi.restoreAllMocks());
 
 describe("editorStore", () => {
   test("拖拽批次只产生一条历史，undo 回到起点坐标", () => {
@@ -289,6 +291,52 @@ describe("editorStore", () => {
     store.getState().setEditTarget("plants");
     expect(store.getState().selection).toBeNull();
     expect(store.getState().editTarget).toBe("plants");
+  });
+
+  test("addSurface：按种类默认矩形 + 「木平台 1」计数命名 + 选中；重命名 / 微调 / 删除 / resetTerrain 都认识表面；未知种类不入历史", () => {
+    // 模板项 id 用 Date.now()：连续两次添加要落在不同毫秒
+    let clock = 1_700_000_000_000;
+    vi.spyOn(Date, "now").mockImplementation(() => (clock += 1));
+    const { store } = setup();
+    const { addSurface, renameArea, removeTemplateItem, resetTerrain, nudgeSelection, undo } = store.getState();
+    const surfaces = () => selectTemplate(store.getState()).surfaces;
+
+    expect(addSurface("deck")).toBe(true);
+    const deck = surfaces().at(-1);
+    expect(deck).toMatchObject({ name: "木平台 1", shape: "rectangle", surface: "deck", width: 3, depth: 2.4 });
+    expect(store.getState().selection).toEqual({ kind: "surface", id: deck.id });
+    expect(selectUndoLabel(store.getState())).toBe("添加木平台");
+    expect(store.getState().doc.layoutDirty).toBe(true);
+
+    expect(addSurface("deck", { x: 1.02, z: -2.51 })).toBe(true);
+    const second = surfaces().at(-1);
+    expect(second).toMatchObject({ name: "木平台 2", x: 1, z: -2.5 });
+    expect(second.id).not.toBe(deck.id);
+    expect(addSurface("marble")).toBe(false);
+    expect(past(store)).toHaveLength(2);
+
+    // 方向键微调走 moveTemplateItem（findTemplateItem 认识 surface）
+    expect(nudgeSelection(0.1, 0)).toBe(true);
+    expect(surfaces().at(-1).x).toBeCloseTo(1.1);
+    expect(selectUndoLabel(store.getState())).toBe("移动木平台 2");
+
+    renameArea(deck.id, "后院木平台");
+    expect(selectUndoLabel(store.getState())).toBe("重命名木平台 1");
+    expect(surfaces().find((surface) => surface.id === deck.id).name).toBe("后院木平台");
+
+    expect(removeTemplateItem("surface", deck.id)).toBe(true);
+    expect(selectUndoLabel(store.getState())).toBe("删除后院木平台");
+    expect(store.getState().selection).toBeNull();
+    expect(surfaces().map((surface) => surface.id)).toEqual(["stair-path", second.id]);
+
+    // 恢复默认地形连内置的中央小径一起找回，用户加的表面被换掉；可撤销
+    removeTemplateItem("surface", "stair-path");
+    expect(surfaces().some((surface) => surface.id === "stair-path")).toBe(false);
+    expect(resetTerrain()).toBe(true);
+    expect(surfaces().map((surface) => surface.id)).toEqual(["stair-path"]);
+    expect(surfaces()[0]).toMatchObject({ shape: "polygon", surface: "path" });
+    undo();
+    expect(surfaces().map((surface) => surface.id)).toEqual([second.id]);
   });
 
   test("无变化的编辑不入历史、不置脏：同值模板项 / 布局元数据、移到同一坐标的模板项与植株", () => {

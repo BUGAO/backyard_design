@@ -1,4 +1,7 @@
 import {
+  POLYGON_DEFAULT_SIZES,
+  SURFACE_DEFAULT_SIZES,
+  SURFACE_KINDS,
   clampPlantPosition,
   clampTemplateItemPosition,
   findTemplateItem,
@@ -9,7 +12,7 @@ import {
   resolveSpecimenPositions,
   roundTo
 } from "../geometry.js";
-import { structureKindLabel } from "../labels.js";
+import { structureKindLabel, surfaceKindLabel } from "../labels.js";
 
 // 文档变更命令：每个命令签名 (doc, ctx, ...args) => doc'，纯函数、不改入参。
 //   doc = { state, templateDraft, layoutDirty }
@@ -30,12 +33,16 @@ export const STRUCTURE_DEFAULTS = {
   tree: { width: 2.4, depth: 2.4, height: 2.8 }
 };
 
-// 台地 / 种植床 / 禁植区的默认体量（添加命令与拖入幽灵共用）。
+// 台地 / 种植床 / 禁植区的默认体量（添加命令与拖入幽灵共用）；床位 / 矩形禁植区的数字与几何层的
+// 多边形绘制兜底（POLYGON_DEFAULT_SIZES）是同一份，矩形与多边形版本体量一致。
 export const TEMPLATE_ITEM_DEFAULTS = {
   terrace: { width: 4, depth: 2.5, elevation: 0.5 },
-  bed: { width: 2.4, depth: 1.4 },
-  exclusion: { circle: { radius: 0.8 }, rectangle: { width: 1.6, depth: 1.0 } }
+  bed: POLYGON_DEFAULT_SIZES.area,
+  exclusion: { circle: { radius: 0.8 }, rectangle: POLYGON_DEFAULT_SIZES.exclusion }
 };
+
+// 表面（小径 / 铺装 / 砾石 / 草坪 / 木平台）的默认体量：与绘制兜底 / 拖入幽灵共用几何层的同一份数字。
+export const SURFACE_DEFAULTS = SURFACE_DEFAULT_SIZES;
 
 // 模板项没有显式落点时的起始锚点：台地默认放在上层（z−），其余放园心。
 const TEMPLATE_ITEM_ANCHORS = { terrace: { x: 0, z: -1.5 }, default: { x: 0, z: 0 } };
@@ -82,6 +89,7 @@ export function templateItemName(kind, item) {
   if (kind === "structure") return structureKindLabel(item?.kind);
   if (kind === "terrace") return "台地";
   if (kind === "area") return "种植床";
+  if (kind === "surface") return item?.surface ? surfaceKindLabel(item.surface) : "表面";
   return "禁植区";
 }
 
@@ -236,10 +244,10 @@ export function updateTemplateItemCommand(doc, ctx, kind, id, patch) {
   });
 }
 
-// 一次提交同时改床位名与其 zone 名（禁植区只有自身名字）。
+// 一次提交同时改床位名与其 zone 名（禁植区 / 表面只有自身名字）。
 export function renameAreaCommand(doc, ctx, id, name) {
   return editTemplateCommand(doc, ctx, (next) => {
-    const area = findTemplateItem(next, "area", id) || findTemplateItem(next, "exclusion", id);
+    const area = findTemplateItem(next, "area", id) || findTemplateItem(next, "exclusion", id) || findTemplateItem(next, "surface", id);
     if (!area) return;
     area.name = name;
     const zone = (next.zones || []).find((candidate) => candidate.id === (area.zoneId || area.id));
@@ -252,6 +260,7 @@ export function removeTemplateItemCommand(doc, ctx, kind, id) {
     if (kind === "terrace") next.terraces = (next.terraces || []).filter((item) => item.id !== id);
     if (kind === "structure") next.structures = (next.structures || []).filter((item) => item.id !== id);
     if (kind === "exclusion") next.exclusionAreas = (next.exclusionAreas || []).filter((item) => item.id !== id);
+    if (kind === "surface") next.surfaces = (next.surfaces || []).filter((item) => item.id !== id);
     if (kind === "area") {
       next.plantableAreas = (next.plantableAreas || []).filter((item) => item.id !== id);
       next.zones = (next.zones || []).filter((zone) => zone.id !== id || (next.plantableAreas || []).some((area) => area.zoneId === zone.id));
@@ -300,6 +309,25 @@ export function addTerraceCommand(doc, ctx, id, at) {
   });
 }
 
+// 「小径 1」「小径 2」…：取第一个没被占用的序号（内置的「中央台阶与平台」不占号，删掉中间一个也不会重名）。
+function nextItemName(items, label) {
+  const taken = new Set((items || []).map((item) => item?.name));
+  let ordinal = 1;
+  while (taken.has(`${label} ${ordinal}`)) ordinal += 1;
+  return `${label} ${ordinal}`;
+}
+
+// 表面：先按种类的默认体量放一块矩形（多边形轮廓交给绘制工具）；名字按材质名编号。未知种类返回原 doc。
+export function addSurfaceCommand(doc, ctx, id, surface, at) {
+  if (!SURFACE_KINDS.includes(surface)) return doc;
+  const size = SURFACE_DEFAULTS[surface];
+  const drop = templateDropPoint(ctx.template, "surface", size, at);
+  return editTemplateCommand(doc, ctx, (next) => {
+    next.surfaces = next.surfaces || [];
+    next.surfaces.push({ id, name: nextItemName(next.surfaces, surfaceKindLabel(surface)), shape: "rectangle", surface, x: drop.x, z: drop.z, ...size });
+  });
+}
+
 export function addStructureCommand(doc, ctx, id, kind, at) {
   const size = STRUCTURE_DEFAULTS[kind] || STRUCTURE_DEFAULTS.platform;
   const drop = templateDropPoint(ctx.template, "structure", size, at);
@@ -309,13 +337,14 @@ export function addStructureCommand(doc, ctx, id, kind, at) {
   });
 }
 
-// 把内置后院的地形与硬景观拷回当前布局草稿（挡土墙/台阶/栅栏/台地一键找回）
+// 把内置后院的地形与硬景观拷回当前布局草稿（挡土墙/台阶/栅栏/台地/中央小径一键找回）
 export function resetTerrainCommand(doc, ctx) {
   const { builtin } = ctx;
   if (!builtin) return doc;
   return editTemplateCommand(doc, ctx, (next) => {
     next.terraces = cloneTemplate(builtin.terraces || []);
     next.structures = cloneTemplate(builtin.structures || []);
+    next.surfaces = cloneTemplate(builtin.surfaces || []);
     next.widthM = builtin.widthM;
     next.depthM = builtin.depthM;
   });

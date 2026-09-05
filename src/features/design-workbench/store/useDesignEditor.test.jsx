@@ -202,6 +202,65 @@ describe("useDesignEditor：拖拽批次接缝", () => {
   });
 });
 
+describe("useDesignEditor：表面按钮与手柄批次标签", () => {
+  test("addSurface 走 attach：添加「小径 1」并吸附到指针；无场景 API 时直接添加一条「添加小径」历史", async () => {
+    const { result, beginAttach } = await setup();
+    act(() => {
+      result.current.addSurface("path");
+    });
+    const path = selectTemplate(result.current.store.getState()).surfaces.at(-1);
+    expect(path).toMatchObject({ name: "小径 1", surface: "path", width: 3, depth: 0.9 });
+    expect(beginAttach).toHaveBeenCalledWith({ kind: "surface", id: path.id });
+    expect(result.current.status).toBe("已添加小径 1：移动指针定位，点击落下，Esc 取消");
+    act(() => {
+      result.current.onDragEnd({ kind: "surface", id: path.id }, { cancelled: false, mode: "attach" });
+    });
+    expect(result.current.undoLabel).toBe("添加并放置小径 1");
+
+    const headless = await setup({ scene: false });
+    act(() => {
+      headless.result.current.addSurface("lawn");
+    });
+    expect(headless.result.current.undoLabel).toBe("添加草坪");
+    expect(selectTemplate(headless.result.current.store.getState()).surfaces.at(-1)).toMatchObject({ name: "草坪 1", surface: "lawn" });
+  });
+
+  test("手柄会话的批次标签：缩放 → 「调整X尺寸」，旋转 → 「旋转X」，表面按材质名兜底", async () => {
+    const { result } = await setup();
+    act(() => {
+      result.current.onDragStart();
+      result.current.updateTemplateItem("area", "sunny-west-bed", { x: -3.4, width: 4.4 });
+      result.current.onDragEnd({ kind: "handle", itemKind: "area", id: "sunny-west-bed", handle: "e" }, { cancelled: false, mode: "pointer" });
+    });
+    expect(result.current.undoLabel).toBe("调整西侧向阳花床尺寸");
+    expect(selectTemplate(result.current.store.getState()).plantableAreas[0]).toMatchObject({ x: -3.4, width: 4.4 });
+
+    act(() => {
+      result.current.onDragStart();
+      result.current.updateTemplateItem("structure", "stair-landing", { rotationDeg: 90 });
+      result.current.onDragEnd({ kind: "handle", itemKind: "structure", id: "stair-landing", handle: "rotate" }, { cancelled: false, mode: "pointer" });
+    });
+    expect(result.current.undoLabel).toBe("旋转台阶下石板平台");
+
+    // 取消（Esc）回滚整个手柄批次
+    act(() => {
+      result.current.onDragStart();
+      result.current.updateTemplateItem("structure", "stair-landing", { rotationDeg: 180 });
+      result.current.onDragEnd({ kind: "handle", itemKind: "structure", id: "stair-landing", handle: "rotate" }, { cancelled: true, mode: "pointer" });
+    });
+    expect(selectTemplate(result.current.store.getState()).structures.find((structure) => structure.id === "stair-landing").rotationDeg).toBe(90);
+    expect(result.current.undoLabel).toBe("旋转台阶下石板平台");
+
+    // 表面（无名时）按材质名兜底
+    act(() => {
+      result.current.onDragStart();
+      result.current.updateTemplateItem("surface", "stair-path", { x: 0.1 });
+      result.current.onDragEnd({ kind: "surface", id: "stair-path" }, { cancelled: false, mode: "pointer" });
+    });
+    expect(result.current.undoLabel).toBe("拖动中央台阶与平台");
+  });
+});
+
 describe("useDesignEditor：placeFromPalette（从库拖入）", () => {
   test("植物 / 结构 / 台地 / 床位 / 禁植区按落点分发（夹紧 + 取整）；无落点退回默认落点", async () => {
     const { result, beginAttach } = await setup();
@@ -242,6 +301,30 @@ describe("useDesignEditor：placeFromPalette（从库拖入）", () => {
     const exclusion = selectTemplate(result.current.store.getState()).exclusionAreas.at(-1);
     expect(exclusion).toMatchObject({ shape: "circle", radius: 0.8, x: 0.5, z: 0.5 });
     expect(result.current.selection).toEqual({ kind: "exclusion", id: exclusion.id });
+  });
+
+  test("表面 payload：按落点添加默认矩形并选中；未知种类被拒绝", async () => {
+    const { result, beginAttach } = await setup();
+    let changed;
+    act(() => {
+      changed = result.current.placeFromPalette({ kind: "surface", surface: "gravel" }, 2.02, 1.01);
+    });
+    expect(changed).toBe(true);
+    const gravel = selectTemplate(result.current.store.getState()).surfaces.at(-1);
+    expect(gravel).toMatchObject({ name: "砾石 1", shape: "rectangle", surface: "gravel", x: 2, z: 1, width: 2.4, depth: 1.8 });
+    expect(result.current.selection).toEqual({ kind: "surface", id: gravel.id });
+    expect(result.current.undoLabel).toBe("添加砾石");
+    expect(result.current.status).toBe("已把砾石 1放到画布上");
+    expect(beginAttach).not.toHaveBeenCalled();
+
+    const before = result.current.state;
+    const surfacesBefore = selectTemplate(result.current.store.getState()).surfaces;
+    act(() => {
+      changed = result.current.placeFromPalette({ kind: "surface", surface: "marble" }, 1, 1);
+    });
+    expect(changed).toBe(false);
+    expect(result.current.state).toBe(before);
+    expect(selectTemplate(result.current.store.getState()).surfaces).toBe(surfacesBefore);
   });
 
   test("已在设计中的植物、未知植物 / 结构种类 / payload 被拒绝，文档不变", async () => {

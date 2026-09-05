@@ -1,23 +1,27 @@
 import { Trash2 } from "lucide-react";
 
 import { HeightField, NumberField } from "../fields.jsx";
-import { findTemplateItem, plantCenter, resolveSpecimenPositions } from "../geometry.js";
+import { areaPoints, findTemplateItem, isPolygon, plantCenter, polygonArea, resolveSpecimenPositions } from "../geometry.js";
 import {
   LIGHT_OPTIONS,
   PH_OPTIONS,
+  SURFACE_OPTIONS,
   WATER_OPTIONS,
   lightLabel,
   maintenanceLabel,
   phLabel,
   plantTypeLabel,
   structureKindLabel,
+  surfaceKindLabel,
   waterLabel
 } from "../labels.js";
 import { useEditorStore } from "../store/EditorStoreProvider.jsx";
 
 // —— 选中对象的上下文卡：画布左下角浮动，选什么显示什么 ——
-// 撤销层的两个辅助动作（失焦封口 sealHistory、床位重命名 renameArea）直接从 store 上下文取，
+// 撤销层的两个辅助动作（失焦封口 sealHistory、区域重命名 renameArea）直接从 store 上下文取，
 // 不再多穿一层 props。
+// 床位 / 禁植区 / 表面共用 AreaCard：表面多一个「表面类型」下拉；多边形轮廓不给宽深输入，只显示顶点数与面积
+// （顶点在画布里拖，顶点行由多边形编辑工具接手）。
 
 export function SelectionCard({
   selection,
@@ -79,7 +83,7 @@ export function SelectionCard({
   return (
     <AreaCard
       area={item}
-      isBed={isBed}
+      kind={selection.kind}
       zone={zone}
       update={(patch) => updateTemplateItem(selection.kind, item.id, patch)}
       updateZone={(patch) => updateZone(item.zoneId || item.id, patch)}
@@ -231,12 +235,18 @@ function TerraceCard({ terrace, update, remove, sealHistory }) {
   );
 }
 
-function AreaCard({ area, isBed, zone, update, updateZone, rename, remove, sealHistory }) {
+const SURFACE_HINT = "落在小径 / 铺装 / 木平台上的植物会触发硬性警告（通行净空 / 表面冲突）；草坪与砾石不阻挡种植。";
+
+function AreaCard({ area, kind, zone, update, updateZone, rename, remove, sealHistory }) {
+  const isBed = kind === "area";
+  const isSurface = kind === "surface";
+  const polygon = isPolygon(area);
+  const kindLabel = isBed ? "种植床" : isSurface ? `表面 · ${surfaceKindLabel(area.surface)}` : "禁植区";
   return (
     <div className="selection-card" aria-label={`已选中${area.name}`} onBlur={() => sealHistory()}>
       <div className="card-head">
         <strong>{area.name}</strong>
-        <span className="card-kind">{isBed ? "种植床" : "禁植区"}</span>
+        <span className="card-kind">{kindLabel}</span>
       </div>
       <ShortcutHints items={[["↑↓←→", "微调 0.1m（Shift 0.5m）"], ["Delete", "删除"]]} />
       <label>
@@ -246,7 +256,7 @@ function AreaCard({ area, isBed, zone, update, updateZone, rename, remove, sealH
       <div className="card-grid">
         <NumberField label="中心 X" value={area.x} onChange={(x) => update({ x })} />
         <NumberField label="中心 Z" value={area.z} onChange={(z) => update({ z })} />
-        {area.shape === "circle" ? (
+        {polygon ? null : area.shape === "circle" ? (
           <NumberField label="半径（米）" value={area.radius} min={0.2} onChange={(radius) => update({ radius: Math.max(radius, 0.2) })} />
         ) : (
           <>
@@ -255,6 +265,19 @@ function AreaCard({ area, isBed, zone, update, updateZone, rename, remove, sealH
           </>
         )}
       </div>
+      {polygon ? (
+        <p className="card-hint" aria-label="多边形信息">
+          顶点 {area.points.length} 个 · 面积 {polygonArea(areaPoints(area)).toFixed(2)} m²（在画布中拖动顶点调整轮廓）
+        </p>
+      ) : null}
+      {isSurface ? (
+        <label>
+          <span>表面类型</span>
+          <select aria-label="表面类型" value={area.surface || "path"} onChange={(event) => update({ surface: event.target.value })}>
+            {SURFACE_OPTIONS.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+          </select>
+        </label>
+      ) : null}
       {isBed ? (
         <div className="card-grid">
           <label><span>光照条件</span>
@@ -274,7 +297,7 @@ function AreaCard({ area, isBed, zone, update, updateZone, rename, remove, sealH
           </label>
         </div>
       ) : (
-        <p className="card-hint">落入禁植区的植物会触发硬性警告（如树根保护、小径净空）。</p>
+        <p className="card-hint">{isSurface ? SURFACE_HINT : "落入禁植区的植物会触发硬性警告（如树根保护、小径净空）。"}</p>
       )}
       <button type="button" className="icon-button danger" onClick={remove} aria-label={`删除${area.name}`}>
         <Trash2 size={14} /> 删除该区域

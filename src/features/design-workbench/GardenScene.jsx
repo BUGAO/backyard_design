@@ -16,6 +16,7 @@ import { SceneToolbar } from "./scene/SceneToolbar.jsx";
 //
 // view / onViewChange：可选受控视角；不传时退回内部 state。insets 透传给场景相机。
 // onDragStart / onDragEnd：拖拽批次回调（Workbench 接 store 的 beginBatch/endBatch/cancelBatch）；
+// onResizeTemplateItem(kind, id, patch)：缩放 / 旋转手柄每帧的补丁（Workbench 接 updateTemplateItem）；
 // onPlaceFromPalette(payload, x, z)：从库拖入画布的落点回调（无相机桥时 x/z 为 undefined，调用方退回 nextDropPoint）；
 // sceneApiRef：场景 API（beginAttach / endDrag / groundHitFromClient…），bridgeRef：相机桥 —— 都可选，
 // 不传时场景内部自备 ref。data-view / data-dragging 走 React，data-camera 由 CameraRig 直写 DOM。
@@ -31,6 +32,7 @@ export function GardenScene({
   conflictSpecimenIds,
   onMovePlant,
   onMoveTemplateItem,
+  onResizeTemplateItem,
   captureRef,
   view: controlledView,
   onViewChange,
@@ -147,6 +149,7 @@ export function GardenScene({
               setDragging={setDragging}
               onMovePlant={onMovePlant}
               onMoveTemplateItem={onMoveTemplateItem}
+              onResizeTemplateItem={onResizeTemplateItem}
               controlsRef={controlsRef}
               bridgeRef={bridge}
               sceneElementRef={sectionRef}

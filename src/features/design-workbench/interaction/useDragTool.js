@@ -139,12 +139,17 @@ export function useDragTool(options) {
         if (patch) opts().onResizeTemplateItem?.(target.itemKind, target.id, patch);
         return;
       }
-      // 移动：吸附接缝给出吸附后的中心；没有 snapper 或返回无效值时原样使用。
+      // 移动：吸附接缝给出吸附后的中心；没有 snapper、吸附关闭（返回同一个点）或返回无效值时原样使用。
       const snapped = snapper?.move?.(target, next, session.modifiers);
-      const point = snapped && Number.isFinite(snapped.x) && Number.isFinite(snapped.z) ? { x: snapped.x, z: snapped.z, y: next.y } : next;
+      const didSnap = Boolean(snapped) && snapped !== next && Number.isFinite(snapped.x) && Number.isFinite(snapped.z);
+      const point = didSnap ? { x: snapped.x, z: snapped.z, y: next.y } : next;
       if (target.kind === "plant") {
         const moveOptions = target.scope === "cluster" ? { moveSpecimens: true } : { specimenIndex: target.index };
         opts().onMovePlant?.(target.id, point.x, point.z, moveOptions);
+      } else if (didSnap) {
+        // 吸附后的中心 = 网格 / 候选边 + 半宽，已经是干净的精确值：再按 0.05 取整会把半宽不是 0.05 倍数的项
+        // （如 2.25 m 宽的平台）推离吸附边，所以原样提交。
+        opts().onMoveTemplateItem?.(target.kind, target.id, point.x, point.z);
       } else {
         opts().onMoveTemplateItem?.(target.kind, target.id, roundTo(point.x), roundTo(point.z));
       }

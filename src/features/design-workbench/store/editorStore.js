@@ -2,13 +2,14 @@ import { createStore } from "zustand/vanilla";
 
 import { createDefaultState } from "../fixtures.js";
 import { findTemplateItem } from "../geometry.js";
-import { structureKindLabel } from "../labels.js";
+import { structureKindLabel, surfaceKindLabel } from "../labels.js";
 import {
   addBedCommand,
   addCustomPlantCommand,
   addExclusionCommand,
   addPlantCommand,
   addStructureCommand,
+  addSurfaceCommand,
   addTerraceCommand,
   editTemplateCommand,
   movePlantCommand,
@@ -43,7 +44,7 @@ import { selectBuiltinTemplate, selectPlantsById, selectSavedTemplate, selectTem
 // 状态：
 //   doc        { state, templateDraft, layoutDirty } —— 唯一入历史的部分
 //   history    见 history.js
-//   selection  null | { kind: "plant"|"structure"|"terrace"|"area"|"exclusion", id, index? }
+//   selection  null | { kind: "plant"|"structure"|"terrace"|"area"|"exclusion"|"surface", id, index? }
 //   editTarget "plants" | "build"
 //   catalog    { templates, plants }（服务端目录，不入历史）
 //   placement  null | { kind, payload }（幽灵放置槽位，交互层/拖入源用，不入历史）
@@ -109,9 +110,12 @@ export function createEditorStore({ catalog = {}, limit = 100, now = Date.now, s
       return selectPlantsById(get())[plantId]?.commonName || plantId;
     }
 
+    // 区域重命名以 "area" 调用：床位 / 禁植区 / 表面共用一个入口，依次兜底查找。
     function itemName(kind, id) {
       const template = selectTemplate(get());
-      const item = findTemplateItem(template, kind, id) || (kind === "area" ? findTemplateItem(template, "exclusion", id) : null);
+      const item =
+        findTemplateItem(template, kind, id) ||
+        (kind === "area" ? findTemplateItem(template, "exclusion", id) || findTemplateItem(template, "surface", id) : null);
       return templateItemName(kind, item);
     }
 
@@ -283,6 +287,12 @@ export function createEditorStore({ catalog = {}, limit = 100, now = Date.now, s
         const id = `terrace-${Date.now()}`;
         const changed = commit("添加台地", (doc, ctx) => addTerraceCommand(doc, ctx, id, at));
         if (changed) set({ selection: { kind: "terrace", id } });
+        return changed;
+      },
+      addSurface(surface, at) {
+        const id = `surface-${Date.now()}`;
+        const changed = commit(`添加${surfaceKindLabel(surface)}`, (doc, ctx) => addSurfaceCommand(doc, ctx, id, surface, at));
+        if (changed) set({ selection: { kind: "surface", id } });
         return changed;
       },
       addStructure(kind, at) {

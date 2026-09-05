@@ -71,9 +71,9 @@ describe("itemAabb / itemExtent", () => {
     for (const deg of [1, 37, 45, 89.9, -30]) expect(isAxisAligned(deg)).toBe(false);
   });
 
-  test("lookupTemplateItem：现有种类走 findTemplateItem，surface 在合并前有兜底", () => {
+  test("lookupTemplateItem：走 geometry.findTemplateItem（含内置模板的 surfaces），找不到返回 null", () => {
     expect(lookupTemplateItem(template, "area", "sunny-west-bed")).toBe(westBed);
-    expect(lookupTemplateItem(template, "surface", "stair-path")).toBeNull();
+    expect(lookupTemplateItem(template, "surface", "stair-path")).toBe(template.surfaces[0]);
     const withSurfaces = { ...template, surfaces: [stairPath] };
     expect(lookupTemplateItem(withSurfaces, "surface", "stair-path")).toBe(stairPath);
     expect(lookupTemplateItem(withSurfaces, "surface", "missing")).toBeNull();

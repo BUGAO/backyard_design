@@ -28,6 +28,10 @@ import { VersionReview } from "./VersionReview.jsx";
 //                             （一次拖拽一条历史；Esc 取消拖拽回滚到批次起点）
 //   SEAM:drop-zone            从库拖入画布：GardenScene 的 onPlaceFromPalette ↔ editor.placeFromPalette；
 //                             点击库按钮走 attach 模式（editor 内部经 sceneApiRef.beginAttach 吸附到指针）
+// 阶段 2A 接线：
+//   SEAM:resize               缩放 / 旋转手柄：GardenScene 的 onResizeTemplateItem ↔ editor.updateTemplateItem
+//                             （每帧一个补丁，批次仍由 onDragStart / onDragEnd 收口成一条「调整X尺寸」/「旋转X」历史）
+//   SEAM:surfaces             建造面板的表面按钮 ↔ editor.addSurface；表面与床位 / 禁植区共用 AreaCard（表面类型下拉）
 export function Workbench({ api }) {
   const editor = useDesignEditor(api);
   // SEAM:shortcuts
@@ -89,6 +93,7 @@ export function Workbench({ api }) {
     addExclusion,
     addTerrace,
     addStructure,
+    addSurface,
     resetTerrain,
     switchEditTarget,
     saveLayout,
@@ -167,6 +172,7 @@ export function Workbench({ api }) {
             conflictSpecimenIds={conflictSpecimenIds}
             onMovePlant={movePlant}
             onMoveTemplateItem={moveTemplateItem}
+            onResizeTemplateItem={updateTemplateItem}
             onDragStart={onDragStart}
             onDragEnd={onDragEnd}
             onPlaceFromPalette={placeFromPalette}
@@ -276,6 +282,7 @@ export function Workbench({ api }) {
               onAddExclusion={addExclusion}
               onAddTerrace={addTerrace}
               onAddStructure={addStructure}
+              onAddSurface={addSurface}
               onReset={resetTerrain}
               onSave={saveLayout}
             />

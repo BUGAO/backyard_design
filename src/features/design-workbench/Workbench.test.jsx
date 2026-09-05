@@ -581,6 +581,86 @@ describe("撤销 / 重做与快捷键", () => {
   });
 });
 
+describe("表面与平面符号（阶段 2A 集成）", () => {
+  const signature = (scene) => scene.getAttribute("data-scene-signature");
+  const transfer = (payload) => ({
+    types: [PALETTE_MIME],
+    getData: (type) => (type === PALETTE_MIME ? encodePalettePayload(payload) : ""),
+    dropEffect: "none"
+  });
+
+  test("建造面板「添加小径」：默认矩形表面、选中卡带「表面类型」下拉；改成铺装后签名跟着变；删除后签名恢复", async () => {
+    render(<Workbench api={createApi()} />);
+    const scene = await screen.findByLabelText("交互式 3D 花园场景");
+    // 内置模板的中央小径已是表面段（第 4 段）
+    expect(signature(scene).split("§")[3]).toMatch(/^stair-path:0:0\.65:0:0:polygon:path:/);
+
+    await userEvent.click(screen.getByRole("button", { name: "建造模式" }));
+    for (const label of ["添加小径", "添加铺装", "添加砾石", "添加草坪", "添加木平台"]) {
+      expect(screen.getByRole("button", { name: label })).toBeInTheDocument();
+    }
+    await userEvent.click(screen.getByRole("button", { name: "添加小径" }));
+    expect(await screen.findByLabelText("已选中小径 1")).toBeInTheDocument();
+    expect(screen.getByText("表面 · 小径")).toBeInTheDocument();
+    expect(signature(scene)).toMatch(/§[^§]*\|surface-\d+:-?[\d.]+:-?[\d.]+:3:0\.9:rectangle:path:$/);
+    expect(screen.getByRole("button", { name: "撤销" })).toHaveAttribute("title", expect.stringContaining("添加小径"));
+
+    const select = screen.getByLabelText("表面类型");
+    expect(select).toHaveValue("path");
+    await userEvent.selectOptions(select, "paving");
+    expect(select).toHaveValue("paving");
+    expect(signature(scene)).toMatch(/surface-\d+:[^§|]*:rectangle:paving:$/);
+    expect(screen.getByRole("button", { name: "撤销" })).toHaveAttribute("title", expect.stringContaining("修改小径 1"));
+
+    fireEvent.change(screen.getByLabelText("宽（米）"), { target: { value: "4" } });
+    expect(signature(scene)).toMatch(/surface-\d+:-?[\d.]+:-?[\d.]+:4:0\.9:rectangle:paving:$/);
+
+    await userEvent.click(screen.getByRole("button", { name: "删除小径 1" }));
+    expect(signature(scene)).not.toContain("surface-");
+    expect(screen.queryByLabelText("已选中小径 1")).not.toBeInTheDocument();
+    await userEvent.keyboard("{Meta>}z{/Meta}");
+    expect(signature(scene)).toContain("surface-");
+    expect(screen.getByText("已撤销：删除小径 1")).toBeInTheDocument();
+  });
+
+  test("拖入木平台 payload：落在画布上、选中并显示表面卡，状态栏提示", async () => {
+    render(<Workbench api={createApi()} />);
+    const scene = await screen.findByLabelText("交互式 3D 花园场景");
+    await userEvent.click(screen.getByRole("button", { name: "建造模式" }));
+
+    const drop = createEvent.drop(scene, { dataTransfer: transfer({ kind: "surface", surface: "deck" }) });
+    fireEvent(scene, drop);
+    expect(drop.defaultPrevented).toBe(true);
+    expect(await screen.findByLabelText("已选中木平台 1")).toBeInTheDocument();
+    expect(screen.getByLabelText("表面类型")).toHaveValue("deck");
+    expect(signature(scene)).toMatch(/surface-\d+:-?[\d.]+:-?[\d.]+:3:2\.4:rectangle:deck:$/);
+    expect(screen.getByText("已把木平台 1放到画布上")).toBeInTheDocument();
+    expect(screen.getByText("布局已修改但尚未保存 —— 评分仍基于已保存布局。")).toBeInTheDocument();
+  });
+
+  test("平面视角多出「平面符号」开关：切换只改画法，签名不变；回到环绕视角后开关消失", async () => {
+    render(<Workbench api={createApi()} />);
+    const scene = await screen.findByLabelText("交互式 3D 花园场景");
+    expect(screen.queryByRole("button", { name: "平面符号" })).not.toBeInTheDocument();
+    try {
+      await userEvent.click(screen.getByRole("button", { name: "俯视视角" }));
+      const before = signature(scene);
+      const toggle = screen.getByRole("button", { name: "平面符号" });
+      expect(toggle).toHaveAttribute("aria-pressed", "false");
+      await userEvent.click(toggle);
+      expect(toggle).toHaveAttribute("aria-pressed", "true");
+      expect(interactionStore.getState().planStyle).toBe("symbols");
+      expect(signature(scene)).toBe(before);
+      expect(screen.getByRole("button", { name: "吸附" })).toHaveAttribute("aria-pressed", "true");
+
+      await userEvent.click(screen.getByRole("button", { name: "环绕视角" }));
+      expect(screen.queryByRole("button", { name: "平面符号" })).not.toBeInTheDocument();
+    } finally {
+      resetInteraction();
+    }
+  });
+});
+
 describe("从库拖入画布（SEAM:drop-zone）与不叠放的落点", () => {
   const signature = (scene) => scene.getAttribute("data-scene-signature");
   // jsdom 没有 DataTransfer：testing-library 会把这个对象原样挂到事件上

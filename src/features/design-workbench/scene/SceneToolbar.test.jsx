@@ -2,7 +2,7 @@ import { act, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterAll, afterEach, beforeAll, describe, expect, test, vi } from "vitest";
 
-import { SNAP_STORAGE_KEY, interactionStore, resetInteraction, selectSnapEnabled } from "../interaction/interactionStore.js";
+import { SNAP_STORAGE_KEY, interactionStore, resetInteraction, selectPlanStyle, selectSnapEnabled } from "../interaction/interactionStore.js";
 import { installStorage, memoryStorage } from "../interaction/storage.testkit.js";
 import { ATTACH_HINT, SNAP_TITLE, SceneToolbar, VIEW_HINTS } from "./SceneToolbar.jsx";
 
@@ -95,6 +95,30 @@ describe("SceneToolbar", () => {
     expect(JSON.parse(localStorage.getItem(SNAP_STORAGE_KEY))).toEqual({ enabled: true });
     // VIEW_HINTS 文案不动
     expect(document.querySelector(".scene-view-hint")).toHaveTextContent(VIEW_HINTS.orbit);
+  });
+
+  test("「平面符号」开关只在平面视角出现：切换 aria-pressed 与 interactionStore.planStyle，不进入「3D 视角控制」组", async () => {
+    const { rerender } = render(<SceneToolbar view="orbit" onView={vi.fn()} onFit={vi.fn()} onReset={vi.fn()} />);
+    expect(screen.queryByRole("button", { name: "平面符号" })).not.toBeInTheDocument();
+
+    rerender(<SceneToolbar view="top" onView={vi.fn()} onFit={vi.fn()} onReset={vi.fn()} />);
+    const toggle = screen.getByRole("button", { name: "平面符号" });
+    expect(toggle).toHaveAttribute("aria-pressed", "false");
+    expect(toggle).not.toHaveClass("active");
+    expect(screen.getByLabelText("3D 视角控制").querySelectorAll("button")).toHaveLength(5);
+    expect(screen.getByLabelText("3D 视角控制").contains(toggle)).toBe(false);
+    expect(document.querySelector(".scene-view-dock").contains(toggle)).toBe(true);
+
+    await userEvent.click(toggle);
+    expect(toggle).toHaveAttribute("aria-pressed", "true");
+    expect(toggle).toHaveClass("active");
+    expect(selectPlanStyle(interactionStore.getState())).toBe("symbols");
+    await userEvent.click(toggle);
+    expect(toggle).toHaveAttribute("aria-pressed", "false");
+    expect(selectPlanStyle(interactionStore.getState())).toBe("overlay");
+    // 「吸附」照旧在旁边，视角提示不变
+    expect(screen.getByRole("button", { name: "吸附" })).toHaveAttribute("aria-pressed", "true");
+    expect(document.querySelector(".scene-view-hint")).toHaveTextContent(VIEW_HINTS.top);
   });
 
   test("「吸附」开关读取持久化的偏好：localStorage 里关着时初始就是未按下", () => {

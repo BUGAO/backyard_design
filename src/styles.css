@@ -2,6 +2,10 @@
 @import "./styles/editor.css";
 @import "./styles/plan-layout.css";
 @import "./styles/palette.css";
+@import "./styles/plan-symbols.css";
+@import "./styles/handles.css";
+@import "./styles/snapping.css";
+@import "./styles/polygon.css";
 
 /* —— 设计令牌 —— */
 :root {

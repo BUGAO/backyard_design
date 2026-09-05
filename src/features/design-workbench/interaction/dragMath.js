@@ -13,7 +13,7 @@ import {
 //
 // target:
 //   { kind: "plant", id, index, scope: "single" | "cluster" }
-//   { kind: "structure" | "area" | "exclusion" | "terrace", id }
+//   { kind: "structure" | "area" | "exclusion" | "terrace" | "surface", id }
 
 export function dragTargetCenter(state, template, target, plantsById = {}) {
   if (!target) return null;

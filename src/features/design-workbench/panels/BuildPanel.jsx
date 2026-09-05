@@ -2,10 +2,11 @@ import { Plus, RotateCcw, Save } from "lucide-react";
 
 import { NumberField } from "../fields.jsx";
 import { paletteDragProps } from "../interaction/paletteDrag.js";
-import { STRUCTURE_KIND_LABELS, structureKindLabel } from "../labels.js";
+import { STRUCTURE_KIND_LABELS, SURFACE_OPTIONS, structureKindLabel } from "../labels.js";
 
-// —— 建造面板（建造模式的左侧抽屉）：结构库、花园尺寸、恢复默认地形、保存布局 ——
-// 结构库 / 种植区域按钮：点击 → 添加后吸附到指针（attach 模式，Workbench 负责）；按钮内的 <span> 可直接拖到画布。
+// —— 建造面板（建造模式的左侧抽屉）：结构库、种植区域、表面、花园尺寸、恢复默认地形、保存布局 ——
+// 结构库 / 种植区域 / 表面按钮：点击 → 添加后吸附到指针（attach 模式，Workbench 负责）；按钮内的 <span> 可直接拖到画布。
+// 表面（小径 / 铺装 / 砾石 / 草坪 / 木平台）先按默认矩形添加，多边形轮廓由绘制工具接手（阶段 2A 阶段 3）。
 
 function PaletteHandle({ payload, children }) {
   return (
@@ -15,7 +16,7 @@ function PaletteHandle({ payload, children }) {
   );
 }
 
-export function BuildPanel({ template, layoutDirty, onMeta, onAddBed, onAddExclusion, onAddTerrace, onAddStructure, onReset, onSave }) {
+export function BuildPanel({ template, layoutDirty, onMeta, onAddBed, onAddExclusion, onAddTerrace, onAddStructure, onAddSurface, onReset, onSave }) {
   if (!template) return <p className="summary-text">布局加载中…</p>;
   return (
     <section className="panel layout-panel">
@@ -53,13 +54,21 @@ export function BuildPanel({ template, layoutDirty, onMeta, onAddBed, onAddExclu
           <PaletteHandle payload={{ kind: "exclusion", shape: "circle" }}>圆形禁植区</PaletteHandle>
         </button>
       </div>
+      <h3 className="layout-subtitle">表面（小径 / 铺装 / 木平台阻挡种植，草坪 / 砾石不阻挡）</h3>
+      <div className="layout-add-grid">
+        {SURFACE_OPTIONS.map(([surface, label]) => (
+          <button type="button" key={surface} onClick={() => onAddSurface?.(surface)} aria-label={`添加${label}`}>
+            <PaletteHandle payload={{ kind: "surface", surface }}>{label}</PaletteHandle>
+          </button>
+        ))}
+      </div>
       <label><span>布局名称</span><input aria-label="布局名称" value={template.name || ""} onChange={(event) => onMeta({ name: event.target.value })} /></label>
       <div className="field-row">
         <NumberField label="宽（东西向，米）" value={template.widthM} step={0.5} min={2} onChange={(widthM) => onMeta({ widthM: Math.max(widthM, 2) })} />
         <NumberField label="深（南北向，米）" value={template.depthM} step={0.5} min={2} onChange={(depthM) => onMeta({ depthM: Math.max(depthM, 2) })} />
       </div>
       <button type="button" className="reset-terrain" onClick={onReset} aria-label="恢复默认后院地形">
-        <RotateCcw size={14} /> 恢复默认后院地形（挡土墙/台阶/栅栏/台地）
+        <RotateCcw size={14} /> 恢复默认后院地形（挡土墙/台阶/栅栏/台地/中央小径）
       </button>
       <p className="summary-text">「平面」视角最适合整理平面布局；误删了地形随时用上面按钮找回。</p>
     </section>

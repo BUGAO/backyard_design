@@ -1,6 +1,6 @@
-import { LayoutGrid, Magnet, Maximize2, RotateCcw, ScanEye, ZoomIn } from "lucide-react";
+import { LayoutGrid, Magnet, Maximize2, RotateCcw, ScanEye, Shapes, ZoomIn } from "lucide-react";
 
-import { selectSnapEnabled, setSnapEnabled, useInteraction } from "../interaction/interactionStore.js";
+import { selectPlanStyle, selectSnapEnabled, setSnapEnabled, togglePlanStyle, useInteraction } from "../interaction/interactionStore.js";
 
 // 相机操作提示：按视角给出一行文案（工具条同一行左侧，不可点）。
 export const VIEW_HINTS = {
@@ -12,6 +12,8 @@ export const VIEW_HINTS = {
 export const ATTACH_HINT = "移动指针定位 · 点击落下 · Esc 取消";
 // 「吸附」开关的悬停提示（须提到 Alt：按住 Alt 临时反转吸附）。
 export const SNAP_TITLE = "网格 / 边缘吸附（按住 Alt 临时反转）";
+// 「平面符号」开关的悬停提示（仅平面视角）。
+export const PLAN_STYLE_TITLE = "平面符号：隐藏叶片，只留冠幅圆与名称标签";
 
 // 视角工具条：aria-label（3D 视角控制 / 环绕视角 / 正面视角 / 俯视视角 / 重置视角）被测试与脚本使用，必须保留。
 //   - 俯视视角 = 正交平面模式，显示文案改为「平面」，aria-label 不变；
@@ -19,10 +21,14 @@ export const SNAP_TITLE = "网格 / 边缘吸附（按住 Alt 临时反转）";
 //   - 重置视角：回到环绕视角并总是重新施加预设（已在环绕视角时也会归位）。
 //   - 「吸附」开关（aria-label 吸附，aria-pressed）直接读写 interactionStore.snap（持久化到 localStorage）；
 //     它是 dock 里视角组之外的独立胶囊，「3D 视角控制」组内的按钮数不变（测试与 verify-scene 计数）。
+//   - 「平面符号」开关（aria-label 平面符号，aria-pressed）只在平面视角出现，切换 interactionStore.planStyle
+//     （symbols = 隐藏叶片只留冠幅圆）；同样是视角组之外的胶囊，与「吸附」并排。
 export function SceneToolbar({ view, onView, onFit, onReset }) {
   const plan = view === "top";
   const attaching = useInteraction((state) => state.drag?.mode === "attach");
   const snapEnabled = useInteraction(selectSnapEnabled);
+  const planStyle = useInteraction(selectPlanStyle);
+  const symbols = planStyle === "symbols";
   return (
     <div className="scene-view-dock">
       <p className="scene-view-hint">{attaching ? ATTACH_HINT : VIEW_HINTS[view] || VIEW_HINTS.orbit}</p>
@@ -45,9 +51,21 @@ export function SceneToolbar({ view, onView, onFit, onReset }) {
           <RotateCcw size={15} />
         </button>
       </div>
+      {plan ? (
+        <button
+          type="button"
+          className={`scene-dock-toggle scene-plan-style-toggle${symbols ? " active" : ""}`}
+          onClick={() => togglePlanStyle()}
+          aria-label="平面符号"
+          aria-pressed={symbols}
+          title={PLAN_STYLE_TITLE}
+        >
+          <Shapes size={15} /> 符号
+        </button>
+      ) : null}
       <button
         type="button"
-        className={`scene-snap-toggle${snapEnabled ? " active" : ""}`}
+        className={`scene-dock-toggle scene-snap-toggle${snapEnabled ? " active" : ""}`}
         onClick={() => setSnapEnabled(!snapEnabled)}
         aria-label="吸附"
         aria-pressed={snapEnabled}

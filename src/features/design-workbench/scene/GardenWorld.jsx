@@ -1,22 +1,35 @@
-import { useRef } from "react";
+import { useMemo, useRef } from "react";
 
 import { CameraBridge } from "../interaction/CameraBridge.jsx";
 import { GhostProxy } from "../interaction/GhostProxy.jsx";
+import { selectPlanStyle, useInteraction } from "../interaction/interactionStore.js";
 import { useSceneApi } from "../interaction/sceneApi.js";
+import { createSnapper } from "../interaction/snapping.js";
 import { useDragTool, useLatestRef } from "../interaction/useDragTool.js";
 import { CameraRig } from "./cameras.jsx";
+import { DragDimensions } from "./DragDimensions.jsx";
 import { Environment } from "./Environment.jsx";
 import { PlanSymbols } from "./PlanSymbols.jsx";
 import { Planting } from "./Planting.jsx";
+import { SnapGuides } from "./SnapGuides.jsx";
 import { Structures } from "./Structures.jsx";
 import { Terrain } from "./Terrain.jsx";
+import { TransformHandles } from "./TransformHandles.jsx";
 
-// 场景组合根：相机桥 + 环境 + 地形 + 硬景观 + 种植 + 幽灵代理体 + 相机装置 + 平面符号槽。
+// 场景组合根：相机桥 + 环境 + 地形（含表面 / 多边形顶点手柄 / 绘制预览）+ 硬景观 + 种植 + 幽灵代理体
+// + 缩放旋转手柄 + 吸附引导线 + 拖动尺寸标注 + 相机装置 + 平面符号。
 // view / insets / fitToken / onCameraChange 从 GardenScene 透传到 CameraRig（正交平面模式与按自由矩形拟合）。
 // 拖拽：useDragTool（地形射线 + 抓取偏移 + window 级监听）取代了虚拟接收面；controlsRef 与 CameraRig 共用，
 // 按下时同步 controls.enabled=false，拖拽期间 OrbitControls enabled={!dragging} 兜底。
 // CameraBridge.get() 每次取当前默认相机（切到正交相机后自动生效）。
 // bridgeRef / sceneElementRef / sceneApiRef / onDragStart / onDragEnd 由 GardenScene 透传（均可选）。
+//
+// 阶段 2A 接线：
+//   - 吸附：createSnapper 只建一次（templateRef / stateRef / viewRef 都是稳定 ref，调用时才读），交给 useDragTool 的
+//     snapper 接缝（move / edge / size / angle / end）；SnapGuides 画引导线，DragDimensions 画尺寸标注。
+//   - 手柄：TransformHandles 只在建造模式为选中的矩形 / 圆形项渲染，按下经 beginDrag({ kind: "handle" }) 进入
+//     手柄会话，每帧补丁走 onResizeTemplateItem（Workbench 接 updateTemplateItem）。
+//   - 平面符号：planStyle === "symbols" 时隐藏叶片（Planting foliageVisible），只留冠幅圆；仅 plan 视角生效。
 export function GardenWorld({
   state,
   template,
@@ -34,6 +47,7 @@ export function GardenWorld({
   setDragging,
   onMovePlant,
   onMoveTemplateItem,
+  onResizeTemplateItem,
   controlsRef,
   bridgeRef,
   sceneElementRef,
@@ -45,6 +59,10 @@ export function GardenWorld({
   const bridge = bridgeRef || localBridgeRef;
   const templateRef = useLatestRef(template);
   const stateRef = useLatestRef(state);
+  const viewRef = useLatestRef(view);
+  const snapper = useMemo(() => createSnapper({ templateRef, stateRef, viewRef }), [templateRef, stateRef, viewRef]);
+  const planStyle = useInteraction(selectPlanStyle);
+  const build = editTarget === "build";
   const dragTool = useDragTool({
     bridgeRef: bridge,
     controlsRef,
@@ -52,8 +70,10 @@ export function GardenWorld({
     stateRef,
     plantsById,
     sceneElementRef,
+    snapper,
     onMovePlant,
     onMoveTemplateItem,
+    onResizeTemplateItem,
     onSelect,
     onDragStart,
     onDragEnd,
@@ -65,8 +85,8 @@ export function GardenWorld({
     <>
       <CameraBridge bridgeRef={bridge} />
       <Environment template={template} view={view} />
-      <Terrain template={template} interactive={editTarget === "build"} selection={selection} beginDrag={dragTool.beginDrag} onSelect={onSelect} />
-      <Structures template={template} interactive={editTarget === "build"} selection={selection} beginDrag={dragTool.beginDrag} />
+      <Terrain template={template} interactive={build} selection={selection} beginDrag={dragTool.beginDrag} onSelect={onSelect} />
+      <Structures template={template} interactive={build} selection={selection} beginDrag={dragTool.beginDrag} />
       <Planting
         state={state}
         template={template}
@@ -75,7 +95,11 @@ export function GardenWorld({
         selection={selection}
         conflictSpecimenIds={conflictSpecimenIds}
         beginDrag={dragTool.beginDrag}
+        foliageVisible={view !== "top" || planStyle !== "symbols"}
       />
+      <TransformHandles template={template} selection={selection} interactive={build} beginDrag={dragTool.beginDrag} />
+      <SnapGuides template={template} view={view} />
+      <DragDimensions template={template} state={state} plantsById={plantsById} />
       <GhostProxy template={template} />
       <CameraRig
         view={view}

@@ -105,9 +105,9 @@ describe("DragDimensions", () => {
     expect(view.container.querySelector(".drag-dimension")).toBeNull();
   });
 
-  test("找不到目标项（合并前的 surface / 已删除的 id）时不渲染也不抛错", () => {
+  test("找不到目标项（已删除的 surface / plant id）时不渲染也不抛错", () => {
     const view = render(<DragDimensions template={template} state={state} plantsById={{}} />);
-    act(() => interactionStore.setState({ drag: drag({ kind: "surface", id: "stair-path" }) }));
+    act(() => interactionStore.setState({ drag: drag({ kind: "surface", id: "missing-surface" }) }));
     expect(view.container.querySelector(".drag-dimension")).toBeNull();
     act(() => interactionStore.setState({ drag: drag({ kind: "plant", id: "missing", index: 0, scope: "single" }) }));
     expect(view.container.querySelector(".drag-dimension")).toBeNull();

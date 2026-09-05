@@ -52,6 +52,14 @@ describe("paletteDrag：payload 编解码与拖拽源", () => {
     expect(hasPalettePayload({ types: { length: 1, 0: PALETTE_MIME } })).toBe(true);
   });
 
+  test("表面 payload：种类合法才通过（多余字段丢弃），未知种类 → null；足迹 = 种类默认矩形 + 表面片抬升高度", () => {
+    expect(decodePalettePayload(transfer({ kind: "surface", surface: "deck", extra: 1 }))).toEqual({ kind: "surface", surface: "deck" });
+    expect(decodePalettePayload(transfer({ kind: "surface", surface: "marble" }))).toBeNull();
+    expect(decodePalettePayload(transfer({ kind: "surface" }))).toBeNull();
+    expect(paletteFootprint({ kind: "surface", surface: "path" })).toEqual({ width: 3, depth: 0.9, height: 0.03 });
+    expect(paletteFootprint({ kind: "surface", surface: "deck" })).toEqual({ width: 3, depth: 2.4, height: 0.03 });
+  });
+
   test("足迹：植物按冠幅 / 株高，模板项与添加命令的默认体量一致", () => {
     expect(paletteFootprint({ kind: "plant", plantId: "x" }, { matureSpreadM: 1.2, matureHeightM: 1.5 })).toEqual({ radius: 0.6, height: 1.5 });
     expect(paletteFootprint({ kind: "structure", structureKind: "platform" })).toEqual({ width: 2.4, depth: 1.8, height: 0.08 });

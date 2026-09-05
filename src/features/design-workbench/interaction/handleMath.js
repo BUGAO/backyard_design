@@ -57,12 +57,9 @@ export function norm360(deg) {
   return wrapped >= 360 ? 0 : wrapped || 0;
 }
 
-// 手柄目标的模板项。TODO(integrate): geometry.findTemplateItem 认识 "surface" 后删掉这里的 surfaces 兜底。
+// 手柄目标的模板项（床位 / 禁植区 / 表面 / 台地 / 结构）：找不到返回 null 而不是 undefined。
 export function findHandleTarget(template, kind, id) {
-  const item = findTemplateItem(template, kind, id);
-  if (item) return item;
-  if (kind === "surface") return (template?.surfaces || []).find((candidate) => candidate.id === id) || null;
-  return null;
+  return findTemplateItem(template, kind, id) || null;
 }
 
 export function isRotatable(kind, item) {

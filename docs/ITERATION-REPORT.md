@@ -1,3 +1,107 @@
+# 迭代报告：阶段 2A —— 平面编辑器（2026-09-04）
+
+> 日期：2026-09-04。分支 `stage2/route-c`（阶段 1 已 fast-forward 合回 `main`），基线 commit `c499a92`（阶段 2 执行计划 + 三份设计 + 阶段 1 的 before 截图）；本轮 5 个功能提交（`6bdc960` 后端表面 / `6e5c455` 多边形几何与渲染 / `cfb6071` 平面符号 / `08cc9d0` 手柄 / `ca3aab1` 吸附标注）+ 5 次合并 + 集成 `365274f` + 多边形工具 `51d7b79` + 验证脚本 `cfaa969` + 评审修复 `405f621` + 本文档提交。
+> 本轮迭代目标：落实 [docs/plans/2026-09-04-stage2/00-plan.md](plans/2026-09-04-stage2/00-plan.md) 的 Workflow 2A —— 把阶段 1 做出来的正交平面模式变成真正的平面编辑器：平面符号与标签、缩放 / 旋转手柄、网格 / 边缘吸附与尺寸标注、多边形床位与表面材质。两份设计（[编辑器功能](plans/2026-09-04-stage2/01-editor-features-design.md) / [多边形与表面](plans/2026-09-04-stage2/02-polygon-surfaces-design.md)）同目录，计划里的技术裁决优先于设计文本。
+> 结论先行：一个 workflow 7 个阶段（P / G / F1 / F2 / F3 五路 worktree 并行 → 集成 → 多边形工具（串行）→ 验证 → 三路只读评审 + 核实 → 修复 → 文档）完成，中途按用户要求暂停过一次（`CHECKPOINT.md`）并从缓存恢复。四项验收全部通过：平面标签中心可抓到植株、东边手柄拖 1m 宽 +1 且西边不动、吸到平台西边出红线、画四点小径后山茶落上去报「通行净空」；`npm test` 从 151 例增至 343 例，既有测试零删改。
+
+## 目标
+
+计划表「2A 平面编辑器」四行，不加范围：
+
+1. **平面符号与标签**：俯视下每株冠幅圆 + 每组「名称 ×数」标签 + 床 / 禁植区 / 台地 / 结构描边与名称；标签不拦截指针（标签中心仍能抓到植株）；「平面符号」开关可隐藏叶片。
+2. **手柄**：选中床 / 禁植区 / 台地 / 结构出现 8 个缩放手柄（圆形为半径手柄）+ 结构旋转手柄；拖东边手柄 1m → 宽 +1、西边世界坐标不变；一次手势一条历史（「调整X尺寸」/「旋转X」）。
+3. **吸附与标注**：移动 / 缩放吸 0.1m 网格与其他项边缘（0.15m 内出红色引导线），Alt 临时反转，工具条「吸附」开关；拖动时显示「3.40 m × 1.90 m」。
+4. **多边形与表面**：建造面板可画多边形种植床 / 禁植区，可添加小径 / 铺装 / 砾石 / 草坪 / 木平台（逐点绘制、Enter 闭合、Esc 取消；矩形可「转为多边形」；顶点可拖、边中点可插入、Delete 删点）；植株落在小径上触发「通行净空」硬警告，落在草坪 / 砾石上不报表面冲突；内置模板的中央台阶变成小径表面。
+
+全局约束：零回归 —— `go test`、`npm test`（151 例保留）、`build`、`verify:scene`、`verify:closed-loop`、`probe:drag`、`verify:plan` 全绿；aria-label 与导入路径冻结；场景签名只追加；不加依赖；换新机制必删旧机制。
+
+## 本轮改动（按验收项）
+
+| # | 验收项 | 做了什么 | 验收数据（阶段 4 验证 + 修复后重跑，1440×1000 视口，`dist/verify/*.log`） |
+|---|---|---|---|
+| 1 | 平面符号与标签 | `scene/planSymbols.js`（纯函数：冠幅圆 / 组标签 / 模板项描边与标签 / 缩放阈值 / 错行与预算）+ `PlanSymbols.jsx`（冠幅圆两个 InstancedMesh、描边 drei `Line`、标签 drei `Html` 经 `PlanLabel.jsx`，`zIndexRange=[12,1]`、`pointer-events:none`）；`Planting foliageVisible` + `interactionStore.planStyle`；工具条「平面符号」开关（plan 视角才出现，放在冻结的「3D 视角控制」组之外） | `verify:plan-edit` 步骤 1：23 条标签；「灌木月季 ×4」中心距该组单株质心投影 1.4px；在标签中心按下抓到的是 灌木月季；「西侧向阳花床」可见。点「平面符号」：`data-scene-signature` 不变，draw call 2039 → 82 → 2038，32 个株心采样里 4 个像素色变化 > 30（最大 evergreen-5 Δ44，叶片隐藏后露出冠幅圆） |
+| 2 | 缩放 / 旋转手柄 | `interaction/handleMath.js`（局部坐标系与 `Structures` 的 `rotation.y = −θ` 一致、按下快照、对边固定、手柄水平面求交、最小尺寸、光标）+ `scene/TransformHandles.jsx`（mesh 手柄，`calculateScaleFactor` 每帧钉像素大小，12px 隐形命中球，旋转手柄局部北侧 28px + 虚线牵引，台阶无旋转手柄）；`useDragTool` 加 `handle` 目标、`modifiers` 快照与 `snapper` 接缝；补丁走 `onResizeTemplateItem → updateTemplateItem`，不加新命令 | 步骤 2：东边手柄悬停光标 `ew-resize`；按住 Alt 向东拖 1m → 宽 3.4 → 4.4、中心 X −3.9 → −3.4、西边世界坐标 −5.6 不变，标注「4.40 m × 1.90 m(−3.40, −0.55)」，撤销标签「调整西侧向阳花床尺寸」，撤销一次签名逐字复原且历史为空；吸附开启再拖 → 运动边吸到台阶下石板平台西边 −1.125（红色引导线 id=stair-landing）→ 宽 4.475、中心 X −3.3625，标注「4.475 m × 1.90 m」；选中平台拖旋转手柄四分之一圆弧 → 90°、标注「90°」、撤销标签「旋转台阶下石板平台」；Alt 拖到 40° 方向 → 40°（不是 15° 的倍数） |
+| 3 | 吸附与尺寸标注 | `interaction/snapping.js`（`createSnapper`：0.1m 网格 + 其他项边 / 中心线 + 花园边界；吸边不吸中心、边优先于网格、每轴一条引导线、旋转结构只吸尺寸与中心、植株仅平面模式吸中心、Alt 反转）+ `SnapGuides.jsx`（红色虚线）+ `DragDimensions.jsx`（drei `Html` 标注）；`interactionStore.snap / guides`（偏好存 localStorage `garden.snap`）；工具条「吸附」开关；快捷键说明加 Alt 行 | 步骤 3：拖平台向南 0.9m → 北边吸到 0.1 网格、中心 Z 2.9（中心 X 保持 0）；向西拖到西边距西侧花床东边 0.03m → `guides` 含 `{axis:"x", value:−2.2, id:"sunny-west-bed", edge:"max"}`，`.drag-dimension`「2.25 m × 1.80 m(−1.075, 2.05)」，落点西边 = −2.2；按住 Alt 向南 0.35m → 中心 Z 2.35（不在网格上）、无引导线。截图自审确认引导线在原生分辨率下沿 x=−1.125 有 191 个红色像素 |
+| 4 | 多边形与表面 | 后端：`GardenTemplate.Surfaces` 第三列表、`SpatialArea.points`（相对锚点）、`SurfaceKinds`、`spatial.PointInPolygon / IsSimplePolygon / ValidateTemplate`、`rules` 的 `surface_conflict` / `path_clearance`、brief 的 surfaces、内置 `stair-path` 改六边形小径、POST / PUT 模板 400 校验。前端：`geometry.js` 多边形 helpers（与 Go 相同夹具单测）、`Terrain` 的 `ExtrudeGeometry` / `ShapeGeometry` + `surfaceMaterials.js` 程序化贴图、`markers.PolygonOutline`（软渲染退化 lineLoop）、`PolygonHandles` / `DrawPreview`、`usePolygonDraw`（window 级监听、≤3px 点击、Enter / Esc / Backspace、拒绝原因进状态栏）、`useDragTool` 的 `vertex` 目标（插入 + 拖动一条历史）与绘制守卫、7 个多边形命令、建造面板「多边形种植床 / 多边形禁植区 / 小径 / 铺装 / 砾石 / 草坪 / 木平台」、选中卡「表面类型」「转为多边形」顶点行 | `verify:polygon`：「添加小径」进入绘制（十字光标、工具条换绘制提示、签名不变）→ 草坪空白四点 + Enter → 签名多出 `polygon:path` 段，锚点 (2.6, 2.4)、顶点 [1.6,1.9] [3.6,1.9] [3.6,2.9] [1.6,2.9] 全在 0.1 网格上，标签「小径 1」，选中卡「顶点 4 个」；拖第 0 个顶点 (1.6,1.9)→(2.9,2) 后 ⌃Z 签名逐字复原；「保存布局」→ 种植模式「添加山茶」落在小径中央 → 硬警告「山茶 阻挡了「小径 1」的通行净空」。Go：`(0, 0.8)` 解析为 `SurfaceID == "stair-path"`，默认设计仍零硬警告，2 点多边形 / 自交 / 未知材质 POST → 400 |
+| 附 | 回归 | 探测 / 平面模式脚本改为共用 `scripts/lib/garden-verify.mjs`，断言不变 | `probe:drag` ACCEPTANCE PASS {C, T1, E, undoAfterE, F, G}：E 在 (884,308) 抓绣球平移 150px 后仍是绣球且撤销复原；F 30 步落点 −1.825 … 3.125 `backJumps=[]`（边吸附开启仍单调）；G 平面模式落点单调、zoom 恒为 68.11。`verify:plan`：fit zoom 75.14、target [−2.183, 0, −0.333]、花园 962×646px 落在自由矩形 [314,106]–[1440,946] 内、常绿 5/7 可见、平移 Δx −2.662、缩放 79.095 / 夹到 75.14、切回环绕 position 移动 9.31m 而 target 0.000m |
+
+## 架构决策（实际采用）
+
+1. **表面是第三个列表 `template.surfaces`**，不塞进禁植区：禁植区 = 看不见的约束，表面 = 看得见的材质，每种材质在 Go `SurfaceKinds` 里声明 `BlocksPlanting`（path / paving / deck 阻挡，lawn / gravel 不阻挡）。`shape: "polygon"` 同时适用于三个列表，**多边形 `points` 是相对锚点的偏移**，锚点 = 质心，归心只在前端 `normalizePolygonArea`（唯一写入者）做，Go 只校验（3..64 点、坐标有限、相邻不重复、不自交、面积 ≥ 0.01）。内置 `stair-path` 改为旧矩形子集的六边形小径，默认设计仍零硬警告；数据库零迁移，旧自定义模板里残留的 `stair-path` 禁植区在规则层保留 `path_clearance` 文案。
+2. **多边形渲染**：床 `ExtrudeGeometry`、表面 / 禁植区 `ShapeGeometry`，2D 点用 `(x, −z)`（单测锁定）；描边与引导线用 drei `Line`（像素线宽），软渲染下退化原生 `lineLoop`；表面材质先纯色后程序化 CanvasTexture（离线、零资产、按种类缓存、按米制 UV 重复）。
+3. **标签用 drei `Html`** 而不是 troika `Text`（离线要自带 CJK 字体子集且小字发糊）：`zIndexRange=[12,1]` 压在面板之下、`pointer-events:none`、缩放阈值（植物 ≥ 40 px/m、模板项 ≥ 24 px/m）、总数 ≤ 30（超出先留选中项，再模板项，最后植物组）；评审后加了相撞往下错行（按固定米制标签框贪心估算）。叶片默认保留，「平面符号」开关用 `<group visible={false}>` 隐藏（命中代理照常）。
+4. **手柄用 mesh**（走 r3f raycast，与命中代理同机制），每帧 `calculateScaleFactor` 保持像素大小；指针与**手柄所在水平面**求交（不用地形求解，跨台地不会不连续）；按下快照、对边固定、幂等；全部复用 `updateTemplateItem`，不加新命令。与设计的偏差：自由拖动尺寸步进 0.01m（设计 0.05；模板里有 0.38 / 0.15 这类尺寸，按下不动不能产生幻影变化）、中心只清理浮点尾数（设计 roundTo 0.01；否则固定边会动）。
+5. **吸附只经一个 `snapper` 接缝**进入 `useDragTool`（`move / edge / size / angle / end`），吸边不吸中心、边优先于网格、每轴一条引导线、Alt 反转（Shift 语义不动）。吸到的值**原样提交**：设计里 `snapper.move` 之后仍 `roundTo 0.05`，但 2.25m 宽的平台半宽 1.125 吸到候选边后会被再挪 0.025，集成时去掉了这层取整，签名因此可能出现 −3.375 / 4.475 这类三位小数，验证脚本改为断言项的边而不是中心。顶点默认在命令层吸 0.1 网格（键盘微调 / 无吸附器的调用方），拖拽路径与卡片输入传 `snap:false`（评审 C1）。
+6. **多边形绘制是 window 级监听的会话**（`interactionStore.draw`），OrbitControls 保持可用，click 判定 ≤ 3px；顶点目标 `{ kind: "vertex", areaKind, id, index, insert? }` 走 `useDragTool`，插入 + 拖动合成一条历史；`shouldIgnorePointerMissed` 在绘制中为真。同一时刻只有一个活的工具：库按钮 attach / 拖入画布 / 种植 ↔ 建造切换先取消绘制，绘制中 `beginDrag / beginAttach` 拒绝（评审 UX-01 / 02）。无画布（jsdom、场景未就绪）时表面按钮退化为默认矩形（冻结的 Workbench 测试断言「添加小径」得到 3×0.9 矩形），床位 / 禁植区退化为默认多边形；真实应用里五个表面按钮全部进入绘制。
+7. **并行策略沿用阶段 1**：五路功能 agent 各自 worktree、文件所有权不重叠，共享文件（`useDragTool` 的 `snapper` 接缝由 F2 预留、`interactionStore` 各加自己的键、`styles.css` 的 `@import`）由集成步一次接线；多边形工具因为要改 commands / editorStore / useDesignEditor / useDragTool 串行执行。合并冲突只落在 `interactionStore` 初始形状与 `styles.css` 的 `@import` 行。
+8. **纯函数与桩**：几何（`geometry.polygon.test` 与 Go 用相同夹具）、手柄数学、吸附、平面符号、绘制工具全部在 jsdom 单测；`src/test/setup.js` 装内存 localStorage（Node ≥ 22 的实验性 localStorage 在 jsdom 里不可用）；WebGL 行为交给 Playwright（`verify:plan-edit` / `verify:polygon` / `verify:shots-2a`），三个探测脚本共用 `scripts/lib/garden-verify.mjs`。
+9. **命名与 id**：新表面 / 禁植区取第一个空闲序号（「小径 1」即使内置小径存在；删掉再加复用名字），床位 / 台地沿用 length+1；模板项 id 仍是 `${kind}-${Date.now()}`。
+
+## 验证
+
+| 验证 | 结果 |
+|---|---|
+| `GOTOOLCHAIN=local go test ./...` | ✅ internal/api、planting、prompts、rules、spatial、store 全部 ok（cmd/server、catalog、domain、imagegen 无测试文件）；新增多边形判定 / 校验 / 表面规则 / brief / 模板 API 用例，`TestResolvePositionClassifiesPlantableAndExcludedAreas` 按设计 2.6 改为断言 `(0,0.8).SurfaceID == "stair-path"`（加强而非删除） |
+| `npm test`（vitest 4.1.9） | ✅ 验证阶段 33 个文件 / 325 用例；评审修复后 33 个文件 / **343 用例**；既有 151 例全部保留未改 |
+| `npm run build -- --no-emptyOutDir` | ✅ vite 7.3.6，`index-*.js` 1,334 kB（gzip 381 kB）/ `index-*.css` 25.97 kB |
+| `npm run verify:scene` | ✅ 桌面 1440×1000：colors=347 nonWhite=18277；移动 390×900：colors=185 nonWhite=4113 |
+| `npm run verify:closed-loop`（scratch DB `dist/verify/garden-verify.db`，最后跑） | ✅ 版本 → brief → 评审记录 → 效果图（mock）→ 清单 → 整组微调改签名 → 建造模式加平台 / 步进高度 / 恢复默认地形 / 布局另存 |
+| `npm run probe:drag` | ✅ ACCEPTANCE PASS {C, T1, E, undoAfterE, F, G}（数字见上表；脚本只改为引用共用辅助，断言不变） |
+| `npm run verify:plan` | ✅ 拟合 / 采样 / 平移 / 缩放 / 适应花园 / 切回环绕 / 切页签与收栏不改相机 全部通过（脚本引用 `scripts/lib/garden-verify.mjs`，断言不变） |
+| `npm run verify:plan-edit`（新，`scripts/verify-plan-editing.mjs`） | ✅ 标签与符号开关、缩放 / 旋转手柄（Alt 自由 + 吸边 + 撤销标签）、网格 / 边缘吸附与尺寸标注、最后重跑平面拟合回归（zoom 75.14、962×646px、常绿 5/7）且签名回到初始值 |
+| `npm run verify:polygon`（新，`scripts/verify-polygon.mjs`，写 scratch DB） | ✅ 画小径（四点吸附 + 标签 + 顶点 4 个）、拖顶点 + ⌃Z 复原、山茶落在小径上触发「通行净空」 |
+| 截图自审（`npm run verify:shots-2a`，1440×900，16 张） | ✅ 01 平面标签 / 02 平面符号 / 03 床位手柄 / 04 缩放 + 标注 + 引导线 / 05 平台旋转手柄 / 06 绘制小径 + 顶点手柄 / 07 表面选中卡 + 顶点行 / 08 建造面板 / 09 工具条开关：无重复或叠影几何（各组只画一次、符号模式干净隐藏叶片），标签是不遮花园的小丸，8 个缩放手柄 + 虚线牵引的旋转手柄清晰可读，引导线与尺寸标注可见，多边形 4 顶点 + 4 中点手柄 + 标签，入口（多边形种植床 / 三种禁植区 / 五种表面、「符号」「吸附」开关）3 秒可见。发现并修复 2 处缺陷：绘制预览与选中多边形描边沉到床板下面；「成年李子树」标签完全盖住「李子树根系保护区」。注：被验证的保存设计本身得分 0（19 条既有硬警告：月季 / 绣球 / 黄杨在床外），红色冲突菱形是数据不是 UI 缺陷 |
+
+## 评审发现与修复（阶段 5 / 6）
+
+三位只读评审员（正确性 / UX 对照审查清单 / 回归与边界）并行给出 findings，核实员用 node 对真实模块逐条复现后再修，修完重跑验证（`405f621`）：
+
+| 编号 | 问题（已复现） | 修复 |
+|---|---|---|
+| C1（必修） | `moveVertexCommand` 无条件再吸 0.1 网格，吸附器的边吸附（引导线 x=1.125）与 Alt 结果都被覆盖：请求 (1.125, −0.5) 存成 (1.1, −0.5)，卡片 0.01 输入 1.25 存成 1.3；违反裁决 5「边吸附优先于网格、Alt 反转」 | 命令加 `{ snap = true }`；门面 `dragVertex` 与卡片顶点输入传 `snap:false`；顶点精度保持 0.01（`geometry.polygon.test` 钉住 1.234 → 1.23），吸到 x.xx5 候选边时偏 5mm 记入已知局限 |
+| C4（合并 REG-2，必修） | 表面出现前另存的自定义模板带 `stair-path` 矩形禁植区，`resetTerrain` 拷回内置表面后同 id 并存：同一株报两条相同的「通行净空」、重命名表面改到禁植区 | `resetTerrainCommand` 去掉与内置表面同 id 的禁植区；`renameArea(id, name, { kind })` 按选中种类找；`rules.go` 在 `SurfaceID == FeatureID` 时不重复报；模板迁移未做（运行时兜底） |
+| UX-01（必修） | 种植 / 建造切换不取消绘制：会话监听继续在种植模式落顶点、所有植株按下都被绘制守卫吞掉、Enter 还能在种植模式提交多边形 | `switchEditTarget` 先 `cancelDraw` |
+| UX-02（合并 REG-1，必修） | 绘制中点库按钮 / 拖入画布：两套 window 监听同吃一次点击（既落顶点又落对象），第一次 Esc 被绘制工具吞掉 | `addAndAttach` / `placeFromPalette` 先 `abandonDraw()`；`useDragTool.beginAttach` 在 `interactionStore.draw` 非空时返回 false |
+| UX-03（必修） | 无标签碰撞处理：栅栏标签藏在「常绿结构灌木 ×8」下，「中央台阶与平台 / 中央台阶 / 灰色砌块挡土墙」三条叠在 y≈463/475/486；CSS 里已有一条按例特判 | `planSymbols.stackLabels`（固定米制标签框贪心首次适配，错行 → `translateY(级 × 22px)`）+ `budgetLabels`（≤ 30，选中 > 模板项 > 植物）；整园宽的挡土墙 / 栅栏改锚在西端；删除那条特判 CSS |
+| UX-04（必修） | 绘制草坪表面时预览色 #9cb86f 与草坪地面 #91aa68 只差 19 个 RGB 单位，几乎看不见 | `drawPreviewStroke`（材质色压暗 0.6，与草坪地面差 ≈ 87）用于折线 / 橡皮筋 / 闭合虚线 / 顶点，草坪 / 砾石填充加到 0.35 |
+| C2 | 角手柄同时吸 x 与 z 时，第二轴的 `setGuides` 抹掉第一轴的引导线（`ne` 手柄吸到平台西边但 `guides=[]`） | `createSnapper` 按轴保存引导线，`edge()` 同时发布两轴，`move()` / `end()` 重置 |
+| C3 | 边中点插入 + 拖动时 `interactionStore.drag.target` 一直带 `insert:true, at`，`DragDimensions` 的 (x, z) 读数整段冻结在边中点 | `beginVertex` 在 `onInsertVertex` 之后从 store 目标里去掉 `insert / at`（会话目标不变，`onDragEnd` 仍拿到插入目标） |
+| C5 | 两个顶点时点首顶点：`isClosable` 需要 ≥ 3 点，落到 `addVertex` 后第三点与首点重合，Enter 报误导性的「边不能相交」 | `addVertex` 在 < 3 点时点到首顶点按「顶点不足」拒绝 |
+| UX-05 | 「平面符号」模式下现有乔木仍显示照片级树冠，而且描边是 2.9m 方框 | `foliageVisible` 透传到 `Structures.ExistingTree`；`structureOutlinePoints` 把 `tree` 画成 48 段圆 |
+| UX-06 | 吸边后卡片显示 −3.3625 / 4.475 而拖动标注只显示「4.47 m」（存储值必须精确，脚本按 1e-6 断言） | `DragDimensions.fixedMeters` 显示最短的精确 2–4 位小数（「4.475 m × 1.90 m(−3.3625, −0.55)」） |
+| UX-07 | 新矩形禁植区默认名「禁植区（如小径）」、卡片提示仍说小径净空，而小径现在是表面 | 默认名「禁植区（如管线 / 设备）」，提示指向「表面」 |
+| UX-08 | 停靠选中卡（32vh）后建造面板被裁到「种植床 / 多边形种植床」，三种禁植区与整组表面按钮都在折叠线以下 | 停靠时隐藏面板说明段与标题注释（`plan-layout.css`），结构库 / 种植区域 / 表面三组全部可见 |
+| REG-3 | 每一拖拽帧 `itemOutlines / itemLabels` 返回新数组 → drei `Line` 重建几何、`Html` 嵌套 root 重渲染（≈ 10 条线 + 15–20 个 root / 帧） | `OutlineLine` 按值键 `React.memo`，`PlanLabel` 按原始 props memo；测试断言结构相同的克隆重渲染 0 个叶子、移动一个床只重渲染一条线一条标签 |
+| REG-4 | 新的反向依赖：store → interaction（`DRAW_HINT`）、interaction → hooks（`isTypingTarget`）、interaction → scene（`rotatedRectCorners`） | `rotatedRectCorners` 归 `geometry.js`、`DRAW_HINT` 归 `labels.js`、`isTypingTarget` 归 `interaction/dom.js`（旧位置保留 re-export） |
+| REG-6 | `nearestVertex / relativePoints / SNAP_MAJOR_M / HANDLE_KINDS` 只被测试引用 | `normalizePolygonArea` 用 `relativePoints`、`isClosable` 用 `nearestVertex`、`PlanGrid cellSize = SNAP_MAJOR_M`、`beginHandle` 用 `HANDLE_KINDS` 拒绝未知手柄 |
+| REG-7 | `ARCHITECTURE.md` 的目录 / 交互模型 / 测试数字过期 | 修复提交刷新 + 本次文档提交补数据模型 / 校验 / 决策 |
+| REG-5（跳过） | 三份轮廓构造器（`geometry.areaPoints` 32 段绝对 / `Terrain.areaOutline` 48 段相对 / `planSymbols.areaOutlinePoints` 48 段绝对）与 `snapping.clean` / `handleMath.clean` / `geometry.roundTo` 两套取整重复；同名 `snapPoint` 签名不同 | 跨模块重构且数值等价性被多处测试钉住，本轮不动，记入遗留 |
+
+## 遗留
+
+### 阶段 2A 未尽事项
+
+- **REG-5 未归并**：三份轮廓构造器与两套取整 helper（`snapping.js` toFixed(6) / `handleMath.js` toFixed(4) / `geometry.roundTo`）并存；`geometry.snapPoint(x, z, step)` 与 `snapping.snapPoint(point, step)` 同名不同签名（`snapping.test` 按名导入，改名会破坏测试）。
+- **顶点精度 0.01m**：吸到 −1.125 这类候选边时顶点落在 −1.12 / −1.13（矩形项的边则精确到 −1.125）；提到 0.005 要改 `geometry.polygon.test` 的期望。
+- **标签去重叠是估算**：按拟合缩放（≈ 70 px/m）的固定米制标签框估算，深度放大后可能多错几行；没有真正的像素级碰撞检测。
+- **现有乔木仍用叶卡树冠**（`ExistingTree` → `FoliageCards`），符号模式下的隐藏没有 jsdom 测试（`<group visible>` 布尔属性在 mock fiber 里观察不到）；2C 裁决 9 会用程序化配方替换。
+- **表面只在绘制路径下是多边形**：把表面按钮拖到画布、或无画布（jsdom）时只放默认矩形（冻结测试要求「添加小径」得到 3×0.9 矩形）；再「转为多边形」即可。
+- **验证脚本对数据状态有依赖**：`verify:plan-edit` 步骤 1「按标签中心抓到月季」只在月季围绕组质心的库状态下成立（默认库里质心离每株 0.9m，超出 0.55m 的代理半径）；应改为按某株投影落在标签框内的植株。`verify:polygon` 会写库（保存布局另存内置模板副本并改设计的 templateId），要用 `GARDEN_DB_PATH=dist/verify/garden-verify.db`，并在 `probe:drag` / `closed-loop` 前重启一份干净副本。
+- **模板校验的范围**：只在 POST / PUT `/api/templates` 校验；已入库模板与 `POST /api/evaluate` 的 `DesignState` 请求体不再复验，内置模板不经 API（`TestValidateTemplate` 覆盖 `catalog.DefaultGardenTemplate`）；`encoding/json` 会把少于 2 个元素的点数组补零、多余的丢掉，没有再加守卫。
+- **表面重叠的判定差异**：Go `ResolvePosition` 在同一点上阻挡种植的表面优先于可种植的（与列表顺序无关）；前端命中测试按「列表里第一个」，只在草坪 / 砾石与小径 / 铺装 / 木平台重叠处不一致。`brief.constraints[].kind` 对禁植区是形状名、对阻挡表面是 prompt 名词。
+- **内置小径的锚点** `(0, 0.65)` 不是质心 `(0, 0.635)`（冻结的契约数字，Go 只校验）：第一次在前端拖它的顶点会把锚点归心 1.5cm，绝对轮廓不变。`fixtures.js` 仍缺 Go 目录里的第三个禁植区 `retaining-wall-setback`（既有测试依赖当前列表）。
+- **旧自定义模板未迁移**：表面出现前另存的模板仍带 `stair-path` 矩形禁植区，靠规则层去重与 `resetTerrain` 兜底；没有做一次性迁移。
+- **手柄细节**：命中球固定 12px（设计里可选的触摸 18px 未做）；环绕视角下手柄也在项的顶面（高结构的手柄离地面较远）；`handles.css` 用了 `:has()`（Chromium / WebKit / Firefox ≥ 121）。
+- **其他**：模板项 id 仍是 `Date.now()`（同一毫秒连发会撞）；`DragDimensions` 的负坐标用 U+2212；vitest 偶发一次「Multiple instances of Three.js」警告（worker 模块缓存产物，非失败）；被验证的保存设计 `data/garden.db` 本身得分 0（既有的月季 / 绣球 / 黄杨出床警告），本轮未动。
+
+### 下一步（计划 2C / 2B）
+
+- **Workflow 2C 精细植物**：光照 / 环境 / 地面（PCFShadowMap、阴影相机覆盖整园、半球光 + Sky 生成 PMREM、程序化草坪 / 床土 / 护根贴图、实例化接触阴影贴片）；46 种物种配方（体型模板 × 叶画笔 × 花画笔，每个 part 一个 InstancedMesh，风摆与法线弯曲），删除 16 个造型器 / `FoliageCards` / 256px 画笔；draw call ≤ 300（默认设计今天 2039）；glTF 管线可选。
+- **Workflow 2B 高级编辑**：同物种多组（「灌木月季 #2」，清单按物种合并）；⌘/Ctrl 加选、平面模式 Shift 框选、群移、⌘D 复制、对齐 / 等距；植物刷子（B + 沿床拖动按株距落株）。
+- 计划外但记录在案：布局与设计合并为单文档 + 自动保存、AI 生成贴图（无 key）、后处理（peer 依赖不符）、地形从矩形平顶台地升级为高程 / 坡度。
+
+---
+
 # 迭代报告：路线 C 阶段 1 —— 让拖拽听手（2026-09-03）
 
 > 日期：2026-09-03。分支 `stage1/route-c`，基线 commit `2d6cdd1`（08-14 的模式二分改动 + 审查文档 + 探测脚本已提交为干净基线），共 19 个功能提交 + 本文档提交。

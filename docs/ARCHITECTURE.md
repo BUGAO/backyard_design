@@ -1,6 +1,6 @@
 # 项目架构（花境设计工作台）
 
-> 本文档描述当前代码库的整体架构，作为后续迭代的基础。最近一次大迭代内容见 [docs/ITERATION-REPORT.md](ITERATION-REPORT.md)（2026-09-03：路线 C 阶段 1 —— 地形射线拖拽、撤销/重做、正交平面模式）；它的执行计划与三份设计见 [docs/plans/2026-09-03-stage1/](plans/2026-09-03-stage1/00-plan.md)，动机见 [docs/UX-AUDIT-2026-09-01.md](UX-AUDIT-2026-09-01.md)。
+> 本文档描述当前代码库的整体架构，作为后续迭代的基础。最近一次大迭代内容见 [docs/ITERATION-REPORT.md](ITERATION-REPORT.md)（2026-09-04：阶段 2A —— 平面编辑器：平面符号与标签、缩放 / 旋转手柄、网格 / 边缘吸附与尺寸标注、多边形床位与表面材质）；它的执行计划与三份设计见 [docs/plans/2026-09-04-stage2/](plans/2026-09-04-stage2/00-plan.md)。上一轮（2026-09-03 路线 C 阶段 1：地形射线拖拽、撤销/重做、正交平面模式）见 [docs/plans/2026-09-03-stage1/](plans/2026-09-03-stage1/00-plan.md)，动机见 [docs/UX-AUDIT-2026-09-01.md](UX-AUDIT-2026-09-01.md)。
 > 最初的产品 spec 见 [docs/superpowers/specs/2026-07-09-fixed-backyard-closed-loop-design.md](superpowers/specs/2026-07-09-fixed-backyard-closed-loop-design.md)。
 
 ## 1. 项目定位
@@ -21,6 +21,11 @@
 > 本轮把交互层从渲染里抽出来重做——指针射线与分段地形解析求交（跨台地高差不再失准）、抓取偏移、
 > 命中代理与悬停反馈、从库拖入画布 / 点击吸附、zustand 撤销/重做与快捷键、俯视升级为正交平面模式，
 > 并把 `Workbench.jsx` / `GardenScene.jsx` 两个千行文件拆成 store / interaction / scene / panels 等模块。
+>
+> 2026-09-04 阶段 2A：把正交平面模式做成真正的平面编辑器 —— 冠幅圆 + 名称标签的平面符号（可隐藏叶片）、
+> 选中项的 8 个缩放手柄与旋转手柄、0.1m 网格 + 其他项边缘的吸附（红色引导线、Alt 反转、尺寸标注）、
+> 逐点绘制的多边形种植床 / 禁植区，以及第三个区域列表 `surfaces`（小径 / 铺装 / 砾石 / 草坪 / 木平台，
+> 前后端同一套多边形判定；小径 / 铺装 / 木平台阻挡种植）。内置后院的中央台阶从矩形禁植区变成六边形小径表面。
 
 ## 2. 技术栈
 
@@ -29,7 +34,7 @@
 | 后端 | Go（标准库 `net/http`，无框架），SQLite（`modernc.org/sqlite`，纯 Go 驱动） |
 | 前端 | React 19 + Vite 7，three.js 0.185 / @react-three/fiber 9 / drei 10（3D 与正交平面模式），zustand 5（编辑器 store 与交互 store，`zustand/vanilla`），lucide-react 图标，全中文界面 |
 | 图像生成 | Gemini `gemini-3.1-flash-image` / OpenAI `gpt-image-2`（img2img，环境变量 key 启用），mock 占位图兜底 |
-| 测试 | Go `testing`；Vitest + Testing Library（jsdom，Canvas 用桩）；Playwright 脚本（`scripts/*.mjs`：冒烟、平面模式验收、拖拽落点探测、截图自审） |
+| 测试 | Go `testing`；Vitest + Testing Library（jsdom，Canvas 用桩，`src/test/setup.js` 装一份内存 localStorage）；Playwright 脚本（`scripts/*.mjs`：冒烟、平面模式验收、平面编辑 / 多边形验收、拖拽落点探测、截图自审；共用辅助在 `scripts/lib/garden-verify.mjs`） |
 
 前端开发时 Vite 把 `/api` 代理到 Go 服务 `127.0.0.1:8791`。
 
@@ -38,15 +43,17 @@
 ```
 cmd/server/main.go        # 入口：SQLite（GARDEN_DB_PATH，默认 data/garden.db）+ HTTP（GARDEN_API_ADDR，默认 :8791）
 internal/
-  domain/    types.go     # 领域类型 + CustomPlant.Profile() + MergedProfiles()（目录+自定义合并）
-  catalog/   catalog.go    # 46 种内置植物档案（中文名+拉丁名+完整习性+人民币成本）+ 内置后院模板
-  spatial/   spatial.go    # 坐标 → 禁植区 / 表面 / 分区解析（矩形 / 圆形 / 多边形，Go 与前端同一套点在多边形内判定）+ 模板校验
-  rules/     rules.go      # 属性驱动规则引擎：有序量表邻接兼容 + 空间冲突 + 6 项分类得分
-  prompts/   prompts.go    # 结构化 brief + 确定性英文图像 prompt（自定义模板用通用地形描述）
+  domain/    types.go     # 领域类型 + CustomPlant.Profile() + MergedProfiles()（目录+自定义合并）；SpatialArea（矩形 / 圆形 / 多边形，
+                          # 三个区域列表共用）、GardenTemplate.Surfaces、SurfaceKinds（材质表：是否阻挡种植 + prompt 名词）
+  catalog/   catalog.go    # 46 种内置植物档案（中文名+拉丁名+完整习性+人民币成本）+ 内置后院模板（含六边形小径表面 stair-path）
+  spatial/   spatial.go    # 坐标 → 禁植区 / 表面 / 分区解析（矩形 / 圆形 / 多边形，Go 与前端同一套点在多边形内判定）
+                          # + ValidateTemplate（多边形 3..64 点、不自交、面积 ≥ 0.01、表面材质合法；只校验不改写）
+  rules/     rules.go      # 属性驱动规则引擎：有序量表邻接兼容 + 空间冲突（禁植区 / 阻挡种植的表面）+ 6 项分类得分
+  prompts/   prompts.go    # 结构化 brief（含 surfaces 与阻挡表面约束）+ 确定性英文图像 prompt（自定义模板用通用地形描述）
   planting/  pack.go       # 种植清单（含自定义植物，成本/间距/备注）
   imagegen/  imagegen.go   # Provider 注册表：gemini / openai / mock（img2img，base PNG 可选）
   store/     store.go      # SQLite：designs / design_versions / image_validations / garden_templates
-  api/       router.go     # 路由 + handler；启动时播种内置模板；模板按 state.templateId 解析
+  api/       router.go     # 路由 + handler；启动时播种内置模板；模板按 state.templateId 解析；POST/PUT 模板先经 spatial.ValidateTemplate
 src/
   app/apiClient.js        # fetch 封装（含 FormData 上传）
   styles.css              # 设计令牌 + 面板样式；顶部 @import 四个阶段 1 分层样式文件
@@ -65,8 +72,10 @@ src/
     labels.js  fixtures.js  foliage.js  fields.jsx   # 中文标签 / 测试夹具 / 程序化植被贴图与材质缓存 / 数字与高度步进控件
     store/                # 状态层（zustand vanilla，每个 Workbench 实例一份）
       history.js          #   纯函数撤销内核：record / undo / redo、批次 begin / end / cancel、合并键滑动窗口（500ms）、上限 100
-      commands.js         #   纯命令 (doc, ctx, …) → doc'：植物 / 模板项的增删改移、默认落点、选择集校正；没有变化返回原 doc
-      editorStore.js      #   createEditorStore：doc{state, templateDraft, layoutDirty} + history + selection + editTarget + catalog
+      commands.js         #   纯命令 (doc, ctx, …) → doc'：植物 / 模板项的增删改移、默认落点、选择集校正；没有变化返回原 doc；
+                          #   阶段 2A：addSurface / addPolygonArea / updateAreaPoints / moveVertex / insertVertex / removeVertex /
+                          #   convertAreaToPolygon（绝对顶点 → 夹紧 → 校验 → normalizePolygonArea 归心）、resetTerrain 连表面一起拷回
+      editorStore.js      #   createEditorStore：doc{state, templateDraft, layoutDirty} + history + selection（含 vertexIndex）+ editTarget + catalog
       selectors.js        #   派生读取（当前模板、plantsById 合并缓存、canUndo / undoLabel…）
       useDesignEditor.js  #   门面：服务端生命周期（设计 / 模板 / 版本 / 评估防抖）、attach 模式、拖拽批次回调、保存布局后清历史
       EditorStoreProvider.jsx  # context 提供 store 实例（选中卡直接取 sealHistory / renameArea）
@@ -129,7 +138,7 @@ docs/plans/2026-09-04-stage2/   # 阶段 2 执行计划（裁决与契约）与�
 |---|---|
 | `GET /api/health` | 健康检查 |
 | `GET /api/garden-template` | 内置模板（兼容保留） |
-| `GET/POST /api/templates`、`GET/PUT/DELETE /api/templates/{id}` | 模板 CRUD；内置模板只读（PUT/DELETE → 400） |
+| `GET/POST /api/templates`、`GET/PUT/DELETE /api/templates/{id}` | 模板 CRUD；内置模板只读（PUT/DELETE → 400）；POST / PUT 解码后先过 `spatial.ValidateTemplate`，多边形非法（< 3 或 > 64 点、坐标非有限、相邻重复点、自交、面积 < 0.01 m²）或表面材质未知 → 400 中文信息（只校验不改写；已入库的模板与 `DesignState` 请求体不再复验，内置模板不经 API） |
 | `GET /api/plants` | 46 种内置植物档案 |
 | `GET /api/image-providers` | 图像服务可用性（按环境变量 key） |
 | `POST /api/evaluate` | 实时评估任意 DesignState（按其 templateId 解析模板） |
@@ -150,20 +159,38 @@ SQLite 四张表，大字段 JSON 文本存储：`designs`（可变工作稿）�
 
 **地形与硬景观**（2026-08-13 新增，`domain.Terrace` / `domain.Structure`）：模板携带 `terraces`（矩形台地：范围 + 标高，范围内地面抬升，后写的覆盖先写的）与 `structures`（参数化硬景观对象：`retaining-wall|stairs|fence|platform|tree`，位置/宽深高/旋转/台阶数/颜色）。内置后院的挡土墙、中央台阶、雪松栅栏、石板平台、成年李子树全部以数据表达（`catalog.DefaultGardenTemplate`），前端无任何硬编码场景。台阶从南（+Z）向北（-Z）爬升 `height` 米；`prompts.describeTerrain` 由同一份数据生成图像 prompt 的地形描述。
 
+**区域与表面**（2026-09-04 阶段 2A，`domain.SpatialArea` / `GardenTemplate.Surfaces` / `domain.SurfaceKinds`）：模板有三个区域列表 —— `plantableAreas`（种植床，各自对应一个 `zone`）、`exclusionAreas`（看不见的禁植约束）、`surfaces`（看得见的地面材质），三者共用 `SpatialArea`：
+
+- `shape` 取 `rectangle`（空值同义）/ `circle` / `polygon`；矩形与圆以 `x/z` 为中心（`width/depth` 或 `radius`）。**多边形的 `points` 是相对锚点 `(x, z)` 的偏移** `[[dx, dz], …]`（3..64 个，任意绕向），移动区域只改锚点；前端每次顶点编辑后经 `geometry.normalizePolygonArea` 把锚点归到质心（坐标按 0.01 取整），它是多边形的唯一写入者，Go 只校验不改写（`spatial.ValidateTemplate`）。
+- `surfaces[].surface` 是材质 id，闭合列表 `SurfaceKinds`（前端 `labels.SURFACE_KIND_LABELS` / `geometry.SURFACE_KINDS` 同序维护）：
+
+  | id | 中文 | 阻挡种植 | prompt 名词 |
+  |---|---|---|---|
+  | `path` | 小径 | 是（沿用 `path_clearance` 文案） | stone garden path |
+  | `paving` | 铺装 | 是（`surface_conflict`） | paved patio |
+  | `gravel` | 砾石 | 否 | gravel area |
+  | `lawn` | 草坪 | 否 | lawn |
+  | `deck` | 木平台 | 是（`surface_conflict`；存在木平台时 prompt 去掉 "no deck"） | wooden deck |
+
+- 内置后院的中央台阶 `stair-path` 从矩形禁植区变成锚点 `(0, 0.65)` 的六边形小径表面（南端两角各切 0.2m，是旧矩形的子集，默认设计仍零硬警告）；`fixtures.js` 逐字镜像同一组数字。
+- 迁移：数据库零迁移（字段 `omitempty`），内置模板启动时重播；表面出现之前另存的自定义模板仍带 `stair-path` 矩形禁植区 —— 规则层保留它的 `path_clearance` 文案并在禁植区与表面同 id 时只报一次，前端 `resetTerrain` 拷回内置表面时把同 id 的禁植区去掉，`renameArea` 按选中的种类找对象。
+- `spatial.ResolvePosition(template, x, z)` 返回 `{ zoneId, featureId, surfaceId }` 三个独立字段（禁植区 → 表面 → 种植床，重叠的表面里阻挡种植的优先于可种植的，与列表顺序无关）；brief 里 `constraints[].kind` 对禁植区是形状名、对阻挡表面是 prompt 名词，消费方不要把它当形状解析。
+
 ### 4.4 规则引擎（属性驱动）
 
-- 逐株（specimen）经 `spatial.ResolvePosition` 反解落点：禁植区 → 硬警告（引用模板区域名）；无床 → 出床硬警告；有床 → 与床的 light/water/ph 比较。
+- 逐株（specimen）经 `spatial.ResolvePosition` 反解落点：禁植区 → 硬警告（引用模板区域名）；落在阻挡种植的表面 → 硬警告（小径 `path_clearance`「X 阻挡了「小径」的通行净空」，铺装 / 木平台 `surface_conflict`「X 落在铺装「…」上，这里不能种植」；草坪 / 砾石不报表面冲突，仍按床外逻辑处理）；无床 → 出床硬警告；有床 → 与床的 light/water/ph 比较。
 - 兼容性 = **有序量表上相差 ≤1 档**（`lightScale` 等）；未知值不告警。光照不匹配是硬警告，水分/pH 是软建议。
 - 成熟冠幅两两重叠 → 硬警告；常绿（`evergreen`）株数 <4、高维护占比 >1/3、观赏月份覆盖 <8 个月 → 软建议。
 - 自定义植物经 `MergedProfiles` 合并后与目录植物同等对待。
 
-## 5. 前端架构（游戏编辑器范式；2026-09-03 阶段 1 重做交互层）
+## 5. 前端架构（游戏编辑器范式；2026-09-03 阶段 1 重做交互层；2026-09-04 阶段 2A 平面编辑器）
 
 ### 5.1 布局与面板
 
 - **满屏画布**：3D 场景铺满视口（`.studio-shell`），其余全部是浮动面板 —— 顶栏（设计管理 / 撤销 / 重做 / 快捷键说明 / 保存 / 评分丸 / 状态）、左侧抽屉（种植模式 = 植物库 + 已选植物，建造模式 = 建造面板，可收起）、右侧标签页（评分 / 版本 / 效果图 / 清单，点当前 tab 可收起）、选中上下文卡、右下视角工具条（环绕 / 正面 / 平面 / 适应花园 / 重置）+ 一行相机操作提示。
 - **种植 / 建造 编辑目标二分**（画布顶部中央切换）：相机两种模式下都自由；种植模式只有植物可点选拖拽（单株直接拖，Shift+拖或整组选中后拖任一株 = 整组），建造模式只有结构 / 床位 / 禁植区 / 台地可编辑且植物不拦截点击。
-- **选中上下文卡**（`SelectionCard`）：植物 → 数量 / 颜色 / 单株选择 / 方向微调 / 移除；结构 → 宽深高 / 台阶数 / 旋转；床位 → 尺寸 + 光照 / 水分 / pH；台地 → 范围 / 标高；均可删除。左栏打开时**停靠进左栏**（面板之后，最高 32vh，植物列表让位以保证搜索框与植物库可见），收起时浮在左下。
+- **选中上下文卡**（`SelectionCard`）：植物 → 数量 / 颜色 / 单株选择 / 方向微调 / 移除；结构 → 宽深高 / 台阶数 / 旋转；床位 / 禁植区 / 表面共用 `AreaCard` → 名称 + 尺寸（矩形宽深 / 圆半径，可「转为多边形」）或多边形的「顶点 N 个 · 面积」+ 顶点选择行（选中顶点后给顶点 X / Z 输入、「删除顶点」「取消选择顶点」），表面多一个「表面类型」下拉，床位再加光照 / 水分 / pH；台地 → 范围 / 标高；均可删除。左栏打开时**停靠进左栏**（面板之后，最高 32vh，植物列表让位以保证搜索框与植物库可见；建造面板此时隐藏说明段落，三组入口按钮不用滚动就能看到），收起时浮在左下。
+- **建造面板**（`BuildPanel`）三组入口：结构库（挡土墙 / 台阶 / 围栏 / 平台 / 现有乔木 / 台地，点击 attach 或拖入画布）、种植区域（种植床、**多边形种植床**、矩形 / 圆形 / **多边形禁植区**）、表面（小径 / 铺装 / 砾石 / 草坪 / 木平台）。多边形与表面按钮点击后进入画布逐点绘制；表面把手拖到画布仍放一块默认矩形。「恢复默认后院地形」连内置的中央小径一起拷回。
 - **布局草稿与另存**：结构 / 地形 / 区域编辑先落在 `templateDraft`（不落库），顶栏出现「保存布局」；内置模板保存时自动另存为自定义副本并应用到当前设计，自定义模板原地更新。未保存期间顶部有提示（评分仍基于已保存布局）。保存布局后撤销历史清空（旧条目持有旧 templateId，撤回去会再复制一份模板）。
 
 ### 5.2 状态层（`store/`）
@@ -185,7 +212,9 @@ SQLite 四张表，大字段 JSON 文本存储：`designs`（可变工作稿）�
 - **命中代理与悬停**：每株一个 `visible={false}` 的共享圆柱命中体（three 0.185 Raycaster 与 r3f 9 事件系统都不过滤 visible），半径 = 冠幅/2（≥0.25m）、高 = 株高（≥0.4m）；16 个造型器与叶卡不再挂任何指针事件，透明矩形误选的根因随之消失。悬停：植株白色细地环，结构 / 床位 / 台地白色足迹描边，光标 `grab`；r3f 按距离派发 over 并 `stopPropagation`，重叠植株只高亮最近一株；拖拽期间忽略 over、触摸不做 hover。
 - **从库入画布**两条路：① 点击库按钮 = **attach 模式**——先在 `nextDropPoint`（从默认落点螺旋找空位，新对象不叠在同一点）添加并选中，再吸附到指针上跟随，画布内点击落下、画布外按下原地落下、Esc 取消并连同刚添加的对象一起回滚；② **HTML5 拖拽**——`draggable` 放在按钮内的 `<span>`（Firefox 对 `<button>` 不触发 dragstart），画布 section 只对 `application/x-garden-palette` MIME 做 `preventDefault`，`GhostProxy` 订阅 `interactionStore.ghost` 显示落点幽灵，drop 时同一条射线路径确定落点。
 - **光标约定**：分层 `drag > tool > ghost > hover`（tool = 多边形绘制的十字），全部清空时写空字符串 `""`（不是 `"auto"`），让 CSS（plan 模式的 `grab`）接管。
-- **手柄 / 吸附 / 绘制**（阶段 2A）：手柄是 mesh（走 r3f raycast，`calculateScaleFactor` 每帧钉像素大小），指针与手柄所在水平面求交而不是地形求解，按下快照、对边固定、幂等；吸附经 `createSnapper` 接缝——吸边不吸中心、边吸附（0.15m 内，红色引导线，每轴一条）优先于 0.1m 网格、旋转结构只吸尺寸与中心、植株仅平面模式吸中心、Alt 临时反转（工具条「吸附」开关持久化到 localStorage）；吸到别的项的边后尺寸 / 坐标带上候选边的精度（平台西边 −1.125 → 宽 4.475），存储值不再取整，尺寸标注按需显示三 / 四位小数；多边形绘制是 window 级监听的会话（`interactionStore.draw`），绘制中 `beginDrag / beginAttach` 拒绝、画布点空不清选中、快捷键放行。
+- **缩放 / 旋转手柄**（阶段 2A，`handleMath.js` + `TransformHandles.jsx`）：建造模式选中矩形 / 圆形项时渲染 —— 矩形 8 个手柄（4 角 + 4 边），圆 1 个半径手柄，可旋转的结构再加一个局部北侧 28px 外的旋转手柄（虚线连到中心；台阶不给）。手柄是 mesh（走 r3f raycast，与命中代理同机制，隐形 12px 命中球），`useFrame` 里用 drei `calculateScaleFactor` 把整组缩放到常量像素；按下经 `beginDrag({ kind: "handle", itemKind, id, handle })` 进入手柄会话：不重新选中，指针与**手柄所在水平面**求交（`rayPlaneY`，不做地形求解，跨台地不会不连续），按下时快照（中心 / 宽深 / 半径 / 角度 + 抓取偏移），每帧从快照重算 → 幂等、对边世界坐标严格不动；补丁经 `onResizeTemplateItem` 复用 `updateTemplateItem`（不加新命令），一次手势一条历史（「调整X尺寸」/「旋转X」）。尺寸自由拖动按 0.01m、旋转按 1°，吸附回调给出的值原样采用。
+- **吸附与标注**（阶段 2A，`snapping.js` + `SnapGuides.jsx` + `DragDimensions.jsx`）：`useDragTool` 只认 `createSnapper({ templateRef, stateRef, viewRef })` 返回的接缝对象 `{ move, edge, size, angle, end }`。规则：吸边不吸中心（矩形把西北角吸到网格再回推中心，圆吸中心）；被拖项的 min / max / center 三条线对其他项的 AABB 边 / 中心线与花园边界取 0.15m 内最近者，**边吸附优先于 0.1m 网格**，每轴一条红色引导线写进 `interactionStore.guides`（网格吸附不画线）；非轴对齐的旋转结构只吸尺寸与中心；植株仅平面模式吸中心；多边形顶点按半径 0 的圆吸（自身多边形不入候选）；旋转吸 15°。`session.modifiers` 随指针 / 键盘事件更新，**Alt 临时反转**（按下即以最近指针位置重新求解，不必挪动指针；Shift 语义不动），工具条「吸附」开关持久化到 localStorage `garden.snap`。吸到别的项的边后尺寸 / 坐标带上候选边的精度（平台西边 −1.125 → 宽 4.475），存储值原样提交不再取整；`DragDimensions` 用 drei `Html` 显示「3.40 m × 1.90 m」+ 中心坐标（圆显示 r、旋转显示角度、植株 / 顶点显示 (x, z)），按需显示三 / 四位小数。
+- **多边形绘制与顶点编辑**（阶段 2A，`usePolygonDraw.js` + `PolygonHandles.jsx` + `DrawPreview.jsx`）：建造面板的多边形 / 表面按钮经场景 API `beginDraw(spec)` 开一段 window 级监听的会话（`interactionStore.draw = { spec, points, cursor, closable }`）；OrbitControls 保持可用（按住拖仍是平移 / 旋转），松手时移动 ≤ 3px 且在画布内才算点击 → 落一个顶点（地面点吸 0.1m 网格并夹到花园内）；靠近首顶点（正交 12px / zoom，透视 0.3m）时点击即闭合，Enter 闭合、Esc 取消、Backspace / Delete 退一步；拒绝原因（顶点不足 / 超过 64 / 与上一点重合 / 新边相交 / 指针不在地面）经状态栏提示；闭合走 `addPolygonArea`（一条「添加X」历史并选中）。视角切换不结束会话；绘制中 `beginDrag / beginAttach` 一律拒绝、画布点空不清选中、快捷键放行，门面保证同一时刻只有一个活的工具（库按钮 attach、拖入画布、种植 / 建造切换都先取消绘制）。选中的多边形显示顶点 + 边中点手柄：按下经 `beginDrag({ kind: "vertex", areaKind, id, index, insert? })`，地形射线 + 抓取偏移，每帧 `snapper.move → onMoveVertex`（命令传 `snap:false`，吸附器的边优先 / Alt 结果不再被网格覆盖），边中点则先 `onInsertVertex` 再拖（插入 + 拖动合成一条历史）；选中顶点后 Delete 删点（三角形拒绝）、方向键微调。
 - **点空守卫**：拖动超过 3px 松手或 attach 落下后紧随的 click 不算"点空"；草坪底座用 click（带 delta 阈值 + 草坪必须是最近命中）而不是 pointerdown 清选中，平面模式平移 / 环绕模式旋转都不会丢选中。
 
 ### 5.4 平面模式与相机（`scene/cameras.jsx`、`layout/`）
@@ -204,9 +233,11 @@ SQLite 四张表，大字段 JSON 文本存储：`designs`（可变工作稿）�
 
 3D 植物渲染以 `plantsById`（目录 + 自定义档案合并，selector 单槽缓存）驱动：`form` 花型决定轮廓（`GardenPlant` 分派到 16 个程序化造型器），成熟株高 / 冠幅决定尺度，株序号提供确定性抖动；常绿锥体带实心内核以便正交俯视有足迹。规则冲突株（`hardWarnings.relatedSpecimenIds`）头顶渲染红色菱形标记。`PlantCluster` 为 `React.memo`，拖拽时只有被移动的植物组重渲染；幽灵 / 悬停只重渲染订阅了交互 store 的小组件。实时评估：state 变化 180ms 防抖调 `POST /api/evaluate`。
 
+地形（`Terrain.jsx`）按 草坪 → 台地 → 表面 → 床 → 禁植区 的顺序绘制，三种区域都支持矩形 / 圆形 / 多边形：轮廓统一变成 `THREE.Shape`（2D 点用 `(x, −z)`，group 绕 X 轴转 −90°），床是 `ExtrudeGeometry` 实心板（厚 0.09m），表面与禁植区是贴地的 `ShapeGeometry`；表面材质（`surfaceMaterials.js`）第一层纯色、第二层程序化可平铺的 CanvasTexture（按米制 UV 重复，按种类缓存，program 数不随表面数量增长）。多边形描边与吸附引导线用 drei `Line`（像素线宽），软渲染（SwiftShader 等）下退化成原生 `lineLoop`。
+
 ### 5.7 视觉体系
 
-`styles.css` 顶部为设计令牌（色板 / 圆角 / 阴影 / 焦点环），浮动面板统一半透明白 + 大圆角 + 中阴影；阶段 1 四个功能层各占一个样式文件（`styles/interaction.css`、`editor.css`、`plan-layout.css`、`palette.css`），由 `styles.css` 顶部 `@import`。
+`styles.css` 顶部为设计令牌（色板 / 圆角 / 阴影 / 焦点环），浮动面板统一半透明白 + 大圆角 + 中阴影；每个功能层各占一个样式文件，由 `styles.css` 顶部 `@import`：阶段 1 的 `styles/interaction.css`、`editor.css`、`plan-layout.css`、`palette.css`，阶段 2A 的 `plan-symbols.css`（平面标签丸）、`handles.css`（拖手柄时面板上保持拖拽光标）、`snapping.css`（吸附开关、尺寸标注）、`polygon.css`（绘制按钮、顶点行）。
 
 ## 6. 测试与验证
 
@@ -237,12 +268,14 @@ Playwright 的抓手：`section.scene-panel` 上的 `data-scene-signature`（植
 7. **一次交互一条历史**：拖拽 / attach 放置走批次，连续键入走合并键，命令没有变化必须返回原 `doc`；新的编辑动作一律进 `commands.js` 而不是直接 `setState`。
 8. **场景内只有代理体接指针事件**：植株命中走 `SpecimenHitProxy`，结构走定位 group，地形走 Terrain 的 mesh；造型器 / 叶卡 / 网格 / 幽灵不挂 handler。指针 → 世界坐标只走 `cameraRay.js` 一条路径。
 9. **相机不被 UI 状态牵动**：拟合与预设按数值记忆化，拖拽期间冻结；任何会改变 insets 的新浮层要么进 `useOverlayInsets` 的测量列表，要么像脏提示条一样落在留白里。
-10. **aria-label 与 data-* 抓手冻结**：环绕视角 / 正面视角 / 俯视视角 / 重置视角 / 适应花园 / 种植模式 / 建造模式 / 添加X / 选择X / 整组向东移动 / 保存布局 / 保存版本 / 撤销 / 重做 / 快捷键 等被测试与脚本使用的标签，以及 `data-scene-signature / data-view / data-dragging / data-camera`，改文案不改标签。
+10. **aria-label 与 data-* 抓手冻结**：环绕视角 / 正面视角 / 俯视视角 / 重置视角 / 适应花园 / 种植模式 / 建造模式 / 添加X / 选择X / 整组向东移动 / 保存布局 / 保存版本 / 撤销 / 重做 / 快捷键 等被测试与脚本使用的标签，阶段 2A 加入 吸附 / 平面符号 / 添加多边形种植床 / 添加多边形禁植区 / 添加小径（铺装 / 砾石 / 草坪 / 木平台）/ 转为多边形 / 表面类型 / 选择顶点 N / 删除顶点 / 取消选择顶点 / 顶点 X / 顶点 Z，以及 `data-scene-signature / data-view / data-dragging / data-camera`，改文案不改标签；「3D 视角控制」组内的按钮数被测试冻结，新开关一律放在组外的 dock 上。
 11. **光标清空写 `""`**，让 CSS 接管；样式按功能层分文件。
 12. **换新机制必删旧机制**：拆分后不留死代码（`DragPlane`、`useDragSession`、重复的 `findItem` 已删）；`SEAM:*` 注释标出容器组件里的接缝，新功能优先在接缝处接线而不是改容器内部。
+13. **区域几何只有一套语义**：三个区域列表共用 `SpatialArea`；多边形 `points` 永远是相对锚点的偏移，归心只在前端 `normalizePolygonArea` 做，Go 只校验；点在多边形内的判定前后端同一算法（相同夹具单测）；场景签名的区域段只在末尾追加、`surfaces` 作为新段追加。
+14. **同一时刻只有一个活的工具**：拖拽会话（`interactionStore.drag`）、attach、多边形绘制（`interactionStore.draw`）互斥 —— 绘制中 `beginDrag / beginAttach` 返回 false，库按钮 / 拖入 / 模式切换先取消绘制；吸附只经 `snapper` 接缝进入 `useDragTool`，命令层不再重复吸附（顶点拖拽传 `snap:false`）。
 
 ## 8. 已知局限
 
 真实图像 API 未实测（无 key）；效果图为氛围级而非逐株精确；自定义地形仅平地矩形台地；模板删除会让旧设计静默回退内置模板；渲染同步阻塞；`fixtures.js` 与后端默认状态双份维护；ID 时间戳（同一毫秒内连续添加结构会撞 id）；上传目录无清理；植物数据为策展估值。
 
-阶段 1 遗留（详见迭代报告「遗留」一节）：抓取点悬空在台地边缘外的植株拖拽会有几像素漂移；布局与设计仍是两套保存、无自动保存；同一物种只能有一组（2B）；plan 模式截图仍是平面视角。阶段 2A 已知局限：标签去重叠按拟合缩放的固定米制尺寸估算，深度缩放后可能多错几行；多边形顶点按 0.01 存储，吸到 −1.125 这类候选边时落在 −1.12 / −1.13；现有乔木仍用叶卡树冠（2C 换程序化配方）。
+阶段 1 遗留（详见迭代报告「遗留」一节）：抓取点悬空在台地边缘外的植株拖拽会有几像素漂移；布局与设计仍是两套保存、无自动保存；同一物种只能有一组（2B）；plan 模式截图仍是平面视角。阶段 2A 已知局限（详见迭代报告）：标签去重叠按拟合缩放的固定米制尺寸估算，深度缩放后可能多错几行；多边形顶点按 0.01 存储，吸到 −1.125 这类候选边时落在 −1.12 / −1.13；现有乔木仍用叶卡树冠（2C 换程序化配方）；表面从库拖入 / 无画布时只放默认矩形，多边形只能画；模板校验只在 POST / PUT 模板时进行；三份轮廓构造器（`geometry.areaPoints` / `Terrain.areaOutline` / `planSymbols.areaOutlinePoints`）与两套取整 helper 尚未归并。

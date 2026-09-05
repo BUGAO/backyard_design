@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"strings"
 	"testing"
 
 	"backyard-design/internal/api"
@@ -388,5 +389,144 @@ func TestDeleteDesignRemovesVersions(t *testing.T) {
 	getResp.Body.Close()
 	if getResp.StatusCode != http.StatusNotFound {
 		t.Fatalf("expected deleted design to 404, got %d", getResp.StatusCode)
+	}
+}
+
+func TestTemplateAPIStoresPolygonAreasAndRejectsInvalidOnes(t *testing.T) {
+	server, cleanup := newTestServer(t)
+	defer cleanup()
+
+	send := func(method, url string, template domain.GardenTemplate) (int, []byte) {
+		t.Helper()
+		body, err := json.Marshal(template)
+		if err != nil {
+			t.Fatal(err)
+		}
+		request, err := http.NewRequest(method, url, bytes.NewReader(body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		request.Header.Set("Content-Type", "application/json")
+		response, err := http.DefaultClient.Do(request)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer response.Body.Close()
+		payload, _ := io.ReadAll(response.Body)
+		return response.StatusCode, payload
+	}
+	errorMessage := func(payload []byte) string {
+		var problem struct {
+			Error string `json:"error"`
+		}
+		_ = json.Unmarshal(payload, &problem)
+		return problem.Error
+	}
+	bedPoints := [][2]float64{{-2, -1}, {2, -1}, {2.5, 0}, {2, 1}, {-2, 1}}
+	pathPoints := [][2]float64{{-0.5, -3}, {0.5, -3}, {0.5, 3}, {-0.5, 3}}
+	polygonTemplate := func() domain.GardenTemplate {
+		return domain.GardenTemplate{
+			Name: "多边形花园", WidthM: 8, DepthM: 6,
+			Zones:          []domain.GardenZone{{ID: "bed-1", Name: "弧形床", Light: "full-sun", Water: "medium", PH: "neutral"}},
+			PlantableAreas: []domain.SpatialArea{{ID: "bed-1", ZoneID: "bed-1", Name: "弧形床", Shape: "polygon", X: 0, Z: -1, Points: bedPoints}},
+			Surfaces:       []domain.SpatialArea{{ID: "walk", Name: "小径", Shape: "polygon", Surface: "path", X: 0, Z: 0, Points: pathPoints}},
+		}
+	}
+
+	status, payload := send(http.MethodPost, server.URL+"/api/templates", polygonTemplate())
+	if status != http.StatusCreated {
+		t.Fatalf("expected polygon template to be created, got %d: %s", status, payload)
+	}
+	var created domain.GardenTemplate
+	if err := json.Unmarshal(payload, &created); err != nil {
+		t.Fatal(err)
+	}
+
+	getResp, err := http.Get(server.URL + "/api/templates/" + created.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer getResp.Body.Close()
+	raw, _ := io.ReadAll(getResp.Body)
+	if getResp.StatusCode != http.StatusOK {
+		t.Fatalf("expected stored template, got %d: %s", getResp.StatusCode, raw)
+	}
+	var stored domain.GardenTemplate
+	if err := json.Unmarshal(raw, &stored); err != nil {
+		t.Fatal(err)
+	}
+	if len(stored.PlantableAreas) != 1 || stored.PlantableAreas[0].Shape != "polygon" || len(stored.PlantableAreas[0].Points) != len(bedPoints) {
+		t.Fatalf("expected the polygon bed to round-trip, got %#v", stored.PlantableAreas)
+	}
+	for index, point := range bedPoints {
+		if stored.PlantableAreas[0].Points[index] != point {
+			t.Fatalf("expected point %d to equal %v, got %v", index, point, stored.PlantableAreas[0].Points[index])
+		}
+	}
+	if len(stored.Surfaces) != 1 || stored.Surfaces[0].Surface != "path" || len(stored.Surfaces[0].Points) != 4 || stored.Surfaces[0].Points[3] != pathPoints[3] {
+		t.Fatalf("expected the path surface to round-trip, got %#v", stored.Surfaces)
+	}
+	for _, fragment := range []string{`"points":[[-2,-1],[2,-1],[2.5,0],[2,1],[-2,1]]`, `"surfaces":[`, `"surface":"path"`} {
+		if !strings.Contains(string(raw), fragment) {
+			t.Fatalf("expected JSON to contain %s, got %s", fragment, raw)
+		}
+	}
+
+	twoPoints := polygonTemplate()
+	twoPoints.PlantableAreas[0].Points = bedPoints[:2]
+	if status, payload := send(http.MethodPost, server.URL+"/api/templates", twoPoints); status != http.StatusBadRequest || !strings.Contains(errorMessage(payload), "至少需要 3 个顶点") {
+		t.Fatalf("expected a two-point polygon to be rejected with a Chinese message, got %d: %s", status, payload)
+	}
+
+	bowTie := polygonTemplate()
+	bowTie.PlantableAreas[0].Points = [][2]float64{{0, 0}, {2, 2}, {2, 0}, {0, 2}}
+	if status, payload := send(http.MethodPut, server.URL+"/api/templates/"+created.ID, bowTie); status != http.StatusBadRequest || !strings.Contains(errorMessage(payload), "边不能相交") {
+		t.Fatalf("expected a self-intersecting polygon to be rejected on update, got %d: %s", status, payload)
+	}
+
+	unknownSurface := polygonTemplate()
+	unknownSurface.Surfaces[0].Surface = "asphalt"
+	if status, payload := send(http.MethodPost, server.URL+"/api/templates", unknownSurface); status != http.StatusBadRequest || !strings.Contains(errorMessage(payload), "类型") {
+		t.Fatalf("expected an unknown surface material to be rejected, got %d: %s", status, payload)
+	}
+
+	// The stored template is untouched by the rejected update.
+	afterResp, err := http.Get(server.URL + "/api/templates/" + created.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer afterResp.Body.Close()
+	var after domain.GardenTemplate
+	if err := json.NewDecoder(afterResp.Body).Decode(&after); err != nil {
+		t.Fatal(err)
+	}
+	if len(after.PlantableAreas[0].Points) != len(bedPoints) {
+		t.Fatalf("expected the rejected update to leave the template unchanged, got %#v", after.PlantableAreas)
+	}
+}
+
+func TestBuiltinTemplateExposesStairPathAsSurface(t *testing.T) {
+	server, cleanup := newTestServer(t)
+	defer cleanup()
+
+	for _, route := range []string{"/api/garden-template", "/api/templates/south-backyard-v1"} {
+		response, err := http.Get(server.URL + route)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var template domain.GardenTemplate
+		err = json.NewDecoder(response.Body).Decode(&template)
+		response.Body.Close()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(template.Surfaces) != 1 || template.Surfaces[0].ID != "stair-path" || template.Surfaces[0].Surface != "path" || len(template.Surfaces[0].Points) != 6 {
+			t.Fatalf("%s: expected the stair path as a six-point path surface, got %#v", route, template.Surfaces)
+		}
+		for _, area := range template.ExclusionAreas {
+			if area.ID == "stair-path" {
+				t.Fatalf("%s: expected the stair path to leave the exclusion list", route)
+			}
+		}
 	}
 }

@@ -19,6 +19,7 @@ import (
 	"backyard-design/internal/planting"
 	"backyard-design/internal/prompts"
 	"backyard-design/internal/rules"
+	"backyard-design/internal/spatial"
 	"backyard-design/internal/store"
 )
 
@@ -93,6 +94,10 @@ func (s *Server) templatesHandler(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusBadRequest, "无效的模板数据")
 			return
 		}
+		if err := spatial.ValidateTemplate(template); err != nil {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
 		created, err := s.store.CreateTemplate(template)
 		writeResultWithStatus(w, http.StatusCreated, created, err)
 	default:
@@ -114,6 +119,10 @@ func (s *Server) templateHandler(w http.ResponseWriter, r *http.Request) {
 		var template domain.GardenTemplate
 		if err := json.NewDecoder(r.Body).Decode(&template); err != nil {
 			writeError(w, http.StatusBadRequest, "无效的模板数据")
+			return
+		}
+		if err := spatial.ValidateTemplate(template); err != nil {
+			writeError(w, http.StatusBadRequest, err.Error())
 			return
 		}
 		updated, err := s.store.UpdateTemplate(id, template)

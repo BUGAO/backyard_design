@@ -62,6 +62,12 @@ func Evaluate(state domain.DesignState, plants []domain.PlantProfile, template d
 				code, text := exclusionMessage(template, location.FeatureID, plant.CommonName)
 				result.HardWarnings = append(result.HardWarnings, message(code, "hard", text, selection.PlantID, specimen.ID, location.FeatureID))
 			}
+			if location.SurfaceID != "" {
+				if area, kind, ok := surfaceFor(template, location.SurfaceID); ok && kind.BlocksPlanting {
+					code, text := surfaceMessage(area, kind, plant.CommonName)
+					result.HardWarnings = append(result.HardWarnings, message(code, "hard", text, selection.PlantID, specimen.ID, area.ID))
+				}
+			}
 			zone, zoneKnown := zoneByID[zoneID]
 			if !zoneKnown {
 				result.HardWarnings = append(result.HardWarnings, message("outside_plantable_area", "hard", fmt.Sprintf("%s 落在种植床之外。", plant.CommonName), selection.PlantID, specimen.ID, ""))
@@ -125,6 +131,28 @@ func effectiveSpecimens(selection domain.PlantSelection) []domain.PlantSpecimen 
 	return []domain.PlantSpecimen{{ID: selection.PlantID + "-cluster", X: selection.X, Z: selection.Z}}
 }
 
+// surfaceFor looks up a surface and its material; surfaces with an unknown
+// material never block planting.
+func surfaceFor(template domain.GardenTemplate, surfaceID string) (domain.SpatialArea, domain.SurfaceKind, bool) {
+	for _, area := range template.Surfaces {
+		if area.ID == surfaceID {
+			kind, ok := domain.SurfaceKindByID(area.Surface)
+			return area, kind, ok
+		}
+	}
+	return domain.SpatialArea{}, domain.SurfaceKind{}, false
+}
+
+// surfaceMessage keeps the path_clearance code and wording for paths so the
+// existing UI copy stays valid; other blocking materials (paving, deck) report
+// surface_conflict.
+func surfaceMessage(area domain.SpatialArea, kind domain.SurfaceKind, plantName string) (string, string) {
+	if kind.ID == "path" {
+		return "path_clearance", fmt.Sprintf("%s 阻挡了「%s」的通行净空。", plantName, area.Name)
+	}
+	return "surface_conflict", fmt.Sprintf("%s 落在%s「%s」上，这里不能种植。", plantName, kind.Label, area.Name)
+}
+
 func exclusionMessage(template domain.GardenTemplate, featureID, plantName string) (string, string) {
 	name := featureID
 	for _, area := range template.ExclusionAreas {
@@ -135,6 +163,8 @@ func exclusionMessage(template domain.GardenTemplate, featureID, plantName strin
 	}
 	switch featureID {
 	case "stair-path":
+		// Custom templates saved before surfaces existed still carry the
+		// builtin stairs as an exclusion rectangle; keep their wording.
 		return "path_clearance", fmt.Sprintf("%s 阻挡了「%s」的通行净空。", plantName, name)
 	case "plum-root-zone":
 		return "root_zone_conflict", fmt.Sprintf("%s 位于「%s」内，禁止在此深挖种植。", plantName, name)

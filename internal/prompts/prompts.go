@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"backyard-design/internal/domain"
+	"backyard-design/internal/spatial"
 )
 
 func BuildImagePrompt(state domain.DesignState, plants []domain.PlantProfile, template domain.GardenTemplate, evaluation domain.RuleEvaluation) string {
@@ -19,12 +20,27 @@ type DesignBrief struct {
 	Rules       BriefRules         `json:"rules"`
 	Style       domain.DesignStyle `json:"style"`
 	Constraints []BriefConstraint  `json:"constraints"`
+	Surfaces    []BriefSurface     `json:"surfaces,omitempty"`
 }
 
+// BriefConstraint is a region the rendering must keep free of plants: an
+// exclusion area (Kind = its shape) or a blocking surface (Kind = the
+// material's prompt noun).
 type BriefConstraint struct {
 	ID   string `json:"id"`
 	Name string `json:"name"`
 	Kind string `json:"kind"`
+}
+
+// BriefSurface summarises one template surface: Kind is the SurfaceKind id,
+// WidthM/DepthM the axis-aligned footprint and AreaM2 the true area.
+type BriefSurface struct {
+	ID     string  `json:"id"`
+	Name   string  `json:"name"`
+	Kind   string  `json:"kind"`
+	WidthM float64 `json:"widthM"`
+	DepthM float64 `json:"depthM"`
+	AreaM2 float64 `json:"areaM2"`
 }
 
 type BriefSite struct {
@@ -95,6 +111,14 @@ func describeTerrain(template domain.GardenTemplate) string {
 			features = append(features, fmt.Sprintf("a mature existing tree about %.1f m tall with a %.1f m canopy", structure.Height, structure.Width))
 		}
 	}
+	for _, surface := range template.Surfaces {
+		kind, ok := domain.SurfaceKindByID(surface.Surface)
+		if !ok {
+			continue
+		}
+		width, depth := spatial.Footprint(surface)
+		features = append(features, fmt.Sprintf("a %s about %.1f m by %.1f m", kind.PromptNoun, width, depth))
+	}
 	if len(features) > 0 {
 		base += " Hardscape and terrain: " + strings.Join(features, "; ") + "."
 	}
@@ -124,6 +148,17 @@ func BuildDesignBrief(state domain.DesignState, plants []domain.PlantProfile, te
 	}
 	for _, area := range template.ExclusionAreas {
 		brief.Constraints = append(brief.Constraints, BriefConstraint{ID: area.ID, Name: area.Name, Kind: area.Shape})
+	}
+	for _, surface := range template.Surfaces {
+		kind, ok := domain.SurfaceKindByID(surface.Surface)
+		if !ok {
+			continue
+		}
+		width, depth := spatial.Footprint(surface)
+		brief.Surfaces = append(brief.Surfaces, BriefSurface{ID: surface.ID, Name: surface.Name, Kind: kind.ID, WidthM: round(width), DepthM: round(depth), AreaM2: round(spatial.AreaM2(surface))})
+		if kind.BlocksPlanting {
+			brief.Constraints = append(brief.Constraints, BriefConstraint{ID: surface.ID, Name: surface.Name, Kind: kind.PromptNoun})
+		}
 	}
 
 	for _, selection := range state.Plants {
@@ -213,6 +248,13 @@ func (DeterministicComposer) Compose(brief DesignBrief) string {
 	if len(ruleLines) == 0 {
 		ruleLines = append(ruleLines, "- Keep the current rule-compliant plant placements believable and maintainable.")
 	}
+	// Negative constraints must not contradict the plan: a designed deck
+	// surface lifts the "no deck" ban.
+	negatives := []string{"no people", "no pool"}
+	if !brief.hasSurface("deck") {
+		negatives = append(negatives, "no deck")
+	}
+	negatives = append(negatives, "no pergola", "no large furniture", "no text labels", "no watermark")
 
 	return strings.Join([]string{
 		"Use case: photorealistic-natural",
@@ -227,8 +269,18 @@ func (DeterministicComposer) Compose(brief DesignBrief) string {
 		"Rule-aware constraints:",
 		strings.Join(ruleLines, "\n"),
 		"Mood and palette: " + brief.Style.Mood + "; " + brief.Style.Palette + ".",
-		"Negative constraints: no people, no pool, no deck, no pergola, no large furniture, no text labels, no watermark; keep plant spacing believable and maintainable.",
+		"Negative constraints: " + strings.Join(negatives, ", ") + "; keep plant spacing believable and maintainable.",
 	}, "\n")
+}
+
+// hasSurface reports whether the brief carries a surface of the given kind.
+func (brief DesignBrief) hasSurface(kind string) bool {
+	for _, surface := range brief.Surfaces {
+		if surface.Kind == kind {
+			return true
+		}
+	}
+	return false
 }
 
 func describePosition(x, z float64, zoneName string) string {

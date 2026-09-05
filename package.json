@@ -16,6 +16,7 @@
     "verify:shots": "node scripts/stage1-shots.mjs",
     "verify:shots-2a": "node scripts/stage2a-shots.mjs",
     "verify:shots-2c": "node scripts/stage2c-shots.mjs",
+    "shots:species": "node scripts/species-gallery.mjs",
     "probe:drag": "node scripts/drag-accuracy-probe.mjs"
   },
   "dependencies": {

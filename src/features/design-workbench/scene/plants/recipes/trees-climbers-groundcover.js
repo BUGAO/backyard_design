@@ -8,10 +8,11 @@
 export const treeClimberGroundcoverRecipes = {
   // —— 乔木 ——
   // 桂花：常绿密冠小乔木，革质深绿叶；金黄小花成团藏在叶腋（scatter 散在冠内），选色染花
+  //（集成复审：散在 250 张叶卡的密冠深处完全看不见 → tree-round-dense 体型把 scatter 推到冠层外壳（scatterBias 0.82），花数 / 卡略增）
   osmanthus: {
     silhouette: "tree-round-dense",
     leaf: { painter: "glossy-ovate", color: "#2f5a35", cards: 250, size: 0.28 },
-    bloom: { painter: "axillary-dots", color: "selection", count: [16, 24], size: 0.13, placement: "scatter", layout: "facing" },
+    bloom: { painter: "axillary-dots", color: "selection", count: [20, 24], size: 0.32, placement: "scatter", layout: "facing" },
     stem: { kind: "trunk", color: "#5a4636" },
     colorTarget: "bloom",
     plan: { disc: true },
@@ -28,11 +29,12 @@ export const treeClimberGroundcoverRecipes = {
     wind: 0.028,
     lod: { farCards: 0.4 }
   },
-  // 紫薇：花瓶形树冠、光滑浅褐树皮；圆锥花序顶生在冠层上部（minY 0.35）
+  // 紫薇：花瓶形树冠、光滑浅褐树皮；圆锥花序顶生在冠层上部（minY 0.35），底锚站在冠面上
+  //（集成复审：3.5 m 的树上 0.23 m 的花序几乎看不见 → 0.3 / 14–20 支、anchor base）
   "crape-myrtle": {
     silhouette: "tree-vase",
-    leaf: { painter: "ovate", color: "#4f7a45", cards: 200, size: 0.24 },
-    bloom: { painter: "panicle", color: "selection", count: [10, 18], size: 0.22, placement: "surface", layout: "cross", minY: 0.35 },
+    leaf: { painter: "ovate", color: "#4f7a45", cards: 240, size: 0.3 },
+    bloom: { painter: "panicle", color: "selection", count: [14, 20], size: 0.3, placement: "surface", layout: "cross", anchor: "base", minY: 0.35 },
     stem: { kind: "trunk", color: "#a58a6d" },
     colorTarget: "bloom",
     plan: { disc: true },
@@ -40,10 +42,11 @@ export const treeClimberGroundcoverRecipes = {
     lod: { farCards: 0.4 }
   },
   // 玉兰：直立树冠，先花后叶——大而疏的叶卡（亮绿新叶）+ 满冠的杯形大花（浅色选色时画笔用相对暗色勾边）
+  //（集成复审：3.5 m 冠幅把卡放大 1.46 倍，0.3 的叶卡长成 0.44 m 把 0.26 m 的花全遮住 → 叶 0.22，花 0.24 / 20–24 朵铺满整个冠面）
   magnolia: {
     silhouette: "tree-upright",
-    leaf: { painter: "sparse-ovate", color: "#6b9455", cards: 180, size: 0.3 },
-    bloom: { painter: "cup-large", color: "selection", count: [18, 24], size: 0.18, placement: "surface", layout: "facing", minY: 0.1 },
+    leaf: { painter: "sparse-ovate", color: "#6b9455", cards: 180, size: 0.22 },
+    bloom: { painter: "cup-large", color: "selection", count: [20, 24], size: 0.28, placement: "surface", layout: "facing2", minY: -0.3 },
     stem: { kind: "trunk", color: "#6d6258" },
     colorTarget: "bloom",
     plan: { disc: true },

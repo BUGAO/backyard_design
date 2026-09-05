@@ -13,7 +13,9 @@ import { PlantBodies } from "./plants/PlantBodies.jsx";
 // foliageVisible=false（平面模式「平面符号」开关，与 Planting 同一开关）只隐藏现有乔木的树冠：树干 / 分枝、
 // 命中体与足迹照常。
 
-export function Structures({ template, interactive, selection, beginDrag, foliageVisible = true }) {
+// plan（正交平面模式）只透传给现有乔木的 PlantBodies：足迹卡只在平面模式显示。
+
+export function Structures({ template, interactive, selection, beginDrag, foliageVisible = true, plan = false }) {
   return (
     <group>
       {(template?.structures || []).map((structure) => (
@@ -25,13 +27,14 @@ export function Structures({ template, interactive, selection, beginDrag, foliag
           selected={isSelected(selection, "structure", structure.id)}
           beginDrag={beginDrag}
           foliageVisible={foliageVisible}
+          plan={plan}
         />
       ))}
     </group>
   );
 }
 
-function StructureItem({ structure, baseY, interactive, selected, beginDrag, foliageVisible = true }) {
+function StructureItem({ structure, baseY, interactive, selected, beginDrag, foliageVisible = true, plan = false }) {
   const { hovered, bind } = useHoverable({ interactive, kind: "structure", id: structure.id });
   const rotation = [0, -((structure.rotationDeg || 0) * Math.PI) / 180, 0];
   const footprint = { x: structure.x, z: structure.z, width: structure.width, depth: structure.depth, y: baseY + 0.05 };
@@ -43,14 +46,14 @@ function StructureItem({ structure, baseY, interactive, selected, beginDrag, fol
         onPointerDown={interactive ? (event) => beginDrag(event, { kind: "structure", id: structure.id }) : undefined}
         {...bind}
       >
-        <StructureBody structure={structure} foliageVisible={foliageVisible} />
+        <StructureBody structure={structure} foliageVisible={foliageVisible} plan={plan} />
       </group>
       {selected ? <SelectionFootprint {...footprint} /> : hovered ? <HoverFootprint {...footprint} /> : null}
     </group>
   );
 }
 
-function StructureBody({ structure, foliageVisible = true }) {
+function StructureBody({ structure, foliageVisible = true, plan = false }) {
   switch (structure.kind) {
     case "retaining-wall":
       return <RetainingWall structure={structure} />;
@@ -61,7 +64,7 @@ function StructureBody({ structure, foliageVisible = true }) {
     case "platform":
       return <Platform structure={structure} />;
     case "tree":
-      return <ExistingTree structure={structure} foliageVisible={foliageVisible} />;
+      return <ExistingTree structure={structure} foliageVisible={foliageVisible} plan={plan} />;
     default:
       return <Platform structure={structure} />;
   }
@@ -164,10 +167,10 @@ export function existingTreeProfile(structure) {
   };
 }
 
-function ExistingTree({ structure, foliageVisible = true }) {
+function ExistingTree({ structure, foliageVisible = true, plan = false }) {
   const height = Math.max(structure.height || 2.5, 1.2);
   const canopy = Math.max(structure.width || 2.4, 1);
   const profile = useMemo(() => existingTreeProfile({ height, width: canopy }), [height, canopy]);
   const specimens = useMemo(() => [{ id: structure.id, x: 0, y: 0, z: 0 }], [structure.id]);
-  return <PlantBodies profile={profile} specimens={specimens} color={structure.color || EXISTING_TREE_COLOR} foliageVisible={foliageVisible} />;
+  return <PlantBodies profile={profile} specimens={specimens} color={structure.color || EXISTING_TREE_COLOR} foliageVisible={foliageVisible} plan={plan} />;
 }

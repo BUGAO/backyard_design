@@ -8,9 +8,10 @@
 // 密度在 STYLE.md 第 4 节的灌木预算内：叶卡 70–130、花 5–18 朵 × 布局卡数、茎 5–8（茎数由体型模板决定）。
 
 export const shrubRecipes = {
+  // （集成复审：与木绣球等同组灌木对齐密度，110 → 120 张，枝条不再从叶隙里露出来）
   hydrangea: {
     silhouette: "shrub-mound",
-    leaf: { painter: "broad-serrate", color: "#4f7344", cards: 110, size: 0.24 },
+    leaf: { painter: "broad-serrate", color: "#4f7344", cards: 120, size: 0.25 },
     bloom: { painter: "mophead", color: "selection", count: [6, 10], size: 0.2, placement: "surface", layout: "cross3" },
     stem: { kind: "twiggy", color: "#6b5a3e" },
     colorTarget: "bloom",
@@ -19,10 +20,11 @@ export const shrubRecipes = {
     lod: { farCards: 0.4 }
   },
   // 木绣球：比绣球高大、叶略大、花球更大更稀（白色雪球），叶色偏深
+  // （集成复审：spread 1.8 让体型模板把卡放大 1.5 倍，叶 0.26 会长成 0.39 m 的大叶把花球全盖住 → 叶 0.18、花球更多且只落在冠层上半）
   viburnum: {
     silhouette: "shrub-mound",
-    leaf: { painter: "broad-serrate", color: "#4a6e3f", cards: 120, size: 0.26 },
-    bloom: { painter: "mophead", color: "selection", count: [5, 8], size: 0.22, placement: "surface", layout: "cross3" },
+    leaf: { painter: "broad-serrate", color: "#4a6e3f", cards: 130, size: 0.2 },
+    bloom: { painter: "mophead", color: "selection", count: [7, 10], size: 0.22, placement: "surface", layout: "cross3", minY: 0.25 },
     stem: { kind: "twiggy", color: "#6b5a3e" },
     colorTarget: "bloom",
     plan: { disc: true },
@@ -51,19 +53,21 @@ export const shrubRecipes = {
     lod: { farCards: 0.5 }
   },
   // 小叶黄杨：矮圆顶、极密的小叶，无花，选色染叶
+  // （集成复审：0.8 m 冠幅让卡缩到 0.67 倍，0.15 的小枝卡只剩 0.1 m、圆顶空心 → 卡 0.26 / 130 张把圆顶填实）
   boxwood: {
     silhouette: "dome",
-    leaf: { painter: "tiny-glossy", color: "#3f6b3f", cards: 100, size: 0.15 },
+    leaf: { painter: "tiny-glossy", color: "#3f6b3f", cards: 130, size: 0.26 },
     colorTarget: "leaf",
     plan: { disc: true },
     wind: 0.008,
     lod: { farCards: 0.5 }
   },
   // 山茶：深绿革质叶 + 覆瓦状重瓣花（rose-layered 按物种画成山茶构图）
+  // （集成复审：1.5 m 冠幅把卡放大 1.25 倍，叶 0.22 → 0.28 m 的大叶稀疏空心、0.1 的花只剩细条 → 叶 0.15 / 130 张，花 0.14 / 10–16 朵）
   camellia: {
     silhouette: "dome",
-    leaf: { painter: "glossy-ovate", color: "#2f5233", cards: 110, size: 0.22 },
-    bloom: { painter: "rose-layered", color: "selection", count: [6, 12], size: 0.1, placement: "surface", layout: "facing2" },
+    leaf: { painter: "glossy-ovate", color: "#2f5233", cards: 130, size: 0.2 },
+    bloom: { painter: "rose-layered", color: "selection", count: [10, 16], size: 0.14, placement: "surface", layout: "facing2" },
     colorTarget: "bloom",
     plan: { disc: true },
     wind: 0.012,
@@ -80,20 +84,22 @@ export const shrubRecipes = {
     lod: { farCards: 0.5 }
   },
   // 栀子：深绿革质叶 + 白色蜡质重瓣花（rose-layered 按物种画成栀子构图，白花靠深描边分瓣）
+  // （集成复审：90 张 0.17 m 卡的圆顶漏空、白花只剩细条 → 120 张，花 0.13 / 8–12 朵）
   gardenia: {
     silhouette: "dome",
-    leaf: { painter: "glossy-ovate", color: "#2e5a35", cards: 90, size: 0.2 },
-    bloom: { painter: "rose-layered", color: "selection", count: [5, 9], size: 0.1, placement: "surface", layout: "facing2" },
+    leaf: { painter: "glossy-ovate", color: "#2e5a35", cards: 120, size: 0.24 },
+    bloom: { painter: "rose-layered", color: "selection", count: [8, 12], size: 0.13, placement: "surface", layout: "facing2" },
     colorTarget: "bloom",
     plan: { disc: true },
     wind: 0.012,
     lod: { farCards: 0.5 }
   },
   // 紫丁香：丛生小乔木状（多主干）、心形叶、圆锥花序从冠层表面直立长出（base 锚 + minY 只落在冠层上部）
+  //（集成复审：乔木型体把 2 m 冠幅的卡缩到 0.83 倍，120 张 0.2 m 的心形叶盖不住 2 m 的冠、花序也太小 → 叶 0.34 / 130 张，花序 0.3 / 12–18 支）
   lilac: {
     silhouette: "tree-shrub",
-    leaf: { painter: "heart", color: "#4b7040", cards: 120, size: 0.24 },
-    bloom: { painter: "panicle", color: "selection", count: [8, 14], size: 0.22, placement: "surface", layout: "cross", anchor: "base", minY: 0.3 },
+    leaf: { painter: "heart", color: "#4b7040", cards: 130, size: 0.34 },
+    bloom: { painter: "panicle", color: "selection", count: [12, 18], size: 0.28, placement: "surface", layout: "cross", anchor: "base", minY: 0.3 },
     stem: { kind: "trunk", color: "#5b4a3a" },
     colorTarget: "bloom",
     plan: { disc: true },
@@ -112,9 +118,10 @@ export const shrubRecipes = {
     lod: { farCards: 0.5 }
   },
   // 绣线菊：低矮圆丘、亮绿小叶、平顶伞房花序朝上（flat 布局只落在冠层顶部）
+  //（集成复审：0.9 m 冠幅让卡缩到 0.78 倍，90 张 0.125 m 的小叶卡太稀 → 0.2 / 120 张）
   spirea: {
     silhouette: "shrub-mound-low",
-    leaf: { painter: "small-ovate", color: "#5a8a48", cards: 90, size: 0.16 },
+    leaf: { painter: "small-ovate", color: "#5a8a48", cards: 120, size: 0.2 },
     bloom: { painter: "corymb-flat", color: "selection", count: [10, 18], size: 0.12, placement: "surface", layout: "flat", minY: 0.35 },
     stem: { kind: "twiggy", color: "#6a5a45" },
     colorTarget: "bloom",

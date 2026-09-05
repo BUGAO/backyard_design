@@ -110,7 +110,7 @@ export function GardenWorld({
       <ToneExposure view={view} />
       <Environment template={template} view={view} />
       <Terrain template={template} interactive={build} selection={selection} beginDrag={dragTool.beginDrag} onSelect={onSelect} />
-      <Structures template={template} interactive={build} selection={selection} beginDrag={dragTool.beginDrag} foliageVisible={foliageVisible} />
+      <Structures template={template} interactive={build} selection={selection} beginDrag={dragTool.beginDrag} foliageVisible={foliageVisible} plan={view === "top"} />
       <Planting
         state={state}
         template={template}

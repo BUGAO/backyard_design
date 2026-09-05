@@ -109,6 +109,9 @@ hydrangea: {
    `wind.test`、`foliage.test` 全绿；不删不改既有测试。
 2. `npm run build` 通过。
 3. 集成方截图三机位（eye / close / plan）复审：特写不看标签能认出物种；平面模式每株有色块足迹；无叠影
-   （`window.__garden.stats().instances` 与配方预算一致）。
+   （`window.__garden.stats().instances` 与配方预算一致）。`npm run shots:species`（scripts/species-gallery.mjs，需 scratch 库上的
+   API + dev 服务）把 46 种各一株排成画廊，逐种特写 + 联络表 + 平面足迹采样 + 默认设计预算写到 dist/verify/species/。
+   注意体型模板会按目录尺寸缩放卡（灌木 RX/0.6、乔木 RX/1.2、丛生 高/0.6…）：冠幅大的物种把 `size` 写小、冠幅小的写大，
+   以截图里的实际观感为准。足迹卡只在平面模式显示（环绕视角下它是穿过冠层的一条深色带）。
 4. 预算：`stats()` 的 programs < 20、textures.bytes ≤ 64 MiB；默认设计 draw call ≤ 300。
 5. 造型体不挂指针事件；命中代理、拖拽路径、aria-label 不动。

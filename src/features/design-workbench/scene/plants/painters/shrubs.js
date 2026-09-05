@@ -227,21 +227,34 @@ export function paintTinyGlossy(ctx, size, { color, random }) {
   bakeShade(ctx, size, { bottom: 0.36, top: 0.14 });
 }
 
-// 山茶 / 栀子 / 桂花叶：5 片厚实的椭圆形革质叶从底部中心扇开，细锯齿、粗主脉、明显高光；顶端一片黄绿嫩叶压在最前
+// 山茶 / 栀子 / 桂花叶：5 片厚实的椭圆形革质叶从底部中心扇开，细锯齿、粗主脉、明显高光；顶端一片黄绿嫩叶压在最前。
+// 集成复审：叶片加宽（宽长比 0.44 → 0.58）并在扇心垫两块不透明的深色叶丛（内层叶影，只用 ellipse，不增加叶片数），
+// 把卡的覆盖率从 ~35% 提到 ~55%——圆顶灌木（山茶 / 栀子）从侧面看不再是空心的。
 export function paintGlossyOvate(ctx, size, { color, random }) {
   const origin = { x: size * 0.5, y: size * 0.9 };
   const petiole = shade(color, 0.55);
+  const inner = shade(color, 0.5);
+  for (const [dx, dy, rx, ry] of [
+    [0, -0.36, 0.26, 0.24],
+    [-0.14, -0.22, 0.16, 0.14],
+    [0.14, -0.22, 0.16, 0.14]
+  ]) {
+    ctx.fillStyle = inner;
+    ctx.beginPath();
+    ctx.ellipse(origin.x + dx * size, origin.y + dy * size, rx * size, ry * size, 0, 0, Math.PI * 2);
+    ctx.fill();
+  }
   const leaves = [
-    { angle: -0.92, length: 0.44, tone: 0.86 },
-    { angle: 0.92, length: 0.44, tone: 0.88 },
-    { angle: -0.48, length: 0.6, tone: 0.95 },
-    { angle: 0.48, length: 0.6, tone: 0.97 },
-    { angle: 0, length: 0.7, tone: 1.04 }
+    { angle: -0.92, length: 0.48, tone: 0.86 },
+    { angle: 0.92, length: 0.48, tone: 0.88 },
+    { angle: -0.48, length: 0.64, tone: 0.95 },
+    { angle: 0.48, length: 0.64, tone: 0.97 },
+    { angle: 0, length: 0.72, tone: 1.04 }
   ];
   for (const leaf of leaves) {
     const angle = leaf.angle + (random() - 0.5) * 0.1;
     const length = size * leaf.length * (0.95 + random() * 0.1);
-    const width = length * (0.44 + random() * 0.06);
+    const width = length * (0.56 + random() * 0.06);
     const stalk = length * 0.16;
     drawStem(ctx, { x0: origin.x, y0: origin.y, x1: origin.x + Math.sin(angle) * stalk, y1: origin.y - Math.cos(angle) * stalk, width: size * 0.012, color: petiole });
     drawLeaf(ctx, {

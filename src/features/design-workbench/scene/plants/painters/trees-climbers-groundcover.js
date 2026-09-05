@@ -242,9 +242,9 @@ export function paintAxillaryDots(ctx, size, { color, random }) {
       });
     }
   });
-  // 花团
+  // 花团（集成复审：藏在 250 张叶卡的密冠里，团要大、小花要粗才看得见 → 团半径 0.12、小花半径 0.036，仍是 3 团 × 18 朵）
   points.forEach((point, nodeIndex) => {
-    const ball = size * (0.1 - nodeIndex * 0.008);
+    const ball = size * (0.12 - nodeIndex * 0.01);
     const florets = [];
     for (let index = 0; index < 18; index += 1) {
       const angle = random() * TAU;
@@ -253,7 +253,7 @@ export function paintAxillaryDots(ctx, size, { color, random }) {
     }
     florets.sort((a, b) => b.d - a.d);
     for (const floret of florets) {
-      const r = size * (0.028 + random() * 0.007) * (1 - floret.d * 0.25);
+      const r = size * (0.036 + random() * 0.009) * (1 - floret.d * 0.25);
       const fill = shade(color, 0.8 + (1 - floret.d) * 0.24 + random() * 0.1);
       drawFloret(ctx, { x: floret.x, y: floret.y, radius: r, color: fill, petals: 4, spin: random() * Math.PI, centerTint: 0.3, edge: 0.4 });
       dot(ctx, floret.x, floret.y, r * 0.16, shade(color, 0.62));

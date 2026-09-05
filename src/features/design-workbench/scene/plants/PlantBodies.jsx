@@ -3,7 +3,8 @@
 //   - specimens = [{ id, x, y, z }]：y 是植株所站表面的高度（Planting 用 surfaceYAt 算好传入）；
 //   - color：组的选色，只染配方 colorTarget 指向的部件（花或叶），其余部件用配方颜色；
 //   - selectedIndex：选中株整体提亮；foliageVisible=false 只隐藏叶 / 花 / 足迹卡，树干与茎照常（平面符号模式）；
-//   - plan：正交平面模式，不投阴影（灯光本来也不投），足迹卡照常。
+//   - plan：正交平面模式，不投阴影（灯光本来也不投），足迹卡只在这里显示——环绕视角下它是一张穿过冠层的水平深色卡
+//     （树冠中段一条黑带，阶段 2C 第 4 步截图复审发现），所以非平面模式一律隐藏。
 // 有 glTF 资产（PlantModel.hasPlantModel，清单 src/assets/plants/manifest.json）时在局部 Suspense 里渲染
 // PlantModelCluster，配方集群做 fallback（模型加载完成后只剩模型，不叠影）。
 // 造型体不挂任何指针事件；命中 / 拖拽仍由 Planting 的 SpecimenHitProxy 负责。
@@ -59,7 +60,7 @@ export function RecipeCluster({ profile, specimens, color, selectedIndex = null,
           color={color}
           species={profile?.id}
           selectedIndex={selectedIndex}
-          visible={foliageVisible || !FOLIAGE_PARTS.has(part.name)}
+          visible={part.name === "disc" ? plan && foliageVisible : foliageVisible || !FOLIAGE_PARTS.has(part.name)}
           plan={plan}
           center={group.center}
         />

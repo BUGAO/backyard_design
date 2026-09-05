@@ -476,7 +476,8 @@ function treeBody(recipe, dims, random, trunkRandom, o = {}) {
     ry: dims.height * (o.bloomRy ?? main.ry) * 1.03,
     cy: dims.height * main.cy,
     tips: trunkPart.tips,
-    scatterBias: 0.5
+    // scatter 花在冠层体内的分布：0.5 = 从半径一半起均匀散布；密冠树（桂花）取 0.95 让花贴在外壳上才看得见
+    scatterBias: o.scatterBias ?? 0.5
   });
   const crownCenter = tiers.reduce((sum, tier) => sum + tier.cy * (tier.share ?? 1), 0) / totalShare;
   return { leaf, bloom, stem: [], trunk: trunkPart, disc: { y: dims.height * crownCenter, radius: RX * 0.98 } };
@@ -611,7 +612,8 @@ export const SILHOUETTES = {
   "shrub-arching": (recipe, dims, random) =>
     ellipsoidBody(recipe, dims, random, { rx: 0.55, ry: 0.5, cy: 0.5, pitchDown: 0.3, bias: 0.62, stems: { count: 8, top: [0.6, 0.95], lean: 0.5, spread: 0.2 } }),
   "shrub-cane": (recipe, dims, random) => caneBody(recipe, dims, random),
-  dome: (recipe, dims, random) => ellipsoidBody(recipe, dims, random, { rx: 0.5, ry: 0.95, cy: 0, upper: true, bias: 0.6, faceJitter: 0.45, discY: 0.45 }),
+  // 圆顶：外壳加厚到半径 45% 起（集成复审：0.6 的薄壳从侧面看是空心的）
+  dome: (recipe, dims, random) => ellipsoidBody(recipe, dims, random, { rx: 0.5, ry: 0.95, cy: 0, upper: true, bias: 0.45, faceJitter: 0.45, discY: 0.45 }),
   mound: (recipe, dims, random) => ellipsoidBody(recipe, dims, random, { rx: 0.5, ry: 0.9, cy: 0, upper: true, bias: 0.5, faceJitter: 0.5, discY: 0.4 }),
   mat: (recipe, dims, random) => ellipsoidBody(recipe, dims, random, { rx: 0.5, ry: 0.9, cy: 0, upper: true, bias: 0.3, upMix: 0.7, faceJitter: 0.3, discY: 0.5, sizeRef: 0.3 }),
   "tree-shrub": (recipe, dims, random, trunkRandom) =>
@@ -619,7 +621,7 @@ export const SILHOUETTES = {
   "tree-round": (recipe, dims, random, trunkRandom) =>
     treeBody(recipe, dims, random, trunkRandom, { trunkK: 0.42, branches: 4, tiers: [{ rx: 0.5, ry: 0.3, cy: 0.68, share: 1 }], upMix: 0.15 }),
   "tree-round-dense": (recipe, dims, random, trunkRandom) =>
-    treeBody(recipe, dims, random, trunkRandom, { trunkK: 0.32, branches: 4, tiers: [{ rx: 0.5, ry: 0.36, cy: 0.62, share: 1 }], bias: 0.6, faceJitter: 0.35 }),
+    treeBody(recipe, dims, random, trunkRandom, { trunkK: 0.32, branches: 4, tiers: [{ rx: 0.5, ry: 0.36, cy: 0.62, share: 1 }], bias: 0.6, faceJitter: 0.35, scatterBias: 0.95 }),
   "tree-layered": (recipe, dims, random, trunkRandom) =>
     treeBody(recipe, dims, random, trunkRandom, {
       trunkK: 0.4,

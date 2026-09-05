@@ -119,7 +119,8 @@ export const perennialRecipes = {
   delphinium: {
     silhouette: "spike-clump",
     leaf: { painter: "lobed", color: "#4a6f3f", cards: 22, size: 0.2, anchor: "base" },
-    bloom: { painter: "spike", color: "selection", count: [4, 7], size: 0.26, placement: "tips", layout: "cross", anchor: "base" },
+    // 集成复审：1.2 m 株高让体型模板把卡放大 2 倍，0.26 的穗卡成了 0.52 m 的蓝色大块 → 0.2（穗高约 0.4 m）
+    bloom: { painter: "spike", color: "selection", count: [4, 7], size: 0.2, placement: "tips", layout: "cross", anchor: "base" },
     stem: STEMS([4, 7], 0.006, { height: [0.42, 0.55] }),
     colorTarget: "bloom",
     plan: { disc: true },

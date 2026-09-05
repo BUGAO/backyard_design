@@ -1,5 +1,6 @@
 import { useEffect } from "react";
 
+import { plantStats } from "../scene/plants/stats.js";
 import { groundHitFromClient, rayFromClient } from "./cameraRay.js";
 import { interactionStore } from "./interactionStore.js";
 
@@ -16,7 +17,9 @@ export function useSceneApi({ sceneApiRef, dragTool, drawTool, bridgeRef, templa
       groundHitFromClient: (clientX, clientY, options) =>
         groundHitFromClient(bridgeRef?.current, templateRef?.current, clientX, clientY, options),
       rayFromClient: (clientX, clientY) => rayFromClient(bridgeRef?.current, clientX, clientY),
-      getCamera: () => bridgeRef?.current?.get?.()?.camera || null
+      getCamera: () => bridgeRef?.current?.get?.()?.camera || null,
+      // SEAM:plant-stats —— 植物渲染预算：{ instances, parts, textures: { count, bytes }, programs }
+      stats: () => plantStats(bridgeRef?.current?.get?.()?.gl)
     };
     if (sceneApiRef) sceneApiRef.current = api;
     const debug = import.meta.env?.DEV && typeof window !== "undefined";

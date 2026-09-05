@@ -117,6 +117,7 @@ export function GardenWorld({
         conflictSpecimenIds={conflictSpecimenIds}
         beginDrag={dragTool.beginDrag}
         foliageVisible={foliageVisible}
+        plan={view === "top"} // SEAM:plant-plan —— 平面模式下造型体不投阴影
       />
       <TransformHandles template={template} selection={selection} interactive={build} beginDrag={dragTool.beginDrag} />
       <SnapGuides template={template} view={view} />

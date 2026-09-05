@@ -8,6 +8,7 @@ import { createSnapper } from "../interaction/snapping.js";
 import { useDragTool, useLatestRef } from "../interaction/useDragTool.js";
 import { usePolygonDraw } from "../interaction/usePolygonDraw.js";
 import { CameraRig } from "./cameras.jsx";
+import { ContactBlobs } from "./ContactBlobs.jsx";
 import { DragDimensions } from "./DragDimensions.jsx";
 import { Environment } from "./Environment.jsx";
 import { PlanSymbols } from "./PlanSymbols.jsx";
@@ -118,6 +119,8 @@ export function GardenWorld({
         beginDrag={dragTool.beginDrag}
         foliageVisible={foliageVisible}
       />
+      {/* SEAM:contact-blobs —— 接触阴影贴片（一个 InstancedMesh），平面模式不挂 */}
+      {view === "top" ? null : <ContactBlobs state={state} template={template} plantsById={plantsById} />}
       <TransformHandles template={template} selection={selection} interactive={build} beginDrag={dragTool.beginDrag} />
       <SnapGuides template={template} view={view} />
       <DragDimensions template={template} state={state} plantsById={plantsById} />

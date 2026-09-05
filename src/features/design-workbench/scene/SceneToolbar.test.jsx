@@ -1,11 +1,22 @@
 import { act, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, describe, expect, test, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, test, vi } from "vitest";
 
-import { interactionStore, resetInteraction } from "../interaction/interactionStore.js";
-import { ATTACH_HINT, SceneToolbar, VIEW_HINTS } from "./SceneToolbar.jsx";
+import { SNAP_STORAGE_KEY, interactionStore, resetInteraction, selectSnapEnabled } from "../interaction/interactionStore.js";
+import { installStorage, memoryStorage } from "../interaction/storage.testkit.js";
+import { ATTACH_HINT, SNAP_TITLE, SceneToolbar, VIEW_HINTS } from "./SceneToolbar.jsx";
 
-afterEach(() => resetInteraction());
+// 这里的 jsdom（opaque origin）没有可用的 localStorage：吸附偏好的持久化用装到窗口上的内存实现验证。
+const storage = memoryStorage();
+let restoreStorage = () => {};
+beforeAll(() => {
+  restoreStorage = installStorage(storage);
+});
+afterAll(() => restoreStorage());
+afterEach(() => {
+  storage.clear();
+  resetInteraction();
+});
 
 describe("SceneToolbar", () => {
   test("环绕视角：四个冻结 aria-label 齐全，无「适应花园」，提示转视角/右键平移", async () => {
@@ -59,5 +70,38 @@ describe("SceneToolbar", () => {
     act(() => interactionStore.setState({ drag: null }));
     expect(hint()).toBe(VIEW_HINTS.orbit);
     expect(screen.getByRole("button", { name: "重置视角" })).toHaveAttribute("title", expect.stringContaining("重置视角"));
+  });
+
+  test("「吸附」开关：默认按下，点击切换 aria-pressed 与 interactionStore.snap 并持久化，不进入「3D 视角控制」组，title 提示 Alt", async () => {
+    render(<SceneToolbar view="orbit" onView={vi.fn()} onFit={vi.fn()} onReset={vi.fn()} />);
+    const toggle = screen.getByRole("button", { name: "吸附" });
+    expect(toggle).toHaveAttribute("aria-pressed", "true");
+    expect(toggle).toHaveClass("active");
+    expect(toggle).toHaveAttribute("title", SNAP_TITLE);
+    expect(SNAP_TITLE).toMatch(/Alt/);
+    expect(screen.getByLabelText("3D 视角控制").querySelectorAll("button")).toHaveLength(4);
+    expect(screen.getByLabelText("3D 视角控制").contains(toggle)).toBe(false);
+    expect(document.querySelector(".scene-view-dock").contains(toggle)).toBe(true);
+
+    await userEvent.click(toggle);
+    expect(toggle).toHaveAttribute("aria-pressed", "false");
+    expect(toggle).not.toHaveClass("active");
+    expect(selectSnapEnabled(interactionStore.getState())).toBe(false);
+    expect(JSON.parse(localStorage.getItem(SNAP_STORAGE_KEY))).toEqual({ enabled: false });
+
+    await userEvent.click(toggle);
+    expect(toggle).toHaveAttribute("aria-pressed", "true");
+    expect(selectSnapEnabled(interactionStore.getState())).toBe(true);
+    expect(JSON.parse(localStorage.getItem(SNAP_STORAGE_KEY))).toEqual({ enabled: true });
+    // VIEW_HINTS 文案不动
+    expect(document.querySelector(".scene-view-hint")).toHaveTextContent(VIEW_HINTS.orbit);
+  });
+
+  test("「吸附」开关读取持久化的偏好：localStorage 里关着时初始就是未按下", () => {
+    localStorage.setItem(SNAP_STORAGE_KEY, JSON.stringify({ enabled: false }));
+    resetInteraction();
+    render(<SceneToolbar view="top" onView={vi.fn()} onFit={vi.fn()} onReset={vi.fn()} />);
+    expect(screen.getByRole("button", { name: "吸附" })).toHaveAttribute("aria-pressed", "false");
+    expect(screen.getByLabelText("3D 视角控制").querySelectorAll("button")).toHaveLength(5);
   });
 });

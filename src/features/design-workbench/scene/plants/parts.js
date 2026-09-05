@@ -622,17 +622,20 @@ export const SILHOUETTES = {
     treeBody(recipe, dims, random, trunkRandom, { trunkK: 0.42, branches: 4, tiers: [{ rx: 0.5, ry: 0.3, cy: 0.68, share: 1 }], upMix: 0.15 }),
   "tree-round-dense": (recipe, dims, random, trunkRandom) =>
     treeBody(recipe, dims, random, trunkRandom, { trunkK: 0.32, branches: 4, tiers: [{ rx: 0.5, ry: 0.36, cy: 0.62, share: 1 }], bias: 0.6, faceJitter: 0.35, scatterBias: 0.95 }),
+  // 层状（鸡爪槭）：主干长到株高 62%，分枝从主干 42%–98% 处近水平伸出并再分三级，枝尖穿过三层叶盘
+  //（验收复审：0.4 的短主干配 0.9–1.3 rad 的平枝，枝尖只到 1.8 m，上面两层叶盘悬空）
   "tree-layered": (recipe, dims, random, trunkRandom) =>
     treeBody(recipe, dims, random, trunkRandom, {
-      trunkK: 0.4,
+      trunkK: 0.62,
       branches: 5,
-      branchFrom: [0.5, 0.98],
-      branchTilt: [0.9, 1.3],
+      branchFrom: [0.42, 0.98],
+      branchTilt: [0.8, 1.2],
       branchLengthK: 0.5,
+      subBranches: 3,
       tiers: [
-        { rx: 0.42, ry: 0.07, cy: 0.5, share: 0.34 },
-        { rx: 0.5, ry: 0.08, cy: 0.68, share: 0.42 },
-        { rx: 0.32, ry: 0.06, cy: 0.86, share: 0.24 }
+        { rx: 0.42, ry: 0.07, cy: 0.48, share: 0.34 },
+        { rx: 0.5, ry: 0.08, cy: 0.66, share: 0.42 },
+        { rx: 0.32, ry: 0.06, cy: 0.82, share: 0.24 }
       ],
       upMix: 0.75,
       faceJitter: 0.3,

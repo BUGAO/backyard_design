@@ -9,7 +9,8 @@
 //      让整株入画），画面左上角叠一枚「id · 中文名」标签 → dist/verify/species/<id>.png；
 //   4. 画廊全景（环绕）与平面视角各一张，平面视角逐株采样足迹（株心 vs 同床 2.15 m 外的土面）；
 //   5. 用 pngjs 把 46 张特写的中央 800×800 缩成 320×320 拼成 contact-sheet.png（6 列）。
-// 只改内存中的相机；设计经 API 写入 scratch 库（重跑时先删除同名旧画廊）。
+// 只改内存中的相机；设计经 API 写入 scratch 库（重跑时先删除同名旧画廊，结束时也删除：工作台总是打开最新设计，
+// 留着会让后续 verify:* 脚本打开画廊而不是默认设计；SPECIES_GALLERY_KEEP=1 保留）。
 // 用法：npm run shots:species   （SHOTS_OUT=… 改输出目录；GARDEN_VERIFY_URL / GARDEN_API_URL 改地址）
 // 退出码：默认设计任一硬预算超标时为 1（SPECIES_GALLERY_SOFT=1 只警告）。
 
@@ -24,6 +25,9 @@ const baseUrl = process.env.GARDEN_VERIFY_URL || "http://127.0.0.1:5173/";
 const apiUrl = process.env.GARDEN_API_URL || new URL("api/", baseUrl).toString();
 const outDir = process.env.SHOTS_OUT || "dist/verify/species";
 const soft = process.env.SPECIES_GALLERY_SOFT === "1";
+// 画廊设计默认在结束时删除（工作台总是打开最新设计，留着会让 verify:plan / probe:drag 等脚本打开 36×30 m 的画廊而不是默认设计）；
+// SPECIES_GALLERY_KEEP=1 保留以便手工复查。
+const keepGallery = process.env.SPECIES_GALLERY_KEEP === "1";
 
 export const GALLERY_NAME = "物种画廊";
 export const DEFAULT_DESIGN_NAME = "我的后院设计";
@@ -85,6 +89,18 @@ export function closeupCamera(plant, { x, z }, closeup = CLOSEUP) {
   const distance = closeup.distanceM * scale;
   const eye = height > 1.7 ? height * 0.45 : Math.max(0.75, Math.min(closeup.eyeM, 0.6 + height * 0.5));
   return { position: [x, eye, z + distance], target: [x, height * 0.5, z], distance, height };
+}
+
+// 足迹采样点：株心与四个 0.3 m 偏移点（方尖碑 / 高杆株的正中是花架柱或茎，足迹色块在旁边）
+export const FOOTPRINT_OFFSETS_M = [[0, 0], [0.3, 0], [-0.3, 0], [0, 0.3], [0, -0.3]];
+
+// 足迹对照点：同床上四株之间的土面（列距 / 行距各一半），最后一列 / 最后一行改朝内侧，避免采到床外的草坪。
+export function footprintGapPoint(specimen, index, layout, grid = GRID) {
+  const col = index % grid.cols;
+  const row = Math.floor(index / grid.cols);
+  const dx = grid.colM * 0.5 * (col < grid.cols - 1 ? 1 : -1);
+  const dz = grid.rowM * 0.5 * (row < layout.rows - 1 ? 1 : -1);
+  return { x: specimen.x + dx, z: specimen.z + dz };
 }
 
 // 预算核对：返回 [{ label, value, limit, ok }]。
@@ -347,14 +363,20 @@ async function main() {
     const plan = PNG.sync.read(readFileSync(`${outDir}/plan.png`));
     const project = cameraProjector(await readCamera(page), await canvasBox(page));
     // 足迹采样：株心（小株的足迹只有几个像素，取 3×3 中值）对比四株之间的床面土色；三通道差之和 > 45 算有足迹
-    const footprints = layout.items.map((plant) => {
+    const footprints = layout.items.map((plant, index) => {
       const specimen = placed[plant.id].specimens[0];
-      const body = project(specimen.x, specimen.z);
-      const gap = project(specimen.x + GRID.colM * 0.5, specimen.z + GRID.rowM * 0.5 * (specimen.z + GRID.rowM < layout.depthM / 2 ? 1 : -1));
-      const bodyColor = samplePatch(plan, body.x, body.y, 1);
+      const gapPoint = footprintGapPoint(specimen, index, layout);
+      const gap = project(gapPoint.x, gapPoint.z);
       const gapColor = samplePatch(plan, gap.x, gap.y);
-      const difference = bodyColor.reduce((sum, channel, index) => sum + Math.abs(channel - gapColor[index]), 0);
-      return { id: plant.id, visible: difference > 45, body: hex(bodyColor), gap: hex(gapColor) };
+      // 株心 + 四个 0.3 m 偏移点取差值最大的一个：方尖碑 / 高杆株的正中是花架柱或茎，足迹在旁边
+      let best = { difference: -1, body: null };
+      for (const [dx, dz] of FOOTPRINT_OFFSETS_M) {
+        const body = project(specimen.x + dx, specimen.z + dz);
+        const bodyColor = samplePatch(plan, body.x, body.y, 1);
+        const difference = bodyColor.reduce((sum, channel, i) => sum + Math.abs(channel - gapColor[i]), 0);
+        if (difference > best.difference) best = { difference, body: bodyColor };
+      }
+      return { id: plant.id, visible: best.difference > 45, body: hex(best.body), gap: hex(gapColor) };
     });
     const hidden = footprints.filter((item) => !item.visible);
     notes.push(`plan: zoom=${fit.zoom} footprints visible ${footprints.length - hidden.length}/${footprints.length}${hidden.length ? ` (missing: ${hidden.map((item) => `${item.id} ${item.body}~${item.gap}`).join(", ")})` : ""}`);
@@ -382,6 +404,7 @@ async function main() {
     }
   } finally {
     await browser.close();
+    if (!keepGallery) await removeOldGallery().catch((error) => console.error(`species-gallery: cleanup failed: ${error}`));
   }
 }
 

@@ -358,7 +358,8 @@ export function paintCupLarge(ctx, size, { color, random }) {
   dot(ctx, base.x, base.y - size * 0.03, size * 0.045, dark);
   ctx.globalAlpha = 1;
   ctx.restore();
-  bakeShade(ctx, size, { bottom: 0.22, top: 0.14 });
+  // 白花的烘焙明暗要浅（验收复审：0.22 / 0.14 让背光面的杯子在场景里发灰）
+  bakeShade(ctx, size, { bottom: 0.12, top: 0.08 });
 }
 
 // 铁线莲（star-flat）：一朵平展的大星形花——6 片尖头卵形瓣从花心放射，瓣中央一道深色纵纹、瓣缘提亮；

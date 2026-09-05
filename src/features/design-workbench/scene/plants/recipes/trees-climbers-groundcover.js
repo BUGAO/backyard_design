@@ -46,7 +46,8 @@ export const treeClimberGroundcoverRecipes = {
   magnolia: {
     silhouette: "tree-upright",
     leaf: { painter: "sparse-ovate", color: "#6b9455", cards: 180, size: 0.22 },
-    bloom: { painter: "cup-large", color: "selection", count: [20, 24], size: 0.28, placement: "surface", layout: "facing2", minY: -0.3 },
+    // 验收复审：5 m 树上 0.28 m 的白杯在天空前几乎看不见 → 0.36（数量按 STYLE.md 乔木上限 24 不变）
+    bloom: { painter: "cup-large", color: "selection", count: [20, 24], size: 0.36, placement: "surface", layout: "facing2", minY: -0.3 },
     stem: { kind: "trunk", color: "#6d6258" },
     colorTarget: "bloom",
     plan: { disc: true },

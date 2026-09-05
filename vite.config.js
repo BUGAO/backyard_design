@@ -3,6 +3,8 @@ import react from "@vitejs/plugin-react";
 
 export default defineConfig({
   plugins: [react()],
+  // SEAM:assets —— 植物 glTF（models/*.glb）与可能的 HDR 环境贴图按静态资源打包（import.meta.glob ?url）
+  assetsInclude: ["**/*.glb", "**/*.hdr"],
   build: {
     chunkSizeWarningLimit: 1400
   },

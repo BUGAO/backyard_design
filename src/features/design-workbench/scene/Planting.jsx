@@ -11,8 +11,10 @@ import { GardenPlant } from "./plants/GardenPlant.jsx";
 // 拖拽范围：Shift+拖 或 上下文卡里选了「整组」后拖任一株 → 整组；否则单株。
 // 基座高度用 surfaceYAt：床里的植株站在种植床板面上（板是 9cm 厚的实心盒，站在地面上的
 // 植株根部、悬停环与选中环都会被板顶面遮住）。
+// foliageVisible=false（平面模式「平面符号」开关）只隐藏造型体：命中代理、选中环、冲突标记照常，
+// 植株仍可点选拖拽（three 的 Raycaster 与 r3f 事件都不过滤 visible，且代理在隐藏 group 之外）。
 
-export function Planting({ state, template, plantsById, interactive, selection, conflictSpecimenIds, beginDrag }) {
+export function Planting({ state, template, plantsById, interactive, selection, conflictSpecimenIds, beginDrag, foliageVisible = true }) {
   return (
     <group>
       {state.plants.map((plantSelection) => (
@@ -26,6 +28,7 @@ export function Planting({ state, template, plantsById, interactive, selection, 
           selectedSpecimenIndex={isSelected(selection, "plant", plantSelection.plantId) ? selection.index : null}
           conflictSpecimenIds={conflictSpecimenIds}
           beginDrag={beginDrag}
+          foliageVisible={foliageVisible}
         />
       ))}
     </group>
@@ -41,7 +44,8 @@ const PlantCluster = memo(function PlantCluster({
   selected,
   selectedSpecimenIndex,
   conflictSpecimenIds,
-  beginDrag
+  beginDrag,
+  foliageVisible = true
 }) {
   if (!selection.enabled || selection.count <= 0) return null;
   const positions = resolveSpecimenPositions(template, selection, profile?.spacingM);
@@ -63,13 +67,15 @@ const PlantCluster = memo(function PlantCluster({
         const specimenSelected = selected && selectedSpecimenIndex === index;
         return (
           <group key={specimen.id}>
-            <GardenPlant
-              profile={profile}
-              color={selection.color}
-              position={[specimen.x, y, specimen.z]}
-              index={index}
-              selected={specimenSelected}
-            />
+            <group visible={foliageVisible}>
+              <GardenPlant
+                profile={profile}
+                color={selection.color}
+                position={[specimen.x, y, specimen.z]}
+                index={index}
+                selected={specimenSelected}
+              />
+            </group>
             <SpecimenHitProxy
               x={specimen.x}
               y={y}

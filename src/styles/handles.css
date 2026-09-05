@@ -1,0 +1,8 @@
+/* 阶段 2 缩放 / 旋转手柄层样式。所有者：F2。
+   手柄本体是 Canvas 内的 mesh（scene/TransformHandles.jsx），大小由 calculateScaleFactor 每帧钉在像素上；
+   悬停 / 拖拽中的缩放光标由 cursor.js 内联写到 body 与画布元素上，不需要 CSS。
+   这里只兜底浮层：拖拽（移动、手柄缩放 / 旋转、attach 跟随）进行中指针扫过面板按钮时，
+   按钮继续沿用拖拽光标——按下在画布、松开在按钮上不会触发按钮的 click，显示 pointer 会误导。 */
+.studio-shell:has(.scene-panel[data-dragging="true"]) button:not(:disabled) {
+  cursor: inherit;
+}

@@ -15,9 +15,11 @@
 //   - G（撤销 F 回到干净布局后进入平面模式再拖台地 30 步）落点单调，且 data-camera 的 zoom 全程不变
 //     （拖拽第一帧置脏挂出提示条，不能因此重新拟合相机）。
 // 注意：探测只改内存状态，不调用任何保存接口。
+// 探测原语（probeAt / head / field / findByHead / marker）在 scripts/lib/garden-verify.mjs，与 verify-plan-editing 共用。
 
 import { mkdirSync } from "node:fs";
 import { chromium } from "playwright";
+import { createProbe } from "./lib/garden-verify.mjs";
 const S = process.env.PROBE_OUT || "dist/drag-probe"; mkdirSync(S, { recursive: true });
 const browser = await chromium.launch();
 const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
@@ -26,27 +28,8 @@ await page.waitForSelector(".scene-panel canvas");
 await page.waitForFunction(() => document.querySelector(".status-pill")?.textContent === "就绪", null, { timeout: 20000 });
 await page.waitForTimeout(2500);
 const results = {};
-const sig = () => page.evaluate(() => document.querySelector(".scene-panel").dataset.sceneSignature);
-const head = () => page.evaluate(() => document.querySelector(".selection-card .card-head")?.textContent?.trim() || null);
-const field = (label) => page.evaluate((label) => {
-  const input = document.querySelector(`.selection-card input[aria-label="${label}"]`);
-  return input ? Number(input.value) : null;
-}, label);
-const marker = (x, y, label) => page.evaluate(([x, y, label]) => {
-  let d = document.getElementById("probe-marker"); if (!d) { d = document.createElement("div"); d.id = "probe-marker"; document.body.appendChild(d); }
-  d.style.cssText = `position:fixed;left:${x - 9}px;top:${y - 9}px;width:18px;height:18px;border:3px solid red;border-radius:50%;z-index:9999;pointer-events:none;box-shadow:0 0 0 2px white`;
-  let t = document.getElementById("probe-label"); if (!t) { t = document.createElement("div"); t.id = "probe-label"; document.body.appendChild(t); }
-  t.textContent = label; t.style.cssText = `position:fixed;left:${x + 14}px;top:${y - 10}px;background:red;color:#fff;font:bold 14px sans-serif;padding:2px 6px;z-index:9999;pointer-events:none`;
-}, [x, y, label]);
-const clearMarker = () => page.evaluate(() => { document.getElementById("probe-marker")?.remove(); document.getElementById("probe-label")?.remove(); });
+const { sig, head, field, probeAt, findByHead, range, marker, clearMarker } = createProbe(page);
 function diffSig(a, b) { const pa = a.split(/[|,§]/), pb = b.split(/[|,§]/); const out = []; for (let i = 0; i < Math.max(pa.length, pb.length); i++) if (pa[i] !== pb[i]) out.push(`${pa[i]} -> ${pb[i]}`); return out; }
-async function probeAt(x, y) { await page.mouse.move(x, y); await page.mouse.down(); await page.waitForTimeout(45); const d = await page.evaluate(() => document.querySelector(".scene-panel").dataset.dragging); const h = await head(); await page.mouse.up(); await page.waitForTimeout(30); return { dragging: d, head: h }; }
-// 在矩形区域内逐点按下，找到第一个抓到「名字含 label」对象的屏幕点（xs 可以倒序，用来偏好某一侧）。
-async function findByHead(label, { xs, ys }) {
-  for (const y of ys) for (const x of xs) { const r = await probeAt(x, y); if (r.dragging === "true" && (r.head || "").includes(label)) return { x, y, head: r.head }; }
-  return null;
-}
-const range = (from, to, step) => { const out = []; if (step > 0) for (let v = from; v <= to; v += step) out.push(v); else for (let v = from; v >= to; v += step) out.push(v); return out; };
 async function drag(name, x, y, tx, ty, steps = 30, shot, { onStep } = {}) {
   const key = name.split(" ")[0];
   const before = await sig();

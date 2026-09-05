@@ -11,8 +11,10 @@
     "verify:scene": "node scripts/verify-scene.mjs",
     "verify:closed-loop": "node scripts/closed-loop-smoke.mjs",
     "verify:plan": "node scripts/verify-plan-mode.mjs",
+    "verify:plan-edit": "node scripts/verify-plan-editing.mjs",
     "verify:polygon": "node scripts/verify-polygon.mjs",
     "verify:shots": "node scripts/stage1-shots.mjs",
+    "verify:shots-2a": "node scripts/stage2a-shots.mjs",
     "probe:drag": "node scripts/drag-accuracy-probe.mjs"
   },
   "dependencies": {

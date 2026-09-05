@@ -15,8 +15,12 @@ import { surfaceColor } from "./surfaceMaterials.js";
 //   }
 // 画：已落顶点的折线 + 到指针的橡皮筋 + 回到首顶点的闭合虚线 + 首顶点环（可闭合时放大变白）+ ≥3 点时半透明填充。
 // 不挂任何指针事件，r3f 不会对它做射线求交；draw 为 null 时什么都不渲染。
+// 与 PolygonHandles 一样关闭深度测试并抬高 renderOrder：预览画在区域顶面 +0.02，比床板顶（+0.09）低，
+// 折线跨过种植床时不能被床板吃掉（绘制中必须始终看得见轮廓）。
 
 export const DRAW_COLORS = { area: "#f3c64e", exclusion: "#cf6c5a" };
+// 预览的绘制顺序：高于床板 / 表面片（0）与顶点手柄（3），低于缩放手柄（20）。
+export const PREVIEW_RENDER_ORDER = 4;
 
 export function drawPreviewColor(spec) {
   if (spec?.areaKind === "surface") return surfaceColor(spec.surface);
@@ -61,22 +65,28 @@ function DrawPreviewBody({ template, draw }) {
   return (
     <group>
       {fillShape ? (
-        <mesh position={[0, y - 0.005, 0]} rotation={[-Math.PI / 2, 0, 0]}>
+        <mesh position={[0, y - 0.005, 0]} rotation={[-Math.PI / 2, 0, 0]} renderOrder={PREVIEW_RENDER_ORDER}>
           <shapeGeometry args={[fillShape]} />
-          <meshBasicMaterial color={color} transparent opacity={0.22} depthWrite={false} side={THREE.DoubleSide} />
+          <meshBasicMaterial color={color} transparent opacity={0.22} depthWrite={false} depthTest={false} side={THREE.DoubleSide} />
         </mesh>
       ) : null}
-      {points.length >= 2 ? <PolygonOutline points={points} y={y} color={color} opacity={0.95} lineWidth={2.5} closed={false} /> : null}
-      {rubberBand ? <PolygonOutline points={rubberBand} y={y} color={color} opacity={0.8} lineWidth={2} closed={false} /> : null}
-      {closing ? <PolygonOutline points={closing} y={y} color={color} opacity={0.5} lineWidth={1.5} closed={false} dashed /> : null}
+      {points.length >= 2 ? (
+        <PolygonOutline points={points} y={y} color={color} opacity={0.95} lineWidth={2.5} closed={false} depthTest={false} renderOrder={PREVIEW_RENDER_ORDER + 1} />
+      ) : null}
+      {rubberBand ? (
+        <PolygonOutline points={rubberBand} y={y} color={color} opacity={0.8} lineWidth={2} closed={false} depthTest={false} renderOrder={PREVIEW_RENDER_ORDER + 1} />
+      ) : null}
+      {closing ? (
+        <PolygonOutline points={closing} y={y} color={color} opacity={0.5} lineWidth={1.5} closed={false} dashed depthTest={false} renderOrder={PREVIEW_RENDER_ORDER + 1} />
+      ) : null}
       {points.map(([x, z], index) => (
-        <mesh key={index} position={[x, y + 0.002, z]} rotation={[-Math.PI / 2, 0, 0]}>
+        <mesh key={index} position={[x, y + 0.002, z]} rotation={[-Math.PI / 2, 0, 0]} renderOrder={PREVIEW_RENDER_ORDER + 2}>
           {index === 0 ? (
             <ringGeometry args={draw.closable ? [0.16, 0.22, 32] : [0.09, 0.13, 32]} />
           ) : (
             <circleGeometry args={[0.06, 20]} />
           )}
-          <meshBasicMaterial color={index === 0 && draw.closable ? "#ffffff" : color} transparent opacity={0.95} depthWrite={false} />
+          <meshBasicMaterial color={index === 0 && draw.closable ? "#ffffff" : color} transparent opacity={0.95} depthWrite={false} depthTest={false} />
         </mesh>
       ))}
     </group>

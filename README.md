@@ -96,8 +96,11 @@ npm run build
 npm run verify:scene         # 桌面 + 移动截图非空校验
 npm run verify:closed-loop   # 版本 → brief → 评审 → 效果图 → 清单 → 编辑 → 布局另存全链路
 npm run verify:plan          # 正交平面模式验收：整园落在自由区、拖空白是平移、缩放范围、适应花园、切回环绕
+npm run verify:plan-edit     # 阶段 2A 平面编辑验收：符号标签 / 缩放旋转手柄 / 网格与边缘吸附 + 尺寸标注（GARDEN_VERIFY_OUT 指定截图目录）
+npm run verify:polygon       # 阶段 2A 多边形验收：画小径 → 拖顶点 → 山茶落在小径上触发「通行净空」（会写库，请用 scratch DB）
 npm run probe:drag           # 拖拽落点探测：跨台地高差 / 抓花头 / 拖台地的落点必须跟手（PROBE_OUT 指定截图目录）
-npm run verify:shots         # 阶段截图自审（SHOTS_OUT 指定目录，人工查看）
+npm run verify:shots         # 阶段 1 截图自审（SHOTS_OUT 指定目录，人工查看）
+npm run verify:shots-2a      # 阶段 2A 截图自审：符号 / 手柄 / 引导线 / 多边形绘制 / 建造面板（SHOTS_OUT 指定目录，人工查看）
 ```
 
 `npm run build` 默认清空 `dist/`；若验证产物放在 `dist/` 下，请用 `npm run build -- --no-emptyOutDir`。

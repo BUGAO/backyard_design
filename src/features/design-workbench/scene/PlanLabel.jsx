@@ -6,7 +6,8 @@ import { Html } from "@react-three/drei";
 //   - z-index 压在浮动面板之下：面板 z-index ≥ 25，这里 [12, 1]（.studio-canvas 不构成层叠上下文，
 //     Html 默认的 16777271 会盖住所有面板）；
 //   - 随相机平移 / 缩放由 Html 自己的 useFrame 重定位，eps=0.5px 以内的抖动不写 transform；
-//   - anchor: "center" 时标签以锚点为中心，"nw" 时标签左上角落在锚点（模板项锚在西北角内侧）。
+//   - anchor: "center" 时标签以锚点为中心，"nw" 时标签左上角落在锚点（模板项锚在西北角内侧）；
+//     锚点写在 data-anchor 上，样式表据此把与结构同心的圆形禁植区标签（李子树根系保护区 / 成年李子树）错开一行。
 export const PLAN_LABEL_Z_INDEX_RANGE = [12, 1];
 const NO_POINTER_STYLE = { pointerEvents: "none" };
 
@@ -20,7 +21,12 @@ export function PlanLabel({ x, y = 0, z, text, color, kind = "item", selected = 
       eps={0.5}
       style={NO_POINTER_STYLE}
     >
-      <span className={`plan-label plan-label-${kind}${selected ? " is-selected" : ""}`} data-kind={kind} style={color ? { "--swatch": color } : undefined}>
+      <span
+        className={`plan-label plan-label-${kind}${selected ? " is-selected" : ""}`}
+        data-kind={kind}
+        data-anchor={anchor}
+        style={color ? { "--swatch": color } : undefined}
+      >
         {text}
       </span>
     </Html>

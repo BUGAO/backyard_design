@@ -157,6 +157,7 @@ function Footprint({ selected, hovered, ...props }) {
 }
 
 // 区域的选中 / 悬停反馈：矩形与圆形沿用足迹描边框（金色 / 白色），多边形沿边描线。
+// 多边形描线关闭深度测试（与顶点手柄一致）：表面 / 禁植区比床板顶低，与种植床重叠的部分不能被床板吃掉。
 function AreaFootprint({ area, selected, hovered, y }) {
   const key = areaOutlineKey(area);
   const points = useMemo(
@@ -166,7 +167,15 @@ function AreaFootprint({ area, selected, hovered, y }) {
   if (!selected && !hovered) return null;
   if (points) {
     return (
-      <PolygonOutline points={points} y={y} color={selected ? "#f3c64e" : "#ffffff"} opacity={selected ? 0.9 : 0.6} lineWidth={selected ? 2.5 : 2} />
+      <PolygonOutline
+        points={points}
+        y={y}
+        color={selected ? "#f3c64e" : "#ffffff"}
+        opacity={selected ? 0.9 : 0.6}
+        lineWidth={selected ? 2.5 : 2}
+        depthTest={false}
+        renderOrder={3}
+      />
     );
   }
   const { x, z, width, depth } = areaFootprint(area);

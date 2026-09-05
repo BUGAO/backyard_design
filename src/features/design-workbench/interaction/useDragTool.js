@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef } from "react";
 
+import { findTemplateItem, isPolygon } from "../geometry.js";
 import { groundHitFromClient, rayFromClient } from "./cameraRay.js";
 import { clearCursor, setCursor } from "./cursor.js";
 import { applyGrabOffset, computeGrabOffset, dragTargetBaseY, dragTargetCenter, roundTo } from "./dragMath.js";
@@ -22,6 +23,13 @@ import { groundHitAlongRay } from "./pointerToGround.js";
 //   { kind: "handle", itemKind, id, handle }
 //     —— 缩放 / 旋转（TransformHandles 的手柄按下）：不调用 onSelect（项已选中），指针与手柄所在水平面
 //        （handleTopY）求交而不是地形求解，每帧 resizeFromPointer(按下快照, 交点) → onResizeTemplateItem(kind, id, patch)
+//   { kind: "vertex", areaKind, id, index, insert?, at? }
+//     —— 多边形顶点（PolygonHandles 的顶点 / 边中点手柄按下）：onSelect({ kind: areaKind, id, vertexIndex })，地形射线 +
+//        抓取偏移，每帧 snapper.move → onMoveVertex(areaKind, id, index, x, z)；insert 时批次已开后先 onInsertVertex
+//        （插入 + 拖动合成一条历史）。
+//
+// 绘制守卫：多边形绘制进行中（interactionStore.draw 非空）beginDrag 一律返回 false（点击是落顶点，OrbitControls 照常），
+// shouldIgnorePointerMissed() 为真（画布点空不清选中）。
 //
 // 修饰键：session.modifiers = { alt, shift, meta } 随指针 / 键盘事件更新；变化时用最近一次指针位置重新求解，
 // 所以按住 Alt 临时反转吸附不用挪动指针就生效。
@@ -62,7 +70,8 @@ export function armPointerMissedGuard() {
 }
 
 export function shouldIgnorePointerMissed() {
-  return missGuard || interactionStore.getState().drag !== null;
+  const { drag, draw } = interactionStore.getState();
+  return missGuard || drag !== null || Boolean(draw);
 }
 
 // 把最新的 props 装进 ref，供 window 监听器同步读取。
@@ -143,6 +152,11 @@ export function useDragTool(options) {
       const snapped = snapper?.move?.(target, next, session.modifiers);
       const didSnap = Boolean(snapped) && snapped !== next && Number.isFinite(snapped.x) && Number.isFinite(snapped.z);
       const point = didSnap ? { x: snapped.x, z: snapped.z, y: next.y } : next;
+      if (target.kind === "vertex") {
+        // 顶点：吸附后的点原样交给命令（命令自己吸 0.1m 网格、夹紧并归心锚点）
+        opts().onMoveVertex?.(target.areaKind, target.id, target.index, point.x, point.z);
+        return;
+      }
       if (target.kind === "plant") {
         const moveOptions = target.scope === "cluster" ? { moveSpecimens: true } : { specimenIndex: target.index };
         opts().onMovePlant?.(target.id, point.x, point.z, moveOptions);
@@ -383,9 +397,46 @@ export function useDragTool(options) {
       return true;
     }
 
+    // 顶点手柄按下：选中该顶点（卡片显示顶点行），地形射线 + 抓取偏移（与普通对象同一路径，基座 = 区域顶面）；
+    // 边中点手柄（insert）在批次开启后先插入顶点，随后的每帧移动都作用在新顶点上。
+    function beginVertex(event, target) {
+      const template = opts().templateRef?.current;
+      const area = findTemplateItem(template, target.areaKind, target.id);
+      if (!isPolygon(area) || !Number.isInteger(target.index)) return false;
+      const center = dragTargetCenter(null, template, target);
+      if (!center) return false;
+      const baseY = dragTargetBaseY(template, target, center);
+      const pointY = event?.point?.y;
+      const grabHeight = Number.isFinite(pointY) ? Math.max(pointY - baseY, 0) : 0;
+      const ray = pressRay(event);
+      let hit0 = ray ? groundHitAlongRay(template, ray.origin, ray.direction, { grabHeight }) : null;
+      if (!hit0 && event?.point) hit0 = { x: event.point.x, z: event.point.z, y: event.point.y };
+      const offset = hit0 ? computeGrabOffset(center, hit0) : { dx: 0, dz: 0 };
+      setControlsEnabled(false);
+      opts().onSelect?.({ kind: target.areaKind, id: target.id, vertexIndex: target.index });
+      start({
+        target,
+        mode: "pointer",
+        pointerId: Number.isFinite(event?.pointerId) ? event.pointerId : null,
+        offset,
+        grabHeight,
+        excludeTerraceId: undefined,
+        last: hit0 ? { x: hit0.x, z: hit0.z, y: hit0.y } : null,
+        startX: event?.clientX ?? 0,
+        startY: event?.clientY ?? 0,
+        modifiers: modifiersOf(event),
+        lastClient: clientPointOf(event)
+      });
+      // start() 已经过 onDragStart 开了批次：插入与随后的拖动合成一条历史
+      if (target.insert) opts().onInsertVertex?.(target.areaKind, target.id, target.index, { x: center.x, z: center.z });
+      return true;
+    }
+
     // r3f onPointerDown → 选中并开始拖拽。返回是否真的开始了。
     function beginDrag(event, target) {
       if (!target) return false;
+      // 多边形绘制中：点击是落顶点，任何对象都不能拖（也不吞事件，OrbitControls 的平移 / 旋转照常）
+      if (interactionStore.getState().draw) return false;
       if (sessionRef.current) {
         // attach 模式下按在别的对象上：交给 window 级监听处理落下，不开新的拖拽。
         event?.stopPropagation?.();
@@ -394,6 +445,7 @@ export function useDragTool(options) {
       if (event?.button != null && event.button !== 0) return false;
       event?.stopPropagation?.();
       if (target.kind === "handle") return beginHandle(event, target);
+      if (target.kind === "vertex") return beginVertex(event, target);
       setControlsEnabled(false);
 
       const template = opts().templateRef?.current;

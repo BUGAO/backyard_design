@@ -5,6 +5,7 @@ import {
   BED_SLAB_HEIGHT,
   EXCLUSION_Y,
   MAX_POLYGON_POINTS,
+  MIN_POLYGON_AREA_M2,
   MIN_POLYGON_POINTS,
   POLYGON_DEFAULT_SIZES,
   SURFACE_DEFAULT_SIZES,
@@ -32,6 +33,7 @@ import {
   polygonArea,
   polygonBounds,
   polygonCentroid,
+  polygonProblem,
   rectPolygonPoints,
   relativePoints,
   removePolygonPoint,
@@ -108,6 +110,19 @@ describe("面积 / 质心 / 包围盒 / 简单性", () => {
     expect(isSimplePolygon(bowTie)).toBe(false);
     expect(isSimplePolygon([[0, 0], [1, 0], [1, 0], [0, 1]])).toBe(false);
     expect(isSimplePolygon([[0, 0], [1, 0]])).toBe(false);
+  });
+
+  test("polygonProblem：合法返回 null；点数 / 自交 / 面积 / 坐标问题各给中文原因（与 Go 校验同规则）", () => {
+    expect(polygonProblem(square)).toBeNull();
+    expect(polygonProblem(uShape)).toBeNull();
+    expect(polygonProblem([{ x: 0, z: 0 }, { x: 1, z: 0 }, { x: 1, z: 1 }])).toBeNull();
+    expect(polygonProblem([[0, 0], [1, 1]])).toMatch(/至少需要 3 个顶点/);
+    expect(polygonProblem(circlePolygonPoints(1, MAX_POLYGON_POINTS + 1))).toMatch(/最多 64 个顶点/);
+    expect(polygonProblem(bowTie)).toMatch(/边不能相交/);
+    expect(polygonProblem([[0, 0], [0.05, 0], [0.05, 0.05]])).toMatch(/面积太小/);
+    expect(polygonProblem([[0, 0], [Number.NaN, 0], [1, 1]])).toMatch(/坐标无效/);
+    expect(polygonProblem(null)).toMatch(/至少需要/);
+    expect(MIN_POLYGON_AREA_M2).toBe(0.01);
   });
 
   test("isSimplePolyline：绘制中新边不得碰到既有非相邻边；闭合边只与首尾边相邻；重复末点拒绝", () => {

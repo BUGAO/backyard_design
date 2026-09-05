@@ -10,6 +10,8 @@ import { interactionStore, selectSnap, setGuides } from "./interactionStore.js";
 //     + 花园边界）取 |Δ| ≤ 0.15m 的最小者；每轴最多一条引导线；网格吸附不画引导线（网格本身可见）；
 //   - 非 0 / 90 / 180 / 270° 的旋转结构只吸尺寸与中心；
 //   - 植株仅平面模式吸中心到 0.1 网格，不出引导线；
+//   - 多边形顶点（{ kind: "vertex", areaKind, id, index }）按"半径 0 的圆"吸：顶点对其他项的边 / 中心线吸附（出引导线），
+//     否则吸 0.1 网格；自身多边形不入候选；
 //   - Alt 临时反转（prefs.enabled XOR modifiers.alt）；Shift 语义不动（整组拖 / 0.5m 微调）。
 //
 // useDragTool 只认 createSnapper 返回的 { move, edge, size, angle, end }（F2 的接缝）；本模块不改 useDragTool。
@@ -287,6 +289,11 @@ export function createSnapper({ templateRef, stateRef, viewRef, getPrefs } = {})
     if (target.kind === "plant") {
       setGuides([]);
       return isPlan() ? snapPoint(point, SNAP_GRID_M) : point;
+    }
+    if (target.kind === "vertex") {
+      const result = snapMoveCircle({ radius: 0, center: point, targets: candidates(target.areaKind, target.id), grid, edges });
+      setGuides(result.guides);
+      return { ...point, x: result.x, z: result.z };
     }
     const { kind, extent } = resolve(target);
     if (!extent) {

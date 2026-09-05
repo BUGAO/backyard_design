@@ -7,13 +7,16 @@ import {
   guidesEqual,
   interactionStore,
   isDragging,
+  isDrawing,
   isSnapEnabled,
   readSnapPrefs,
   resetInteraction,
   selectDrag,
+  selectDraw,
   selectGuides,
   selectSnap,
   selectSnapEnabled,
+  setDraw,
   setGuides,
   setSnapEnabled,
   toggleSnap,
@@ -34,6 +37,26 @@ describe("interactionStore", () => {
     resetInteraction();
     expect(isDragging()).toBe(false);
     expect(interactionStore.getState().hover).toBeNull();
+  });
+
+  test("draw：初始缺省（selectDraw 为 null、isDrawing 为假），setDraw 写入会话、null 结束；reset 后回到缺省", () => {
+    expect(interactionStore.getState().draw).toBeUndefined();
+    expect(selectDraw(interactionStore.getState())).toBeNull();
+    expect(isDrawing()).toBe(false);
+    const session = { spec: { areaKind: "surface", surface: "path" }, points: [[1, 2]], cursor: { x: 3, z: 2 }, closable: false };
+    setDraw(session);
+    expect(selectDraw(interactionStore.getState())).toEqual(session);
+    expect(isDrawing()).toBe(true);
+    const { result } = renderHook(() => useInteraction(selectDraw));
+    expect(result.current.points).toEqual([[1, 2]]);
+    act(() => setDraw(null));
+    expect(result.current).toBeNull();
+    expect(interactionStore.getState().draw).toBeNull();
+    expect(isDrawing()).toBe(false);
+    act(() => setDraw(undefined));
+    expect(interactionStore.getState().draw).toBeNull();
+    resetInteraction();
+    expect(interactionStore.getState().draw).toBeUndefined();
   });
 
   test("subscribe 通知且可退订", () => {

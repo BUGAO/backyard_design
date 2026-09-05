@@ -345,3 +345,122 @@ describe("useDesignEditor：placeFromPalette（从库拖入）", () => {
     expect(result.current.canUndo).toBe(false);
   });
 });
+
+describe("useDesignEditor：多边形绘制门面", () => {
+  test("有场景 API（beginDraw）时进入绘制并提示；commitPolygon 一条「添加X」历史并选中；非法轮廓只提示；取消 / 拒绝写状态栏", async () => {
+    const { result } = await setup();
+    const beginDraw = vi.fn().mockReturnValue(true);
+    result.current.sceneApiRef.current.beginDraw = beginDraw;
+    let outcome;
+    act(() => {
+      outcome = result.current.drawPolygonArea({ areaKind: "surface", surface: "path" });
+    });
+    expect(outcome).toBe(true);
+    expect(beginDraw).toHaveBeenCalledWith({ areaKind: "surface", surface: "path" });
+    expect(result.current.status).toContain("正在绘制小径");
+    expect(result.current.status).toContain("Enter 闭合");
+    expect(result.current.canUndo).toBe(false);
+
+    act(() => {
+      outcome = result.current.commitPolygon({ areaKind: "surface", surface: "path" }, [[1.6, 1.9], [3.6, 1.9], [3.6, 2.9], [1.6, 2.9]]);
+    });
+    expect(outcome).toBe(true);
+    const path = selectTemplate(result.current.store.getState()).surfaces.at(-1);
+    expect(path).toMatchObject({ name: "小径 1", shape: "polygon", surface: "path", x: 2.6, z: 2.4 });
+    expect(result.current.selection).toEqual({ kind: "surface", id: path.id });
+    expect(result.current.undoLabel).toBe("添加小径");
+    expect(result.current.status).toBe("已添加小径 1");
+    expect(result.current.layoutDirty).toBe(true);
+
+    act(() => {
+      outcome = result.current.commitPolygon({ areaKind: "area" }, [[0, 0], [2, 2], [2, 0], [0, 2]]);
+    });
+    expect(outcome).toBe(false);
+    expect(result.current.status).toMatch(/无法添加种植床：.*相交/);
+    expect(result.current.undoLabel).toBe("添加小径");
+
+    act(() => result.current.cancelPolygon({ areaKind: "exclusion" }));
+    expect(result.current.status).toBe("已取消绘制禁植区");
+    act(() => result.current.rejectPolygon("新的边不能与已有的边相交"));
+    expect(result.current.status).toBe("新的边不能与已有的边相交");
+    act(() => result.current.rejectPolygon());
+    expect(result.current.status).toBe("无法落下顶点");
+  });
+
+  test("上一个 attach 未落下时先 endDrag 再进入绘制；beginDraw 拒绝（非法规格）时床位退回默认多边形", async () => {
+    const { result, endDrag } = await setup();
+    result.current.sceneApiRef.current.isActive = () => true;
+    result.current.sceneApiRef.current.beginDraw = vi.fn().mockReturnValue(false);
+    act(() => {
+      result.current.drawPolygonArea({ areaKind: "area" });
+    });
+    expect(endDrag).toHaveBeenCalledTimes(1);
+    const bed = selectTemplate(result.current.store.getState()).plantableAreas.at(-1);
+    expect(bed).toMatchObject({ shape: "polygon", name: "种植床 3" });
+    expect(bed.points).toHaveLength(4);
+    expect(result.current.undoLabel).toBe("添加多边形种植床");
+    expect(result.current.selection).toEqual({ kind: "area", id: bed.id });
+  });
+
+  test("无场景 API（测试桩）：床位 / 禁植区放默认多边形，表面放默认矩形（与拖入画布一致）", async () => {
+    const { result } = await setup({ scene: false });
+    act(() => {
+      result.current.drawPolygonArea({ areaKind: "exclusion" });
+    });
+    const exclusion = selectTemplate(result.current.store.getState()).exclusionAreas.at(-1);
+    expect(exclusion).toMatchObject({ shape: "polygon", name: "禁植区 1" });
+    expect(exclusion.points).toHaveLength(4);
+    expect(result.current.undoLabel).toBe("添加多边形禁植区");
+    expect(result.current.status).toBe("已添加禁植区 1");
+
+    act(() => {
+      result.current.drawPolygonArea({ areaKind: "surface", surface: "deck" });
+    });
+    const deck = selectTemplate(result.current.store.getState()).surfaces.at(-1);
+    expect(deck).toMatchObject({ shape: "rectangle", name: "木平台 1", surface: "deck", width: 3, depth: 2.4 });
+    expect(result.current.undoLabel).toBe("添加木平台");
+
+    // 有相机桥但场景 API 没有 beginDraw（旧桩）：表面走 attach
+    const beginAttach = vi.fn().mockReturnValue(true);
+    result.current.sceneApiRef.current = { beginAttach, isActive: () => false };
+    result.current.bridgeRef.current = { get: () => ({}) };
+    act(() => {
+      result.current.drawPolygonArea({ areaKind: "surface", surface: "path" });
+    });
+    expect(beginAttach).toHaveBeenCalledWith({ kind: "surface", id: selectTemplate(result.current.store.getState()).surfaces.at(-1).id });
+  });
+
+  test("拖顶点的批次标签「拖动X顶点」；deleteSelection 在三角形顶点上拒绝并提示，四边形上删点", async () => {
+    const { result } = await setup({ scene: false });
+    act(() => {
+      result.current.onDragStart();
+      result.current.moveVertex("surface", "stair-path", 0, -1.3, -0.5);
+      result.current.onDragEnd({ kind: "vertex", areaKind: "surface", id: "stair-path", index: 0 }, { cancelled: false, mode: "pointer" });
+    });
+    expect(result.current.undoLabel).toBe("拖动中央台阶与平台顶点");
+
+    act(() => {
+      result.current.convertAreaToPolygon("area", "sunny-west-bed");
+      result.current.setSelection({ kind: "area", id: "sunny-west-bed", vertexIndex: 0 });
+    });
+    let handled;
+    act(() => {
+      handled = result.current.deleteSelection();
+    });
+    expect(handled).toBe(true);
+    const bed = () => selectTemplate(result.current.store.getState()).plantableAreas.find((area) => area.id === "sunny-west-bed");
+    expect(bed().points).toHaveLength(3);
+    expect(result.current.selection).toEqual({ kind: "area", id: "sunny-west-bed" });
+
+    act(() => {
+      result.current.setSelection({ kind: "area", id: "sunny-west-bed", vertexIndex: 1 });
+    });
+    act(() => {
+      handled = result.current.deleteSelection();
+    });
+    expect(handled).toBe(true);
+    expect(bed().points).toHaveLength(3);
+    expect(result.current.status).toMatch(/至少保留 3 个顶点/);
+    expect(result.current.selection).toEqual({ kind: "area", id: "sunny-west-bed", vertexIndex: 1 });
+  });
+});

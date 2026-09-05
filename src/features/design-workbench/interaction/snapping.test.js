@@ -348,3 +348,26 @@ describe("createSnapper（useDragTool 的 snapper 接缝）", () => {
     expect(SNAP_EDGE_TOL_M).toBe(0.15);
   });
 });
+
+describe("createSnapper：多边形顶点目标", () => {
+  test("顶点按半径 0 的圆吸：0.15m 内吸其他项的边 / 中心线并出引导线，否则吸 0.1 网格；Alt 反转时原样返回", () => {
+    const snapper = createSnapper({ templateRef: { current: template }, viewRef: { current: "orbit" } });
+    const vertex = { kind: "vertex", areaKind: "surface", id: "stair-path", index: 0 };
+    // 西侧向阳花床 x −5.6..−2.2、z −1.5..0.4：西北角附近的顶点吸到它的西边与南边
+    const corner = snapper.move(vertex, { x: -5.63, z: 0.43, y: 0 }, { alt: false });
+    expect(corner).toEqual({ x: -5.6, z: 0.4, y: 0 });
+    const guides = selectGuides(interactionStore.getState());
+    expect(guides.map((guide) => [guide.axis, guide.value, guide.id])).toEqual([
+      ["x", -5.6, "sunny-west-bed"],
+      ["z", 0.4, "sunny-west-bed"]
+    ]);
+    // 远离所有候选：吸网格、无引导线
+    expect(snapper.move(vertex, { x: 3.04, z: 3.42 }, { alt: false })).toEqual({ x: 3, z: 3.4 });
+    expect(selectGuides(interactionStore.getState())).toEqual([]);
+    // Alt 临时关闭：原样返回同一个对象
+    const raw = { x: -5.63, z: 0.43 };
+    expect(snapper.move(vertex, raw, { alt: true })).toBe(raw);
+    snapper.end();
+    expect(selectGuides(interactionStore.getState())).toEqual([]);
+  });
+});

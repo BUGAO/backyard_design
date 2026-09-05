@@ -1,3 +1,64 @@
 /* 多边形床位 / 表面（阶段 2A）：多边形绘制与顶点编辑的界面样式。
    场景内的描线 / 手柄 / 绘制预览都在 Canvas 里渲染（markers.jsx / PolygonHandles.jsx / DrawPreview.jsx），
-   这里只放 DOM 侧的样式；由 src/styles.css 顶部 @import。多边形编辑工具接线后在此追加规则。 */
+   十字光标由 cursor.js 的 "tool" 层内联写到画布与 body 上；这里只放 DOM 侧的样式，由 src/styles.css 顶部 @import。 */
+
+/* 建造面板里的绘制按钮（多边形种植床 / 多边形禁植区 / 表面）：钢笔图标 + 与库按钮同一外观 */
+.layout-add-grid button.draw-tool {
+  align-items: center;
+  display: inline-flex;
+  gap: 6px;
+}
+
+/* 工具条提示行在绘制中换成操作说明并高亮 */
+.scene-view-hint.is-drawing {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  color: var(--ink);
+}
+
+/* 绘制中画布上不要选中文字 */
+.studio-shell:has(.scene-view-hint.is-drawing) {
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+/* 选中卡：顶点选择行（与单株选择 chips 同一外观）与顶点 X / Z 行 */
+.vertex-chips {
+  flex-wrap: wrap;
+}
+
+.vertex-chips button {
+  background: var(--surface-2);
+  border: 1px solid var(--line-strong);
+  border-radius: 999px;
+  box-shadow: none;
+  color: var(--ink);
+  font-size: 12px;
+  min-height: 26px;
+  min-width: 30px;
+  padding: 2px 8px;
+}
+
+.vertex-chips button:hover {
+  background: var(--primary-soft);
+  filter: none;
+}
+
+.vertex-chips button.selected {
+  background: var(--primary);
+  border-color: var(--primary);
+  color: #fff;
+}
+
+.vertex-row {
+  align-items: flex-end;
+}
+
+.vertex-row .icon-button {
+  align-self: flex-end;
+}
+
+.selection-card .convert-polygon {
+  align-self: flex-start;
+  color: var(--primary-deep);
+}

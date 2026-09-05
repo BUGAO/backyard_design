@@ -1,22 +1,23 @@
-import { Plus, RotateCcw, Save } from "lucide-react";
+import { PenTool, Plus, RotateCcw, Save } from "lucide-react";
 
 import { NumberField } from "../fields.jsx";
 import { paletteDragProps } from "../interaction/paletteDrag.js";
 import { STRUCTURE_KIND_LABELS, SURFACE_OPTIONS, structureKindLabel } from "../labels.js";
 
 // —— 建造面板（建造模式的左侧抽屉）：结构库、种植区域、表面、花园尺寸、恢复默认地形、保存布局 ——
-// 结构库 / 种植区域 / 表面按钮：点击 → 添加后吸附到指针（attach 模式，Workbench 负责）；按钮内的 <span> 可直接拖到画布。
-// 表面（小径 / 铺装 / 砾石 / 草坪 / 木平台）先按默认矩形添加，多边形轮廓由绘制工具接手（阶段 2A 阶段 3）。
+// 结构库 / 矩形与圆形区域按钮：点击 → 添加后吸附到指针（attach 模式，Workbench 负责）；按钮内的 <span> 可直接拖到画布。
+// 「多边形种植床 / 多边形禁植区」与表面（小径 / 铺装 / 砾石 / 草坪 / 木平台）按钮：点击 → onDrawPolygon(spec) 进入画布逐点绘制
+// （Enter 闭合、Esc 取消）；表面把手拖到画布仍放一块默认矩形。
 
-function PaletteHandle({ payload, children }) {
+function PaletteHandle({ payload, icon: Icon = Plus, children }) {
   return (
     <span className="palette-handle" {...paletteDragProps(payload)}>
-      <Plus size={14} /> {children}
+      <Icon size={14} /> {children}
     </span>
   );
 }
 
-export function BuildPanel({ template, layoutDirty, onMeta, onAddBed, onAddExclusion, onAddTerrace, onAddStructure, onAddSurface, onReset, onSave }) {
+export function BuildPanel({ template, layoutDirty, onMeta, onAddBed, onAddExclusion, onAddTerrace, onAddStructure, onDrawPolygon, onReset, onSave }) {
   if (!template) return <p className="summary-text">布局加载中…</p>;
   return (
     <section className="panel layout-panel">
@@ -42,10 +43,13 @@ export function BuildPanel({ template, layoutDirty, onMeta, onAddBed, onAddExclu
           <PaletteHandle payload={{ kind: "terrace" }}>台地</PaletteHandle>
         </button>
       </div>
-      <h3 className="layout-subtitle">种植区域</h3>
+      <h3 className="layout-subtitle">种植区域（多边形：在画布上逐点绘制，Enter 闭合、Esc 取消）</h3>
       <div className="layout-add-grid">
         <button type="button" onClick={() => onAddBed()} aria-label="添加种植床">
           <PaletteHandle payload={{ kind: "bed" }}>种植床</PaletteHandle>
+        </button>
+        <button type="button" className="draw-tool" onClick={() => onDrawPolygon?.({ areaKind: "area" })} aria-label="添加多边形种植床">
+          <PenTool size={14} /> 多边形种植床
         </button>
         <button type="button" onClick={() => onAddExclusion("rectangle")} aria-label="添加矩形禁植区">
           <PaletteHandle payload={{ kind: "exclusion", shape: "rectangle" }}>矩形禁植区</PaletteHandle>
@@ -53,12 +57,15 @@ export function BuildPanel({ template, layoutDirty, onMeta, onAddBed, onAddExclu
         <button type="button" onClick={() => onAddExclusion("circle")} aria-label="添加圆形禁植区">
           <PaletteHandle payload={{ kind: "exclusion", shape: "circle" }}>圆形禁植区</PaletteHandle>
         </button>
+        <button type="button" className="draw-tool" onClick={() => onDrawPolygon?.({ areaKind: "exclusion" })} aria-label="添加多边形禁植区">
+          <PenTool size={14} /> 多边形禁植区
+        </button>
       </div>
-      <h3 className="layout-subtitle">表面（小径 / 铺装 / 木平台阻挡种植，草坪 / 砾石不阻挡）</h3>
+      <h3 className="layout-subtitle">表面（点击后在画布上逐点绘制轮廓，拖到画布则放一块矩形；小径 / 铺装 / 木平台阻挡种植，草坪 / 砾石不阻挡）</h3>
       <div className="layout-add-grid">
         {SURFACE_OPTIONS.map(([surface, label]) => (
-          <button type="button" key={surface} onClick={() => onAddSurface?.(surface)} aria-label={`添加${label}`}>
-            <PaletteHandle payload={{ kind: "surface", surface }}>{label}</PaletteHandle>
+          <button type="button" key={surface} className="draw-tool" onClick={() => onDrawPolygon?.({ areaKind: "surface", surface })} aria-label={`添加${label}`}>
+            <PaletteHandle payload={{ kind: "surface", surface }} icon={PenTool}>{label}</PaletteHandle>
           </button>
         ))}
       </div>

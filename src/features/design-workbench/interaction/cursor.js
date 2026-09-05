@@ -1,10 +1,10 @@
-// 分层光标：drag > ghost > hover。最高层的值写入 document.body 与已注册的画布元素；
+// 分层光标：drag > tool > ghost > hover（tool = 多边形绘制等工具态的十字光标）。最高层的值写入 document.body 与已注册的画布元素；
 // 全部清空时写回空字符串 ""（不是 "auto"），让 CSS（如 plan 模式的 grab）接管。
 //
 // 不用 drei useCursor 的原因：它是单一布尔 effect，拖拽中经过其他代理体的 over/out
 // 会把 grabbing 覆盖成 grab/auto。这里每层可带 owner，迟到的 out 不会清掉别人的 over。
 
-const PRIORITY = ["drag", "ghost", "hover"];
+const PRIORITY = ["drag", "tool", "ghost", "hover"];
 const layers = new Map();
 const targets = new Set();
 

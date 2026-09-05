@@ -1,7 +1,7 @@
 import { describe, expect, test } from "vitest";
 
 import { createBuiltinTemplate, createDefaultState } from "../fixtures.js";
-import { plantCenter, withNormalizedState } from "../geometry.js";
+import { SURFACE_Y, plantCenter, withNormalizedState } from "../geometry.js";
 import { ndcOf, orbitCamera } from "./cameras.testkit.js";
 import { rayFromCamera } from "./cameraRay.js";
 import {
@@ -83,6 +83,22 @@ describe("拖拽数学", () => {
 
     expect(dragTargetCenter(state, template, { kind: "structure", id: "missing" })).toBeNull();
     expect(dragTargetCenter(state, template, { kind: "plant", id: "missing", index: 0 })).toBeNull();
+  });
+
+  test("dragTargetCenter / dragTargetBaseY：多边形顶点 = 该顶点绝对坐标，插入手柄 = 边中点 at，基座 = 区域顶面", () => {
+    const vertex = { kind: "vertex", areaKind: "surface", id: "stair-path", index: 0 };
+    // 锚点 + 偏移带浮点尾巴（0.65 + (−1.15)）
+    const first = dragTargetCenter(state, template, vertex);
+    expect(first.x).toBeCloseTo(-0.95, 9);
+    expect(first.z).toBeCloseTo(-0.5, 9);
+    const fourth = dragTargetCenter(state, template, { ...vertex, index: 3 });
+    expect(fourth.x).toBeCloseTo(0.75, 9);
+    expect(fourth.z).toBeCloseTo(1.8, 9);
+    expect(dragTargetCenter(state, template, { ...vertex, index: 1, insert: true, at: { x: 0, z: -0.5 } })).toEqual({ x: 0, z: -0.5 });
+    expect(dragTargetCenter(state, template, { ...vertex, index: 9 })).toBeNull();
+    expect(dragTargetCenter(state, template, { kind: "vertex", areaKind: "area", id: "sunny-west-bed", index: 0 })).toBeNull();
+    expect(dragTargetBaseY(template, vertex, { x: -0.95, z: -0.5 })).toBeCloseTo(SURFACE_Y);
+    expect(dragTargetBaseY(template, { ...vertex, id: "missing" }, { x: 0, z: -2 })).toBeCloseTo(terrace.elevation);
   });
 
   test("roundTo：0.05 取整且无浮点尾巴", () => {

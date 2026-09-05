@@ -70,6 +70,8 @@ export const POLYGON_DEFAULT_SIZES = {
 export const VERTEX_SNAP_M = 0.1;
 export const MIN_POLYGON_POINTS = 3;
 export const MAX_POLYGON_POINTS = 64;
+// Smallest polygon the Go validator accepts (spatial.ValidateArea: area >= 0.01 m²).
+export const MIN_POLYGON_AREA_M2 = 0.01;
 
 export function isPolygon(area) {
   return Boolean(area) && area.shape === "polygon" && Array.isArray(area.points) && area.points.length >= MIN_POLYGON_POINTS;
@@ -265,6 +267,19 @@ export function isSimplePolyline(points, next) {
     if (segmentsIntersect(chain[k], chain[k + 1], last, tip)) return false;
   }
   return true;
+}
+
+// Why a closed outline cannot be stored (Chinese, ready for the status bar);
+// null when it is a valid polygon. Mirrors the Go validator's rules
+// (3..64 finite points, simple, area >= MIN_POLYGON_AREA_M2).
+export function polygonProblem(points) {
+  const list = (points || []).map(pairOf);
+  if (list.length < MIN_POLYGON_POINTS) return `多边形至少需要 ${MIN_POLYGON_POINTS} 个顶点`;
+  if (list.length > MAX_POLYGON_POINTS) return `多边形最多 ${MAX_POLYGON_POINTS} 个顶点`;
+  if (list.some(([x, z]) => !Number.isFinite(x) || !Number.isFinite(z))) return "顶点坐标无效";
+  if (!isSimplePolygon(list)) return "多边形的边不能相交";
+  if (polygonArea(list) < MIN_POLYGON_AREA_M2) return "多边形面积太小";
+  return null;
 }
 
 // Does the area cover the point (boundary inclusive)? Rectangles and circles

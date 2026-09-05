@@ -2,7 +2,7 @@ import { useMemo } from "react";
 import * as THREE from "three";
 
 import { areaTopY, shapePoints2D } from "../geometry.js";
-import { useInteraction } from "../interaction/interactionStore.js";
+import { selectDraw, useInteraction } from "../interaction/interactionStore.js";
 import { PolygonOutline } from "./markers.jsx";
 import { surfaceColor } from "./surfaceMaterials.js";
 
@@ -15,9 +15,6 @@ import { surfaceColor } from "./surfaceMaterials.js";
 //   }
 // 画：已落顶点的折线 + 到指针的橡皮筋 + 回到首顶点的闭合虚线 + 首顶点环（可闭合时放大变白）+ ≥3 点时半透明填充。
 // 不挂任何指针事件，r3f 不会对它做射线求交；draw 为 null 时什么都不渲染。
-
-// TODO(integrate): interactionStore 的 draw 键由多边形工具 agent 加入（缺省时视为 null）。
-const selectDraw = (state) => state.draw ?? null;
 
 export const DRAW_COLORS = { area: "#f3c64e", exclusion: "#cf6c5a" };
 

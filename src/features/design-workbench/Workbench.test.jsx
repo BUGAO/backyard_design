@@ -1,4 +1,4 @@
-import { createEvent, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, createEvent, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, test, vi } from "vitest";
 
@@ -742,5 +742,97 @@ describe("从库拖入画布（SEAM:drop-zone）与不叠放的落点", () => {
     expect(centers).toHaveLength(2);
     expect(centers[0]).not.toEqual(centers[1]);
     expect(centers).not.toContainEqual(["0", "0"]);
+  });
+});
+
+describe("多边形绘制与顶点编辑（阶段 2A 阶段 3）", () => {
+  const signature = (scene) => scene.getAttribute("data-scene-signature");
+
+  test("建造面板「添加多边形种植床」（无画布时放默认多边形）：选中卡显示顶点数、顶点行可选、方向键微调顶点、删除顶点、三角形拒绝再删", async () => {
+    render(<Workbench api={createApi()} />);
+    const scene = await screen.findByLabelText("交互式 3D 花园场景");
+    await userEvent.click(screen.getByRole("button", { name: "建造模式" }));
+    for (const label of ["添加多边形种植床", "添加多边形禁植区", "添加种植床", "添加矩形禁植区", "添加圆形禁植区"]) {
+      expect(screen.getByRole("button", { name: label })).toBeInTheDocument();
+    }
+    await userEvent.click(screen.getByRole("button", { name: "添加多边形种植床" }));
+    expect(await screen.findByLabelText("已选中种植床 3")).toBeInTheDocument();
+    expect(screen.getByLabelText("多边形信息")).toHaveTextContent("顶点 4 个");
+    expect(screen.queryByLabelText("宽（米）")).not.toBeInTheDocument();
+    expect(signature(scene)).toMatch(/\|bed-\d+:-?[\d.]+:-?[\d.]+:0:0:polygon::-?[\d.]+\/-?[\d.]+;/);
+    expect(screen.getByRole("button", { name: "撤销" })).toHaveAttribute("title", expect.stringContaining("添加多边形种植床"));
+    expect(screen.getByText("已添加种植床 3")).toBeInTheDocument();
+
+    // 选中顶点 1 → 顶点 X / Z 输入；→ 键把顶点向东挪 0.1（顶点吸 0.1m 网格）
+    await userEvent.click(screen.getByRole("button", { name: "选择顶点 1" }));
+    const before = Number(screen.getByLabelText("顶点 X").value);
+    await userEvent.keyboard("{ArrowRight}");
+    expect(screen.getByLabelText("顶点 X")).toHaveValue(Math.round((before + 0.1) * 10) / 10);
+    expect(screen.getByRole("button", { name: "撤销" })).toHaveAttribute("title", expect.stringContaining("移动种植床 3顶点"));
+    expect(signature(scene)).toContain("polygon::");
+
+    // 删除顶点 → 三角形；再按 Delete 拒绝并提示，床还在
+    await userEvent.click(screen.getByRole("button", { name: "删除顶点" }));
+    expect(screen.getByLabelText("多边形信息")).toHaveTextContent("顶点 3 个");
+    expect(screen.getByLabelText("已选中种植床 3")).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "选择顶点 2" }));
+    await userEvent.keyboard("{Delete}");
+    expect(screen.getByLabelText("多边形信息")).toHaveTextContent("顶点 3 个");
+    expect(screen.getByLabelText("已选中种植床 3")).toBeInTheDocument();
+    expect(screen.getByText("多边形至少保留 3 个顶点，不能再删")).toBeInTheDocument();
+
+    // 取消选择顶点后 Delete 删整个床
+    await userEvent.click(screen.getByRole("button", { name: "取消选择顶点" }));
+    await userEvent.keyboard("{Delete}");
+    expect(screen.queryByLabelText("已选中种植床 3")).not.toBeInTheDocument();
+    expect(signature(scene)).not.toContain("bed-");
+  });
+
+  test("「添加多边形禁植区」→ 已选中禁植区 1；「添加种植床」→「转为多边形」→ 顶点 4 个，宽 / 深输入消失，可撤销", async () => {
+    render(<Workbench api={createApi()} />);
+    const scene = await screen.findByLabelText("交互式 3D 花园场景");
+    await userEvent.click(screen.getByRole("button", { name: "建造模式" }));
+    await userEvent.click(screen.getByRole("button", { name: "添加多边形禁植区" }));
+    expect(await screen.findByLabelText("已选中禁植区 1")).toBeInTheDocument();
+    expect(screen.getByLabelText("多边形信息")).toHaveTextContent("顶点 4 个");
+    expect(signature(scene)).toMatch(/exclusion-\d+:-?[\d.]+:-?[\d.]+:0:0:polygon::/);
+
+    await userEvent.click(screen.getByRole("button", { name: "添加种植床" }));
+    expect(await screen.findByLabelText(/已选中种植床/)).toBeInTheDocument();
+    expect(screen.getByLabelText("宽（米）")).toHaveValue(2.4);
+    await userEvent.click(screen.getByRole("button", { name: "转为多边形" }));
+    expect(screen.getByLabelText("多边形信息")).toHaveTextContent("顶点 4 个 · 面积 3.36 m²");
+    expect(screen.queryByLabelText("宽（米）")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "转为多边形" })).not.toBeInTheDocument();
+    expect(signature(scene)).toMatch(/bed-\d+:-?[\d.]+:-?[\d.]+:0:0:polygon::-1\.2\/-0\.7;1\.2\/-0\.7;1\.2\/0\.7;-1\.2\/0\.7/);
+    expect(screen.getByRole("button", { name: "撤销" })).toHaveAttribute("title", expect.stringContaining("转为多边形"));
+    await userEvent.keyboard("{Meta>}z{/Meta}");
+    expect(screen.getByLabelText("宽（米）")).toHaveValue(2.4);
+    expect(signature(scene)).toMatch(/bed-\d+:-?[\d.]+:-?[\d.]+:2\.4:1\.4:rectangle::/);
+  });
+
+  test("表面按钮无画布时仍放默认矩形；绘制中（interactionStore.draw 非空）工具条换成绘制提示、快捷键放行", async () => {
+    render(<Workbench api={createApi()} />);
+    const scene = await screen.findByLabelText("交互式 3D 花园场景");
+    await userEvent.click(screen.getByRole("button", { name: "建造模式" }));
+    await userEvent.click(screen.getByRole("button", { name: "添加砾石" }));
+    expect(await screen.findByLabelText("已选中砾石 1")).toBeInTheDocument();
+    expect(signature(scene)).toMatch(/surface-\d+:-?[\d.]+:-?[\d.]+:2\.4:1\.8:rectangle:gravel:$/);
+    expect(screen.getByRole("button", { name: "转为多边形" })).toBeInTheDocument();
+
+    act(() => {
+      interactionStore.setState({ draw: { spec: { areaKind: "surface", surface: "path" }, points: [[1, 2]], cursor: null, closable: false } });
+    });
+    try {
+      expect(document.querySelector(".scene-view-hint")).toHaveTextContent("Enter 闭合");
+      await userEvent.keyboard("{Delete}");
+      expect(screen.getByLabelText("已选中砾石 1")).toBeInTheDocument();
+      await userEvent.keyboard("{Escape}");
+      expect(screen.getByLabelText("已选中砾石 1")).toBeInTheDocument();
+    } finally {
+      resetInteraction();
+    }
+    await userEvent.keyboard("{Escape}");
+    expect(screen.queryByLabelText("已选中砾石 1")).not.toBeInTheDocument();
   });
 });

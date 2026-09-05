@@ -17,6 +17,8 @@ import { SceneToolbar } from "./scene/SceneToolbar.jsx";
 // view / onViewChange：可选受控视角；不传时退回内部 state。insets 透传给场景相机。
 // onDragStart / onDragEnd：拖拽批次回调（Workbench 接 store 的 beginBatch/endBatch/cancelBatch）；
 // onResizeTemplateItem(kind, id, patch)：缩放 / 旋转手柄每帧的补丁（Workbench 接 updateTemplateItem）；
+// onMoveVertex(areaKind, id, index, x, z) / onInsertVertex(areaKind, id, index, at)：多边形顶点手柄（Workbench 接 moveVertex / insertVertex）；
+// onCommitPolygon(spec, points) / onCancelPolygon(spec) / onRejectPolygon(reason)：多边形绘制工具的闭合 / 取消 / 拒绝回调；
 // onPlaceFromPalette(payload, x, z)：从库拖入画布的落点回调（无相机桥时 x/z 为 undefined，调用方退回 nextDropPoint）；
 // sceneApiRef：场景 API（beginAttach / endDrag / groundHitFromClient…），bridgeRef：相机桥 —— 都可选，
 // 不传时场景内部自备 ref。data-view / data-dragging 走 React，data-camera 由 CameraRig 直写 DOM。
@@ -33,6 +35,11 @@ export function GardenScene({
   onMovePlant,
   onMoveTemplateItem,
   onResizeTemplateItem,
+  onMoveVertex,
+  onInsertVertex,
+  onCommitPolygon,
+  onCancelPolygon,
+  onRejectPolygon,
   captureRef,
   view: controlledView,
   onViewChange,
@@ -125,8 +132,8 @@ export function GardenScene({
             }
           }}
           onPointerMissed={() => {
-            // 拖拽 / attach 进行中（interactionStore.drag 非空）、拖动超过 3px 松手或 attach 落下后的
-            // click 都不算点空，否则会取消刚放下的对象的选中
+            // 拖拽 / attach 进行中（interactionStore.drag 非空）、多边形绘制中（interactionStore.draw 非空）、
+            // 拖动超过 3px 松手或 attach 落下后的 click 都不算点空，否则会取消刚放下的对象的选中
             if (shouldIgnorePointerMissed()) return;
             onSelect(null);
           }}
@@ -150,6 +157,11 @@ export function GardenScene({
               onMovePlant={onMovePlant}
               onMoveTemplateItem={onMoveTemplateItem}
               onResizeTemplateItem={onResizeTemplateItem}
+              onMoveVertex={onMoveVertex}
+              onInsertVertex={onInsertVertex}
+              onCommitPolygon={onCommitPolygon}
+              onCancelPolygon={onCancelPolygon}
+              onRejectPolygon={onRejectPolygon}
               controlsRef={controlsRef}
               bridgeRef={bridge}
               sceneElementRef={sectionRef}

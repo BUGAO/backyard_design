@@ -4,7 +4,7 @@ import { useRef, useState } from "react";
 import { SelectionCard } from "./cards/SelectionCard.jsx";
 import { GardenScene } from "./GardenScene.jsx";
 import { useEditorShortcuts } from "./hooks/useEditorShortcuts.js";
-import { isDragging } from "./interaction/interactionStore.js";
+import { isDragging, isDrawing } from "./interaction/interactionStore.js";
 import { useOverlayInsets } from "./layout/useOverlayInsets.js";
 import { BuildPanel } from "./panels/BuildPanel.jsx";
 import { DesignBar } from "./panels/DesignBar.jsx";
@@ -31,14 +31,19 @@ import { VersionReview } from "./VersionReview.jsx";
 // 阶段 2A 接线：
 //   SEAM:resize               缩放 / 旋转手柄：GardenScene 的 onResizeTemplateItem ↔ editor.updateTemplateItem
 //                             （每帧一个补丁，批次仍由 onDragStart / onDragEnd 收口成一条「调整X尺寸」/「旋转X」历史）
-//   SEAM:surfaces             建造面板的表面按钮 ↔ editor.addSurface；表面与床位 / 禁植区共用 AreaCard（表面类型下拉）
+//   SEAM:surfaces             表面与床位 / 禁植区共用 AreaCard（表面类型下拉）；拖入画布的表面 payload 走 editor.placeFromPalette
+//   SEAM:polygon              多边形绘制与顶点编辑：建造面板的多边形 / 表面按钮 ↔ editor.drawPolygonArea；GardenScene 的
+//                             onCommitPolygon / onCancelPolygon / onRejectPolygon ↔ editor.commitPolygon / cancelPolygon / rejectPolygon，
+//                             onMoveVertex / onInsertVertex ↔ editor.moveVertex / insertVertex；绘制中快捷键放行（isDrawing）
 export function Workbench({ api }) {
   const editor = useDesignEditor(api);
   // SEAM:shortcuts
   const [legendOpen, setLegendOpen] = useState(false);
   useEditorShortcuts({
-    // 拖拽进行中（interactionStore.drag 非空）不处理任何键：Esc 交给拖拽工具取消，其余键不改文档
+    // 拖拽进行中（interactionStore.drag 非空）不处理任何键：Esc 交给拖拽工具取消，其余键不改文档；
+    // 多边形绘制中（interactionStore.draw 非空）同样放行：Enter / Esc / ⌫ 交给绘制工具
     isDragging,
+    isDrawing,
     undo: editor.undo,
     redo: editor.redo,
     clearSelection: () => editor.setSelection(null),
@@ -93,7 +98,12 @@ export function Workbench({ api }) {
     addExclusion,
     addTerrace,
     addStructure,
-    addSurface,
+    drawPolygonArea,
+    commitPolygon,
+    cancelPolygon,
+    rejectPolygon,
+    moveVertex,
+    insertVertex,
     resetTerrain,
     switchEditTarget,
     saveLayout,
@@ -173,6 +183,11 @@ export function Workbench({ api }) {
             onMovePlant={movePlant}
             onMoveTemplateItem={moveTemplateItem}
             onResizeTemplateItem={updateTemplateItem}
+            onMoveVertex={moveVertex}
+            onInsertVertex={insertVertex}
+            onCommitPolygon={commitPolygon}
+            onCancelPolygon={cancelPolygon}
+            onRejectPolygon={rejectPolygon}
             onDragStart={onDragStart}
             onDragEnd={onDragEnd}
             onPlaceFromPalette={placeFromPalette}
@@ -282,7 +297,7 @@ export function Workbench({ api }) {
               onAddExclusion={addExclusion}
               onAddTerrace={addTerrace}
               onAddStructure={addStructure}
-              onAddSurface={addSurface}
+              onDrawPolygon={drawPolygonArea}
               onReset={resetTerrain}
               onSave={saveLayout}
             />

@@ -6,6 +6,7 @@ import { selectPlanStyle, useInteraction } from "../interaction/interactionStore
 import { useSceneApi } from "../interaction/sceneApi.js";
 import { createSnapper } from "../interaction/snapping.js";
 import { useDragTool, useLatestRef } from "../interaction/useDragTool.js";
+import { usePolygonDraw } from "../interaction/usePolygonDraw.js";
 import { CameraRig } from "./cameras.jsx";
 import { DragDimensions } from "./DragDimensions.jsx";
 import { Environment } from "./Environment.jsx";
@@ -30,6 +31,9 @@ import { TransformHandles } from "./TransformHandles.jsx";
 //   - 手柄：TransformHandles 只在建造模式为选中的矩形 / 圆形项渲染，按下经 beginDrag({ kind: "handle" }) 进入
 //     手柄会话，每帧补丁走 onResizeTemplateItem（Workbench 接 updateTemplateItem）。
 //   - 平面符号：planStyle === "symbols" 时隐藏叶片（Planting foliageVisible），只留冠幅圆；仅 plan 视角生效。
+//   - 多边形：usePolygonDraw（window 级监听，OrbitControls 保持可用）经场景 API 暴露 beginDraw / cancelDraw / finishDraw /
+//     isDrawing，闭合 / 取消 / 拒绝回调透传给 Workbench；顶点手柄（Terrain 的 PolygonHandles）按下经 beginDrag({ kind: "vertex" })
+//     进入拖拽会话，每帧 onMoveVertex（插入手柄先 onInsertVertex）。
 export function GardenWorld({
   state,
   template,
@@ -48,6 +52,11 @@ export function GardenWorld({
   onMovePlant,
   onMoveTemplateItem,
   onResizeTemplateItem,
+  onMoveVertex,
+  onInsertVertex,
+  onCommitPolygon,
+  onCancelPolygon,
+  onRejectPolygon,
   controlsRef,
   bridgeRef,
   sceneElementRef,
@@ -74,12 +83,22 @@ export function GardenWorld({
     onMovePlant,
     onMoveTemplateItem,
     onResizeTemplateItem,
+    onMoveVertex,
+    onInsertVertex,
     onSelect,
     onDragStart,
     onDragEnd,
     setDragging
   });
-  useSceneApi({ sceneApiRef, dragTool, bridgeRef: bridge, templateRef });
+  const drawTool = usePolygonDraw({
+    bridgeRef: bridge,
+    templateRef,
+    sceneElementRef,
+    onCommit: onCommitPolygon,
+    onCancel: onCancelPolygon,
+    onReject: onRejectPolygon
+  });
+  useSceneApi({ sceneApiRef, dragTool, drawTool, bridgeRef: bridge, templateRef });
 
   return (
     <>

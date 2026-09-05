@@ -1,7 +1,7 @@
-import { Trash2 } from "lucide-react";
+import { PenTool, Trash2 } from "lucide-react";
 
 import { HeightField, NumberField } from "../fields.jsx";
-import { areaPoints, findTemplateItem, isPolygon, plantCenter, polygonArea, resolveSpecimenPositions } from "../geometry.js";
+import { MIN_POLYGON_POINTS, areaPoints, findTemplateItem, isPolygon, plantCenter, polygonArea, resolveSpecimenPositions, roundTo } from "../geometry.js";
 import {
   LIGHT_OPTIONS,
   PH_OPTIONS,
@@ -20,8 +20,9 @@ import { useEditorStore } from "../store/EditorStoreProvider.jsx";
 // —— 选中对象的上下文卡：画布左下角浮动，选什么显示什么 ——
 // 撤销层的两个辅助动作（失焦封口 sealHistory、区域重命名 renameArea）直接从 store 上下文取，
 // 不再多穿一层 props。
-// 床位 / 禁植区 / 表面共用 AreaCard：表面多一个「表面类型」下拉；多边形轮廓不给宽深输入，只显示顶点数与面积
-// （顶点在画布里拖，顶点行由多边形编辑工具接手）。
+// 床位 / 禁植区 / 表面共用 AreaCard：表面多一个「表面类型」下拉；矩形 / 圆形有「转为多边形」；多边形不给宽深输入，
+// 显示顶点数与面积 + 顶点选择行（选中顶点后给 X / Z 输入、「删除顶点」「取消选择顶点」；顶点也可在画布里拖）。
+// 多边形动作（moveVertex / removeVertex / convertAreaToPolygon）与 sealHistory / renameArea 一样直接从 store 上下文取。
 
 export function SelectionCard({
   selection,
@@ -38,6 +39,9 @@ export function SelectionCard({
 }) {
   const sealHistory = useEditorStore((s) => s.sealHistory);
   const renameArea = useEditorStore((s) => s.renameArea);
+  const moveVertex = useEditorStore((s) => s.moveVertex);
+  const removeVertex = useEditorStore((s) => s.removeVertex);
+  const convertAreaToPolygon = useEditorStore((s) => s.convertAreaToPolygon);
   if (!selection) return null;
   if (selection.kind === "plant") {
     const plant = state.plants.find((candidate) => candidate.plantId === selection.id);
@@ -85,10 +89,15 @@ export function SelectionCard({
       area={item}
       kind={selection.kind}
       zone={zone}
+      vertexIndex={selection.vertexIndex}
+      onSelect={onSelect}
       update={(patch) => updateTemplateItem(selection.kind, item.id, patch)}
       updateZone={(patch) => updateZone(item.zoneId || item.id, patch)}
       rename={(name) => renameArea(item.id, name)}
       remove={() => removeTemplateItem(selection.kind, item.id)}
+      moveVertex={(index, x, z) => moveVertex(selection.kind, item.id, index, x, z, { coalesceKey: `vertex:${item.id}:${index}` })}
+      removeVertex={(index) => removeVertex(selection.kind, item.id, index)}
+      convertToPolygon={() => convertAreaToPolygon(selection.kind, item.id)}
       sealHistory={sealHistory}
     />
   );
@@ -237,18 +246,28 @@ function TerraceCard({ terrace, update, remove, sealHistory }) {
 
 const SURFACE_HINT = "落在小径 / 铺装 / 木平台上的植物会触发硬性警告（通行净空 / 表面冲突）；草坪与砾石不阻挡种植。";
 
-function AreaCard({ area, kind, zone, update, updateZone, rename, remove, sealHistory }) {
+function AreaCard({ area, kind, zone, vertexIndex, onSelect, update, updateZone, rename, remove, moveVertex, removeVertex, convertToPolygon, sealHistory }) {
   const isBed = kind === "area";
   const isSurface = kind === "surface";
   const polygon = isPolygon(area);
+  // 绝对顶点 = 锚点 + 偏移，会带浮点尾巴（0.2000000000000001）：显示与输入都按 0.01 取整
+  const vertices = polygon ? areaPoints(area).map(([x, z]) => [roundTo(x, 0.01), roundTo(z, 0.01)]) : [];
+  const vertexSelected = polygon && Number.isInteger(vertexIndex) && vertexIndex >= 0 && vertexIndex < vertices.length;
+  const canRemoveVertex = vertices.length > MIN_POLYGON_POINTS;
   const kindLabel = isBed ? "种植床" : isSurface ? `表面 · ${surfaceKindLabel(area.surface)}` : "禁植区";
   return (
     <div className="selection-card" aria-label={`已选中${area.name}`} onBlur={() => sealHistory()}>
       <div className="card-head">
         <strong>{area.name}</strong>
-        <span className="card-kind">{kindLabel}</span>
+        <span className="card-kind">{kindLabel}{vertexSelected ? ` · 顶点 ${vertexIndex + 1}` : ""}</span>
       </div>
-      <ShortcutHints items={[["↑↓←→", "微调 0.1m（Shift 0.5m）"], ["Delete", "删除"]]} />
+      <ShortcutHints
+        items={
+          vertexSelected
+            ? [["↑↓←→", "微调顶点 0.1m（Shift 0.5m）"], ["Delete", "删除顶点"], ["Esc", "取消选中"]]
+            : [["↑↓←→", "微调 0.1m（Shift 0.5m）"], ["Delete", "删除"]]
+        }
+      />
       <label>
         <span>名称</span>
         <input aria-label="区域名称" value={area.name || ""} onChange={(event) => rename(event.target.value)} />
@@ -266,10 +285,48 @@ function AreaCard({ area, kind, zone, update, updateZone, rename, remove, sealHi
         )}
       </div>
       {polygon ? (
-        <p className="card-hint" aria-label="多边形信息">
-          顶点 {area.points.length} 个 · 面积 {polygonArea(areaPoints(area)).toFixed(2)} m²（在画布中拖动顶点调整轮廓）
-        </p>
-      ) : null}
+        <>
+          <p className="card-hint" aria-label="多边形信息">
+            顶点 {area.points.length} 个 · 面积 {polygonArea(vertices).toFixed(2)} m²（画布中拖动顶点调整轮廓，拖边中点插入顶点）
+          </p>
+          <div className="card-row vertex-chips" aria-label="顶点选择">
+            <button type="button" className={vertexSelected ? "" : "selected"} onClick={() => onSelect({ kind, id: area.id })} aria-label="取消选择顶点">
+              整体
+            </button>
+            {vertices.map((vertex, index) => (
+              <button
+                type="button"
+                key={index}
+                className={vertexSelected && vertexIndex === index ? "selected" : ""}
+                onClick={() => onSelect({ kind, id: area.id, vertexIndex: index })}
+                aria-label={`选择顶点 ${index + 1}`}
+              >
+                {index + 1}
+              </button>
+            ))}
+          </div>
+          {vertexSelected ? (
+            <div className="card-row vertex-row" aria-label={`顶点 ${vertexIndex + 1}`}>
+              <NumberField label="顶点 X" value={vertices[vertexIndex][0]} onChange={(x) => moveVertex(vertexIndex, x, vertices[vertexIndex][1])} />
+              <NumberField label="顶点 Z" value={vertices[vertexIndex][1]} onChange={(z) => moveVertex(vertexIndex, vertices[vertexIndex][0], z)} />
+              <button
+                type="button"
+                className="icon-button danger"
+                onClick={() => removeVertex(vertexIndex)}
+                disabled={!canRemoveVertex}
+                title={canRemoveVertex ? "删除这个顶点" : `多边形至少保留 ${MIN_POLYGON_POINTS} 个顶点`}
+                aria-label="删除顶点"
+              >
+                <Trash2 size={14} /> 删除顶点
+              </button>
+            </div>
+          ) : null}
+        </>
+      ) : (
+        <button type="button" className="icon-button convert-polygon" onClick={convertToPolygon} aria-label="转为多边形" title="把矩形 / 圆形轮廓换成可逐点编辑的多边形">
+          <PenTool size={14} /> 转为多边形
+        </button>
+      )}
       {isSurface ? (
         <label>
           <span>表面类型</span>

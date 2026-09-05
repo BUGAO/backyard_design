@@ -3,8 +3,9 @@ import { useStore } from "zustand";
 import { useShallow } from "zustand/react/shallow";
 
 import { createDefaultState } from "../fixtures.js";
-import { findTemplateItem, withNormalizedState } from "../geometry.js";
-import { STRUCTURE_KIND_LABELS, SURFACE_KIND_LABELS } from "../labels.js";
+import { MIN_POLYGON_POINTS, defaultPolygonPoints, findTemplateItem, isPolygon, polygonProblem, withNormalizedState } from "../geometry.js";
+import { DRAW_HINT } from "../interaction/usePolygonDraw.js";
+import { STRUCTURE_KIND_LABELS, SURFACE_KIND_LABELS, surfaceKindLabel } from "../labels.js";
 import { cloneTemplate, templateItemName } from "./commands.js";
 import { createEditorStore } from "./editorStore.js";
 import {
@@ -33,6 +34,9 @@ const selectHistoryView = (s) => ({
 //     （画布内点击落下、画布外按下原地落下、Esc 取消）；beginBatch 在添加前、endBatch 在落下时，
 //     添加 + 定位合并成一条「添加并放置X」历史，Esc 的 cancelBatch 连同刚添加的对象一起回滚。
 //   - 从库拖入画布：placeFromPalette(payload, x, z) 分发到 add*(…, at)，无落点时命令退回 nextDropPoint。
+//   - 多边形绘制：drawPolygonArea(spec) 有场景 API / 相机桥时 beginDraw 进入逐点绘制（闭合经 onCommitPolygon →
+//     commitPolygon → addPolygonArea，一条「添加X」历史；取消 / 拒绝只写状态栏）；没有画布（测试桩）时床位 / 禁植区
+//     直接放一块默认多边形，表面放一块默认矩形（与拖入画布相同）。
 export function useDesignEditor(api) {
   const [store] = useState(() => createEditorStore());
   const sceneApiRef = useRef(null);
@@ -134,12 +138,14 @@ export function useDesignEditor(api) {
   // —— 目标 / 标签 ——
   // target: { kind: "plant", id, index?, scope? } | { kind: "structure"|"terrace"|"area"|"exclusion"|"surface", id }
   //       | { kind: "handle", itemKind, id, handle }（缩放 / 旋转手柄：名字取 itemKind 的项）
+  //       | { kind: "vertex", areaKind, id, index }（多边形顶点：名字 = 区域名 + 顶点）
 
   function targetName(target) {
     if (!target) return "对象";
     if (target.kind === "plant") return selectPlantsById(store.getState())[target.id]?.commonName || target.id;
-    const kind = target.kind === "handle" ? target.itemKind : target.kind;
-    return templateItemName(kind, findTemplateItem(selectTemplate(store.getState()), kind, target.id));
+    const kind = target.kind === "handle" ? target.itemKind : target.kind === "vertex" ? target.areaKind : target.kind;
+    const name = templateItemName(kind, findTemplateItem(selectTemplate(store.getState()), kind, target.id));
+    return target.kind === "vertex" ? `${name}顶点` : name;
   }
 
   function dragLabel(target) {
@@ -210,6 +216,58 @@ export function useDesignEditor(api) {
 
   function addSurface(surface, at) {
     return addAndAttach(() => actions.addSurface(surface, at), !at);
+  }
+
+  // —— 多边形绘制（建造面板的「多边形种植床 / 多边形禁植区」与表面按钮） ——
+  // spec = { areaKind: "area" | "exclusion" | "surface", surface? }
+
+  function polygonSpecName(spec) {
+    if (spec?.areaKind === "surface") return surfaceKindLabel(spec.surface);
+    return spec?.areaKind === "exclusion" ? "禁植区" : "种植床";
+  }
+
+  function drawPolygonArea(spec) {
+    const scene = sceneApiRef.current;
+    if (scene?.beginDraw && bridgeRef.current) {
+      // 上一个 attach 还没落下：先原地落下并结算它的批次，再进入绘制
+      if (scene.isActive?.()) scene.endDrag?.();
+      if (scene.beginDraw(spec)) {
+        setStatus(`正在绘制${polygonSpecName(spec)}：${DRAW_HINT}`);
+        return true;
+      }
+    }
+    // 没有画布可画（测试桩 / 场景未就绪）：表面放默认矩形（与拖入画布一致），床位 / 禁植区放默认多边形
+    if (spec?.areaKind === "surface") return addSurface(spec.surface);
+    return commitPolygon(spec, defaultPolygonPoints(selectTemplate(store.getState()), spec));
+  }
+
+  // 绘制闭合：一条「添加X」历史并选中新区域；轮廓非法时只提示（会话已结束，重新绘制）。
+  function commitPolygon(spec, absPoints) {
+    const changed = actions.addPolygonArea(spec, absPoints);
+    if (changed) setStatus(`已添加${targetName(attachTargetOf(store.getState().selection))}`);
+    else setStatus(`无法添加${polygonSpecName(spec)}：${polygonProblem(absPoints) || "轮廓无效"}`);
+    return changed;
+  }
+
+  function cancelPolygon(spec) {
+    setStatus(`已取消绘制${polygonSpecName(spec)}`);
+  }
+
+  function rejectPolygon(reason) {
+    setStatus(reason || "无法落下顶点");
+  }
+
+  // Delete / ⌫：选中的是多边形顶点且只剩 3 个时拒绝并提示（返回 true：按键已处理，不交给浏览器）。
+  function deleteSelection() {
+    const { selection } = store.getState();
+    if (selection && Number.isInteger(selection.vertexIndex)) {
+      const item = findTemplateItem(selectTemplate(store.getState()), selection.kind, selection.id);
+      if (isPolygon(item) && item.points.length <= MIN_POLYGON_POINTS) {
+        setStatus(`多边形至少保留 ${MIN_POLYGON_POINTS} 个顶点，不能再删`);
+        return true;
+      }
+    }
+    return actions.deleteSelection();
   }
 
   // —— 从库拖入画布：payload 来自 paletteDrag（已校验），x/z 是指针处的地面命中；无相机桥时为 undefined，
@@ -461,6 +519,16 @@ export function useDesignEditor(api) {
     addTerrace,
     addStructure,
     addSurface,
+    addPolygonArea: actions.addPolygonArea,
+    drawPolygonArea,
+    commitPolygon,
+    cancelPolygon,
+    rejectPolygon,
+    updateAreaPoints: actions.updateAreaPoints,
+    moveVertex: actions.moveVertex,
+    insertVertex: actions.insertVertex,
+    removeVertex: actions.removeVertex,
+    convertAreaToPolygon: actions.convertAreaToPolygon,
     placeFromPalette,
     resetTerrain,
     switchEditTarget: actions.setEditTarget,
@@ -479,7 +547,7 @@ export function useDesignEditor(api) {
     endBatch: actions.endBatch,
     cancelBatch: actions.cancelBatch,
     sealHistory: actions.sealHistory,
-    deleteSelection: actions.deleteSelection,
+    deleteSelection,
     nudgeSelection: actions.nudgeSelection,
     rotateSelection: actions.rotateSelection,
     startPlacement: actions.startPlacement,

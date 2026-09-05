@@ -6,7 +6,7 @@ import { selectDrag, useInteraction } from "../interaction/interactionStore.js";
 import { itemExtent } from "../interaction/snapping.js";
 
 // 拖动尺寸标注（Canvas 内，drei Html）：拖模板项 / 手柄时在对象中心上方显示「3.40 m × 1.90 m」+ 位置，
-// 圆形显示 r，旋转手柄显示角度，多边形取包围盒，植株只显示 (x, z)。
+// 圆形显示 r，旋转手柄显示角度，多边形取包围盒，植株与多边形顶点只显示 (x, z)。
 // 只订阅 interactionStore.drag：拖拽每帧只重渲染这一个小组件；不拖时不渲染。
 // Html 的 DOM 盖在 canvas 上：wrapperClass="drag-dimension-wrap" 配合 CSS pointer-events:none 不拦截指针；
 // zIndexRange={[12, 1]} 压在浮动面板（z-index ≥ 25）之下。
@@ -63,7 +63,7 @@ export function DragDimensions({ template, state, plantsById }) {
   let x;
   let z;
   let y;
-  if (kind === "plant") {
+  if (kind === "plant" || kind === "vertex") {
     const center = dragTargetCenter(state, template, target, plantsById);
     if (!center) return null;
     item = center;
@@ -77,7 +77,7 @@ export function DragDimensions({ template, state, plantsById }) {
     z = item.z;
     y = labelY(template, kind, item);
   }
-  const dims = formatDims(kind, item, { handle, x, z });
+  const dims = formatDims(kind === "vertex" ? "plant" : kind, item, { handle, x, z });
   if (!dims) return null;
   return (
     <Html position={[x, y, z]} center zIndexRange={[12, 1]} wrapperClass="drag-dimension-wrap" eps={0.5}>

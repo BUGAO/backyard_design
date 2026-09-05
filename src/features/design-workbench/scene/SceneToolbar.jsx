@@ -1,6 +1,7 @@
 import { LayoutGrid, Magnet, Maximize2, RotateCcw, ScanEye, Shapes, ZoomIn } from "lucide-react";
 
 import { selectPlanStyle, selectSnapEnabled, setSnapEnabled, togglePlanStyle, useInteraction } from "../interaction/interactionStore.js";
+import { DRAW_HINT } from "../interaction/usePolygonDraw.js";
 
 // 相机操作提示：按视角给出一行文案（工具条同一行左侧，不可点）。
 export const VIEW_HINTS = {
@@ -10,6 +11,8 @@ export const VIEW_HINTS = {
 };
 // 点击库按钮后对象吸附在指针上（attach 模式）时替换视角提示：状态栏放不下整句操作说明。
 export const ATTACH_HINT = "移动指针定位 · 点击落下 · Esc 取消";
+// 多边形绘制中（interactionStore.draw 非空）替换视角提示；文案定义在绘制工具里（状态栏也用）。
+export { DRAW_HINT };
 // 「吸附」开关的悬停提示（须提到 Alt：按住 Alt 临时反转吸附）。
 export const SNAP_TITLE = "网格 / 边缘吸附（按住 Alt 临时反转）";
 // 「平面符号」开关的悬停提示（仅平面视角）。
@@ -23,15 +26,18 @@ export const PLAN_STYLE_TITLE = "平面符号：隐藏叶片，只留冠幅圆�
 //     它是 dock 里视角组之外的独立胶囊，「3D 视角控制」组内的按钮数不变（测试与 verify-scene 计数）。
 //   - 「平面符号」开关（aria-label 平面符号，aria-pressed）只在平面视角出现，切换 interactionStore.planStyle
 //     （symbols = 隐藏叶片只留冠幅圆）；同样是视角组之外的胶囊，与「吸附」并排。
+//   - 提示行：attach 模式 → ATTACH_HINT；多边形绘制中 → DRAW_HINT（加 is-drawing 高亮）；否则按视角。
 export function SceneToolbar({ view, onView, onFit, onReset }) {
   const plan = view === "top";
   const attaching = useInteraction((state) => state.drag?.mode === "attach");
+  const drawing = useInteraction((state) => Boolean(state.draw));
   const snapEnabled = useInteraction(selectSnapEnabled);
   const planStyle = useInteraction(selectPlanStyle);
   const symbols = planStyle === "symbols";
+  const hint = attaching ? ATTACH_HINT : drawing ? DRAW_HINT : VIEW_HINTS[view] || VIEW_HINTS.orbit;
   return (
     <div className="scene-view-dock">
-      <p className="scene-view-hint">{attaching ? ATTACH_HINT : VIEW_HINTS[view] || VIEW_HINTS.orbit}</p>
+      <p className={`scene-view-hint${drawing && !attaching ? " is-drawing" : ""}`}>{hint}</p>
       <div className="scene-view-toolbar" aria-label="3D 视角控制">
         <button type="button" className={view === "orbit" ? "active" : ""} onClick={() => onView("orbit")} aria-label="环绕视角">
           <ScanEye size={15} /> 环绕

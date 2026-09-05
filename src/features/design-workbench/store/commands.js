@@ -1,16 +1,27 @@
 import {
+  MAX_POLYGON_POINTS,
   POLYGON_DEFAULT_SIZES,
   SURFACE_DEFAULT_SIZES,
   SURFACE_KINDS,
+  areaPoints,
+  circlePolygonPoints,
   clampPlantPosition,
+  clampPolygonPoints,
   clampTemplateItemPosition,
   findTemplateItem,
+  insertPolygonPoint,
+  isPolygon,
   nextDropPoint,
   nextTemplateDropPoint,
   normalizePlantSpecimens,
+  normalizePolygonArea,
   plantCenter,
+  polygonProblem,
+  rectPolygonPoints,
+  removePolygonPoint,
   resolveSpecimenPositions,
-  roundTo
+  roundTo,
+  snapPoint
 } from "../geometry.js";
 import { structureKindLabel, surfaceKindLabel } from "../labels.js";
 
@@ -337,6 +348,118 @@ export function addStructureCommand(doc, ctx, id, kind, at) {
   });
 }
 
+// —— 多边形（床位 / 禁植区 / 表面共用；写入统一经 normalizePolygonArea 归心） ——
+
+// 三种区域各自所在的模板列表，以及新多边形的 id 前缀（与矩形版本同一前缀，签名 / 测试按前缀识别）。
+export const AREA_LISTS = { area: "plantableAreas", exclusion: "exclusionAreas", surface: "surfaces" };
+export const POLYGON_ID_PREFIX = { area: "bed", exclusion: "exclusion", surface: "surface" };
+
+function toPair(point) {
+  if (Array.isArray(point)) return [point[0], point[1]];
+  return [point?.x ?? NaN, point?.z ?? NaN];
+}
+
+// 绝对顶点 → 夹紧到花园（+0.2m）并按 0.01 取整 → 校验（≥3 / ≤64 / 不自交 / 面积 ≥ 0.01）；非法返回 null。
+function preparePolygon(template, absPoints) {
+  const clamped = clampPolygonPoints(template, (absPoints || []).map(toPair));
+  return polygonProblem(clamped) ? null : clamped;
+}
+
+// 用新的绝对顶点覆写一个区域的轮廓（归心 + 相对偏移）；找不到 / 非法 / 无变化都返回原 doc。
+function writePolygonPoints(doc, ctx, areaKind, id, absPoints) {
+  const list = AREA_LISTS[areaKind];
+  if (!list) return doc;
+  const points = preparePolygon(ctx.template, absPoints);
+  if (!points) return doc;
+  return editTemplateCommand(doc, ctx, (next) => {
+    const items = next[list] || [];
+    const index = items.findIndex((item) => item.id === id);
+    if (index >= 0) items[index] = normalizePolygonArea(items[index], points);
+  });
+}
+
+// 绘制闭合后的新区域：spec = { areaKind: "area" | "exclusion" | "surface", surface? }，absPoints 是绝对顶点。
+// 顶点先吸 0.1m 网格再夹紧 / 校验 / 归心；床位同时建 zone（与矩形床位一样）。非法轮廓返回原 doc。
+export function addPolygonAreaCommand(doc, ctx, id, spec, absPoints) {
+  const areaKind = spec?.areaKind;
+  const list = AREA_LISTS[areaKind];
+  if (!list) return doc;
+  if (areaKind === "surface" && !SURFACE_KINDS.includes(spec.surface)) return doc;
+  const snapped = (absPoints || []).map((point) => {
+    const [x, z] = toPair(point);
+    return snapPoint(x, z);
+  });
+  const points = preparePolygon(ctx.template, snapped);
+  if (!points) return doc;
+  return editTemplateCommand(doc, ctx, (next) => {
+    next[list] = next[list] || [];
+    if (areaKind === "area") {
+      next.zones = next.zones || [];
+      const name = `种植床 ${next.plantableAreas.length + 1}`;
+      next.plantableAreas.push(normalizePolygonArea({ id, zoneId: id, name }, points));
+      next.zones.push({ id, name, light: "full-sun", water: "medium", ph: "neutral", constraints: [] });
+    } else if (areaKind === "surface") {
+      next.surfaces.push(normalizePolygonArea({ id, name: nextItemName(next.surfaces, surfaceKindLabel(spec.surface)), surface: spec.surface }, points));
+    } else {
+      next.exclusionAreas.push(normalizePolygonArea({ id, name: nextItemName(next.exclusionAreas, "禁植区") }, points));
+    }
+  });
+}
+
+// 整体替换轮廓（绝对顶点）；非法返回原 doc。
+export function updateAreaPointsCommand(doc, ctx, areaKind, id, absPoints) {
+  return writePolygonPoints(doc, ctx, areaKind, id, absPoints);
+}
+
+// 移动一个顶点到 (x, z)：吸 0.1m 网格 + 夹紧后与原位置相同 → 原 doc（不入历史）；否则归心后写回。
+export function moveVertexCommand(doc, ctx, areaKind, id, index, x, z) {
+  const area = findTemplateItem(ctx.template, areaKind, id);
+  if (!isPolygon(area) || !Number.isInteger(index) || index < 0 || index >= area.points.length) return doc;
+  if (!Number.isFinite(x) || !Number.isFinite(z)) return doc;
+  const abs = areaPoints(area);
+  const [target] = clampPolygonPoints(ctx.template, [snapPoint(x, z)]);
+  const current = abs[index];
+  if (Math.abs(current[0] - target[0]) < 1e-9 && Math.abs(current[1] - target[1]) < 1e-9) return doc;
+  abs[index] = target;
+  return writePolygonPoints(doc, ctx, areaKind, id, abs);
+}
+
+// 在 index 之前插入一个顶点（新顶点成为第 index 个）：at 缺省取该边中点；64 点封顶返回原 doc。
+export function insertVertexCommand(doc, ctx, areaKind, id, index, at) {
+  const area = findTemplateItem(ctx.template, areaKind, id);
+  if (!isPolygon(area) || !Number.isInteger(index)) return doc;
+  const abs = areaPoints(area);
+  if (abs.length >= MAX_POLYGON_POINTS) return doc;
+  const slot = Math.min(Math.max(index, 0), abs.length);
+  let point;
+  if (at && Number.isFinite(at.x) && Number.isFinite(at.z)) {
+    point = [at.x, at.z];
+  } else {
+    const previous = abs[(slot - 1 + abs.length) % abs.length];
+    const following = abs[slot % abs.length];
+    point = [(previous[0] + following[0]) / 2, (previous[1] + following[1]) / 2];
+  }
+  return writePolygonPoints(doc, ctx, areaKind, id, insertPolygonPoint(abs, slot, point));
+}
+
+// 删除一个顶点：三角形不能再删（原 doc）；删后自交也返回原 doc。
+export function removeVertexCommand(doc, ctx, areaKind, id, index) {
+  const area = findTemplateItem(ctx.template, areaKind, id);
+  if (!isPolygon(area)) return doc;
+  const abs = areaPoints(area);
+  const remaining = removePolygonPoint(abs, index);
+  if (remaining === abs) return doc;
+  return writePolygonPoints(doc, ctx, areaKind, id, remaining);
+}
+
+// 矩形 → 4 角、圆 → 16 段的多边形；已是多边形返回原 doc。名字 / zone / 材质保留，width / depth / radius 删除。
+export function convertAreaToPolygonCommand(doc, ctx, areaKind, id) {
+  const area = findTemplateItem(ctx.template, areaKind, id);
+  if (!area || isPolygon(area)) return doc;
+  const local = area.shape === "circle" ? circlePolygonPoints(area.radius || 0, 16) : rectPolygonPoints(area.width || 0, area.depth || 0);
+  return writePolygonPoints(doc, ctx, areaKind, id, local.map(([dx, dz]) => [(area.x || 0) + dx, (area.z || 0) + dz]));
+}
+
 // 把内置后院的地形与硬景观拷回当前布局草稿（挡土墙/台阶/栅栏/台地/中央小径一键找回）
 export function resetTerrainCommand(doc, ctx) {
   const { builtin } = ctx;
@@ -352,7 +475,8 @@ export function resetTerrainCommand(doc, ctx) {
 
 // —— 选择集 ——
 
-// 撤销/删除/装载后校正选择：对象消失 → 清空；单株 index 超出 count → 退化为整组。
+// 撤销/删除/装载后校正选择：对象消失 → 清空；单株 index 超出 count → 退化为整组；
+// 多边形顶点 vertexIndex 越界（或对象已不是多边形）→ 退化为整个区域。
 export function reconcileSelection(selection, doc, savedTemplate) {
   if (!selection) return null;
   if (selection.kind === "plant") {
@@ -360,7 +484,12 @@ export function reconcileSelection(selection, doc, savedTemplate) {
     if (!plant) return null;
     return Number.isInteger(selection.index) && selection.index >= plant.count ? { ...selection, index: null } : selection;
   }
-  return findTemplateItem(doc.templateDraft || savedTemplate, selection.kind, selection.id) ? selection : null;
+  const item = findTemplateItem(doc.templateDraft || savedTemplate, selection.kind, selection.id);
+  if (!item) return null;
+  if (Number.isInteger(selection.vertexIndex) && !(isPolygon(item) && selection.vertexIndex >= 0 && selection.vertexIndex < item.points.length)) {
+    return { kind: selection.kind, id: selection.id };
+  }
+  return selection;
 }
 
 // 方向键/拖拽微调用：选中对象当前的中心坐标。
@@ -377,5 +506,11 @@ export function selectionPosition(selection, doc, ctx) {
     return { x, z };
   }
   const item = findTemplateItem(ctx.template, selection.kind, selection.id);
-  return item ? { x: item.x, z: item.z } : null;
+  if (!item) return null;
+  // 选中的是多边形顶点：返回该顶点的绝对坐标
+  if (Number.isInteger(selection.vertexIndex) && isPolygon(item)) {
+    const point = areaPoints(item)[selection.vertexIndex];
+    return point ? { x: point[0], z: point[1] } : null;
+  }
+  return { x: item.x, z: item.z };
 }

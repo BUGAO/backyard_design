@@ -2,7 +2,7 @@ import { act, renderHook } from "@testing-library/react";
 import { afterEach, describe, expect, test, vi } from "vitest";
 
 import { createBuiltinTemplate, createDefaultState } from "../fixtures.js";
-import { withNormalizedState } from "../geometry.js";
+import { areaPoints, areaTopY, withNormalizedState } from "../geometry.js";
 import { CANVAS_RECT, clientOf, orbitCamera } from "./cameras.testkit.js";
 import { resetCursorLayers } from "./cursor.js";
 import { handleTopY } from "./handleMath.js";
@@ -43,6 +43,8 @@ function setup({ bridgeControls, snapper } = {}) {
     onMovePlant: vi.fn(),
     onMoveTemplateItem: vi.fn(),
     onResizeTemplateItem: vi.fn(),
+    onMoveVertex: vi.fn(),
+    onInsertVertex: vi.fn(),
     onSelect: vi.fn(),
     onDragStart: vi.fn(),
     onDragEnd: vi.fn(),
@@ -596,5 +598,122 @@ describe("useDragTool：手柄缩放 / 旋转与吸附接缝", () => {
     expect(Math.abs(z - 2.57)).toBeLessThan(0.1);
     act(() => window.dispatchEvent(pointerEvent("pointerup", at([1.03, platform.height, 2.57]))));
     expect(snapper.end).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("useDragTool：多边形顶点与绘制守卫", () => {
+  const path = template.surfaces.find((surface) => surface.id === "stair-path");
+  const pathY = areaTopY(template, "surface", path);
+  // 第 2 个顶点 (0.95, 1.5) 在下层草坪上：正面视角的射线不会先撞到台地侧壁（台地南缘 z=0.145）
+  const vertex2 = areaPoints(path)[2];
+  const vertexTarget = { kind: "vertex", areaKind: "surface", id: "stair-path", index: 2 };
+
+  test("顶点手柄：选中该顶点、开批次、每帧经 snapper.move → onMoveVertex（不碰 onMoveTemplateItem），松手同步落地", () => {
+    const snapper = {
+      move: vi.fn((target, point) => ({ ...point, x: point.x + 0.07 })),
+      edge: vi.fn((target, axis, value) => value),
+      size: vi.fn((value) => value),
+      angle: vi.fn((deg) => deg),
+      end: vi.fn()
+    };
+    const { tool, controlsRef, tick, callbacks, at, downEvent } = setup({ snapper });
+    // 手柄柱心在区域顶面之上 0.04
+    const event = downEvent([vertex2[0], pathY + 0.04, vertex2[1]]);
+    let began;
+    act(() => {
+      began = tool.beginDrag(event, vertexTarget);
+    });
+    expect(began).toBe(true);
+    expect(event.stopPropagation).toHaveBeenCalled();
+    expect(controlsRef.current.enabled).toBe(false);
+    expect(callbacks.onSelect).toHaveBeenCalledWith({ kind: "surface", id: "stair-path", vertexIndex: 2 });
+    expect(callbacks.onDragStart).toHaveBeenCalledWith(vertexTarget, { mode: "pointer" });
+    expect(callbacks.onInsertVertex).not.toHaveBeenCalled();
+    expect(interactionStore.getState().drag).toMatchObject({ mode: "pointer", target: vertexTarget });
+    expect(interactionStore.getState().drag.grabHeight).toBeCloseTo(0.04, 6);
+    expect(document.body.style.cursor).toBe("grabbing");
+
+    // 指针指向「与抓取点同高（手柄顶）」的世界点：抓取偏移让顶点正好落在指针下
+    act(() => {
+      window.dispatchEvent(pointerEvent("pointermove", at([2, pathY + 0.04, 3])));
+      tick();
+    });
+    expect(snapper.move).toHaveBeenCalledTimes(1);
+    expect(snapper.move.mock.calls[0][0]).toBe(vertexTarget);
+    expect(callbacks.onMoveVertex).toHaveBeenCalledTimes(1);
+    const [areaKind, id, index, x, z] = callbacks.onMoveVertex.mock.calls[0];
+    expect([areaKind, id, index]).toEqual(["surface", "stair-path", 2]);
+    // 吸附器的 +0.07 原样带上（透视下两条射线的斜率略有差异，容差 0.05）
+    expect(x).toBeCloseTo(2.07, 1);
+    expect(z).toBeCloseTo(3, 1);
+    expect(callbacks.onMoveTemplateItem).not.toHaveBeenCalled();
+    expect(callbacks.onMovePlant).not.toHaveBeenCalled();
+
+    const final = at([-3, pathY + 0.04, 2]);
+    act(() => {
+      window.dispatchEvent(pointerEvent("pointermove", final));
+      window.dispatchEvent(pointerEvent("pointerup", final));
+    });
+    expect(callbacks.onMoveVertex).toHaveBeenCalledTimes(2);
+    expect(callbacks.onMoveVertex.mock.calls[1][3]).toBeCloseTo(-2.93, 1);
+    expect(callbacks.onMoveVertex.mock.calls[1][4]).toBeCloseTo(2, 1);
+    expect(callbacks.onDragEnd).toHaveBeenCalledWith(vertexTarget, { cancelled: false, mode: "pointer" });
+    expect(snapper.end).toHaveBeenCalledTimes(1);
+    expect(controlsRef.current.enabled).toBe(true);
+    expect(interactionStore.getState().drag).toBeNull();
+  });
+
+  test("边中点手柄（insert）：批次开启后先 onInsertVertex 再逐帧 onMoveVertex；没有 snapper 时原样分发", () => {
+    const { tool, tick, callbacks, at, downEvent } = setup();
+    const order = [];
+    callbacks.onDragStart.mockImplementation(() => order.push("dragStart"));
+    callbacks.onInsertVertex.mockImplementation(() => order.push("insert"));
+    callbacks.onMoveVertex.mockImplementation(() => order.push("move"));
+    // 第 2 → 3 条边（草坪上）的中点：插入后成为第 3 个顶点
+    const midpoint = { x: 0.85, z: 1.65 };
+    const insertTarget = { kind: "vertex", areaKind: "surface", id: "stair-path", index: 3, insert: true, at: midpoint };
+    act(() => {
+      tool.beginDrag(downEvent([midpoint.x, pathY + 0.04, midpoint.z]), insertTarget);
+    });
+    expect(callbacks.onSelect).toHaveBeenCalledWith({ kind: "surface", id: "stair-path", vertexIndex: 3 });
+    expect(callbacks.onInsertVertex).toHaveBeenCalledWith("surface", "stair-path", 3, midpoint);
+    act(() => {
+      window.dispatchEvent(pointerEvent("pointermove", at([0, pathY + 0.04, 2.5])));
+      tick();
+    });
+    expect(order).toEqual(["dragStart", "insert", "move"]);
+    const [, , index, x, z] = callbacks.onMoveVertex.mock.calls[0];
+    expect(index).toBe(3);
+    expect(x).toBeCloseTo(0, 1);
+    expect(z).toBeCloseTo(2.5, 1);
+    act(() => window.dispatchEvent(pointerEvent("pointerup", at([0, pathY + 0.04, 2.5]))));
+    expect(callbacks.onDragEnd).toHaveBeenCalledWith(insertTarget, { cancelled: false, mode: "pointer" });
+  });
+
+  test("找不到多边形 / 非多边形区域 / 越界索引：不开始、不关 controls", () => {
+    const { tool, controlsRef, callbacks, downEvent } = setup();
+    expect(tool.beginDrag(downEvent([0, 0, 0]), { kind: "vertex", areaKind: "area", id: "sunny-west-bed", index: 0 })).toBe(false);
+    expect(tool.beginDrag(downEvent([0, 0, 0]), { kind: "vertex", areaKind: "surface", id: "missing", index: 0 })).toBe(false);
+    expect(tool.beginDrag(downEvent([0, 0, 0]), { kind: "vertex", areaKind: "surface", id: "stair-path", index: 9 })).toBe(false);
+    expect(controlsRef.current.enabled).toBe(true);
+    expect(callbacks.onDragStart).not.toHaveBeenCalled();
+    expect(callbacks.onSelect).not.toHaveBeenCalled();
+    expect(interactionStore.getState().drag).toBeNull();
+  });
+
+  test("绘制守卫：interactionStore.draw 非空时 beginDrag 返回 false 且不吞事件（OrbitControls 照常），点空被忽略", () => {
+    const { tool, controlsRef, callbacks, downEvent } = setup();
+    interactionStore.setState({ draw: { spec: { areaKind: "area" }, points: [], cursor: null, closable: false } });
+    expect(shouldIgnorePointerMissed()).toBe(true);
+    const event = downEvent([specimen0.x, terrace.elevation, specimen0.z]);
+    expect(tool.beginDrag(event, { kind: "plant", id: "hydrangea", index: 0, scope: "single" })).toBe(false);
+    expect(tool.beginDrag(downEvent([vertex2[0], pathY, vertex2[1]]), vertexTarget)).toBe(false);
+    expect(event.stopPropagation).not.toHaveBeenCalled();
+    expect(controlsRef.current.enabled).toBe(true);
+    expect(callbacks.onSelect).not.toHaveBeenCalled();
+    expect(callbacks.onDragStart).not.toHaveBeenCalled();
+    expect(interactionStore.getState().drag).toBeNull();
+    interactionStore.setState({ draw: null });
+    expect(shouldIgnorePointerMissed()).toBe(false);
   });
 });

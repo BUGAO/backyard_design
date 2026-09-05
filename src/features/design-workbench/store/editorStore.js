@@ -4,24 +4,31 @@ import { createDefaultState } from "../fixtures.js";
 import { findTemplateItem } from "../geometry.js";
 import { structureKindLabel, surfaceKindLabel } from "../labels.js";
 import {
+  POLYGON_ID_PREFIX,
   addBedCommand,
   addCustomPlantCommand,
   addExclusionCommand,
   addPlantCommand,
+  addPolygonAreaCommand,
   addStructureCommand,
   addSurfaceCommand,
   addTerraceCommand,
+  convertAreaToPolygonCommand,
   editTemplateCommand,
+  insertVertexCommand,
   movePlantCommand,
   moveTemplateItemCommand,
+  moveVertexCommand,
   reconcileSelection,
   removePlantCommand,
   removeSpecimenCommand,
   removeTemplateItemCommand,
+  removeVertexCommand,
   renameAreaCommand,
   resetTerrainCommand,
   selectionPosition,
   templateItemName,
+  updateAreaPointsCommand,
   updatePlantCommand,
   updateTemplateItemCommand,
   updateZoneCommand
@@ -44,7 +51,8 @@ import { selectBuiltinTemplate, selectPlantsById, selectSavedTemplate, selectTem
 // 状态：
 //   doc        { state, templateDraft, layoutDirty } —— 唯一入历史的部分
 //   history    见 history.js
-//   selection  null | { kind: "plant"|"structure"|"terrace"|"area"|"exclusion"|"surface", id, index? }
+//   selection  null | { kind: "plant"|"structure"|"terrace"|"area"|"exclusion"|"surface", id, index?, vertexIndex? }
+//              （vertexIndex：选中了多边形区域的某个顶点；Delete 删该点、方向键微调该点）
 //   editTarget "plants" | "build"
 //   catalog    { templates, plants }（服务端目录，不入历史）
 //   placement  null | { kind, payload }（幽灵放置槽位，交互层/拖入源用，不入历史）
@@ -307,14 +315,55 @@ export function createEditorStore({ catalog = {}, limit = 100, now = Date.now, s
         return changed;
       },
 
+      // —— 多边形（绘制工具 / 顶点编辑） ——
+      // spec = { areaKind: "area" | "exclusion" | "surface", surface? }，absPoints 是绝对顶点；成功后选中新区域。
+      addPolygonArea(spec, absPoints) {
+        const areaKind = spec?.areaKind;
+        const prefix = POLYGON_ID_PREFIX[areaKind];
+        if (!prefix) return false;
+        const id = `${prefix}-${Date.now()}`;
+        const label = areaKind === "area" ? "添加多边形种植床" : areaKind === "exclusion" ? "添加多边形禁植区" : `添加${surfaceKindLabel(spec.surface)}`;
+        const changed = commit(label, (doc, ctx) => addPolygonAreaCommand(doc, ctx, id, spec, absPoints));
+        if (changed) set({ selection: { kind: areaKind, id } });
+        return changed;
+      },
+      updateAreaPoints(areaKind, id, absPoints, opts) {
+        return commit(`修改${itemName(areaKind, id)}轮廓`, (doc, ctx) => updateAreaPointsCommand(doc, ctx, areaKind, id, absPoints), {
+          coalesceKey: coalesceKeyFor(opts, null)
+        });
+      },
+      moveVertex(areaKind, id, index, x, z, opts) {
+        return commit(`移动${itemName(areaKind, id)}顶点`, (doc, ctx) => moveVertexCommand(doc, ctx, areaKind, id, index, x, z), {
+          coalesceKey: coalesceKeyFor(opts, null)
+        });
+      },
+      // 新顶点成为第 index 个并被选中（拖拽工具的插入手柄：批次已开，插入 + 拖动合成一条历史）。
+      insertVertex(areaKind, id, index, at) {
+        const changed = commit(`插入${itemName(areaKind, id)}顶点`, (doc, ctx) => insertVertexCommand(doc, ctx, areaKind, id, index, at));
+        if (changed) set({ selection: { kind: areaKind, id, vertexIndex: index } });
+        return changed;
+      },
+      // 三角形不能再删（命令返回原 doc → false）；删后选中退回整个区域。
+      removeVertex(areaKind, id, index) {
+        const changed = commit(`删除${itemName(areaKind, id)}顶点`, (doc, ctx) => removeVertexCommand(doc, ctx, areaKind, id, index));
+        if (changed) {
+          set((s) => (s.selection?.kind === areaKind && s.selection.id === id ? { selection: { kind: areaKind, id } } : {}));
+        }
+        return changed;
+      },
+      convertAreaToPolygon(areaKind, id) {
+        return commit(`${itemName(areaKind, id)}转为多边形`, (doc, ctx) => convertAreaToPolygonCommand(doc, ctx, areaKind, id));
+      },
+
       // —— 面向选择集的复合命令（键盘用） ——
-      // 单株 → 删该株；整组 → 删组；模板项 → 删项（含床位的 zone 级联）。
+      // 单株 → 删该株；整组 → 删组；多边形顶点 → 删该点（三角形拒绝）；模板项 → 删项（含床位的 zone 级联）。
       deleteSelection() {
-        const { selection, removeSpecimen, removePlant, removeTemplateItem } = get();
+        const { selection, removeSpecimen, removePlant, removeTemplateItem, removeVertex } = get();
         if (!selection) return false;
         if (selection.kind === "plant") {
           return Number.isInteger(selection.index) ? removeSpecimen(selection.id, selection.index) : removePlant(selection.id);
         }
+        if (Number.isInteger(selection.vertexIndex)) return removeVertex(selection.kind, selection.id, selection.vertexIndex);
         return removeTemplateItem(selection.kind, selection.id);
       },
       // ↑ = 北 = z−，→ = 东 = x+；默认按选择集合并（一段连按一条历史）。
@@ -324,7 +373,8 @@ export function createEditorStore({ catalog = {}, limit = 100, now = Date.now, s
         if (!selection) return false;
         const position = selectionPosition(selection, s.doc, context());
         if (!position) return false;
-        const coalesceKey = coalesceKeyFor(opts, `nudge:${selection.kind}:${selection.id}:${selection.index ?? ""}`);
+        const vertex = Number.isInteger(selection.vertexIndex) ? `v${selection.vertexIndex}` : "";
+        const coalesceKey = coalesceKeyFor(opts, `nudge:${selection.kind}:${selection.id}:${selection.index ?? vertex}`);
         const x = round2(position.x + dx);
         const z = round2(position.z + dz);
         if (selection.kind === "plant") {
@@ -332,6 +382,7 @@ export function createEditorStore({ catalog = {}, limit = 100, now = Date.now, s
             ? s.movePlant(selection.id, x, z, { specimenIndex: selection.index, coalesceKey })
             : s.movePlant(selection.id, x, z, { moveSpecimens: true, coalesceKey });
         }
+        if (vertex) return s.moveVertex(selection.kind, selection.id, selection.vertexIndex, x, z, { coalesceKey });
         return s.moveTemplateItem(selection.kind, selection.id, x, z, { coalesceKey });
       },
       // 仅结构且非台阶；每次按键独立成条。

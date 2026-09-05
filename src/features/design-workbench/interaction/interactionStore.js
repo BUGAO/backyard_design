@@ -26,9 +26,15 @@ import { createStore } from "zustand/vanilla";
 //   snap: { enabled } | undefined      // 吸附偏好（F3）：首次写入前为 undefined，读取走 selectSnap
 //                                      // （缺省从 localStorage "garden.snap" 读，默认开）
 //   guides: [] | undefined             // 吸附引导线（F3）：{ axis: "x" | "z", value, from, to, id, edge }，只在拖拽中非空
+//   draw: null | undefined | {         // 多边形绘制会话（C，usePolygonDraw 写入；DrawPreview / SceneToolbar 订阅）
+//     spec: { areaKind: "area" | "exclusion" | "surface", surface? },
+//     points: [[x, z], …],             // 已落顶点（绝对坐标，已吸 0.1m 网格）
+//     cursor: { x, z } | null,         // 指针处的地面点（橡皮筋终点）
+//     closable: boolean                // 指针已靠近首顶点：再点一下即闭合
+//   }
 //
-// snap / guides 初始为 undefined 而不是默认值：初始形状测试断言 toEqual({ drag, hover, ghost, planStyle })（toEqual 忽略
-// 值为 undefined 的键）。所有读取都经 selectSnap / selectGuides 拿到默认值，写入走 setSnapEnabled / setGuides；
+// snap / guides / draw 初始为 undefined 而不是默认值：初始形状测试断言 toEqual({ drag, hover, ghost, planStyle })（toEqual 忽略
+// 值为 undefined 的键）。所有读取都经 selectSnap / selectGuides / selectDraw 拿到默认值，写入走 setSnapEnabled / setGuides / setDraw；
 // 拖拽中第一次 setGuides 之后 getState().guides 就总是数组（Playwright 读 guides.length）。
 
 export const PLAN_STYLES = ["overlay", "symbols"];
@@ -36,7 +42,7 @@ export const SNAP_STORAGE_KEY = "garden.snap";
 const DEFAULT_SNAP = Object.freeze({ enabled: true });
 const EMPTY_GUIDES = Object.freeze([]);
 
-const initialState = { drag: null, hover: null, ghost: null, planStyle: "overlay", snap: undefined, guides: undefined };
+const initialState = { drag: null, hover: null, ghost: null, planStyle: "overlay", snap: undefined, guides: undefined, draw: undefined };
 
 export const interactionStore = createStore(() => ({ ...initialState }));
 
@@ -85,6 +91,16 @@ export function isDragging() {
   return interactionStore.getState().drag !== null;
 }
 
+// 多边形绘制会话是否进行中（快捷键守卫 / 拖拽工具的绘制守卫同步读取）。
+export function isDrawing() {
+  return Boolean(interactionStore.getState().draw);
+}
+
+// 绘制会话写入口（usePolygonDraw）：null 结束会话。
+export function setDraw(draw) {
+  interactionStore.setState({ draw: draw || null });
+}
+
 // 平面画法开关：非法值忽略，同值不通知订阅者。
 export function setPlanStyle(style) {
   if (!PLAN_STYLES.includes(style)) return;
@@ -100,6 +116,7 @@ export const selectDrag = (state) => state.drag;
 export const selectHover = (state) => state.hover;
 export const selectGhost = (state) => state.ghost;
 export const selectPlanStyle = (state) => state.planStyle;
+export const selectDraw = (state) => state.draw ?? null;
 export const selectSnap = (state) => {
   if (state.snap) return state.snap;
   if (!cachedSnapPrefs) cachedSnapPrefs = readSnapPrefs();

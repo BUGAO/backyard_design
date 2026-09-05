@@ -134,9 +134,21 @@ describe("useEditorShortcuts 守卫", () => {
     draggingHook.unmount();
 
     const disabled = createHandlers({ enabled: false });
-    renderHook(() => useEditorShortcuts(disabled));
+    const disabledHook = renderHook(() => useEditorShortcuts(disabled));
     press("Delete");
     expect(disabled.deleteSelection).not.toHaveBeenCalled();
+    disabledHook.unmount();
+
+    // 多边形绘制中：Enter / Esc / ⌫ 归绘制工具，⌘Z 等也不处理
+    const drawing = createHandlers({ isDrawing: () => true });
+    renderHook(() => useEditorShortcuts(drawing));
+    const backspace = press("Backspace");
+    expect(drawing.deleteSelection).not.toHaveBeenCalled();
+    expect(backspace.defaultPrevented).toBe(false);
+    press("Escape");
+    expect(drawing.clearSelection).not.toHaveBeenCalled();
+    press("z", { metaKey: true });
+    expect(drawing.undo).not.toHaveBeenCalled();
   });
 
   test("焦点在输入控件时交给浏览器（Delete 只删字符，⌘Z 原生撤销）", () => {

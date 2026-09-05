@@ -20,6 +20,24 @@ describe("分层光标", () => {
     expect(document.body.style.cursor).toBe("");
   });
 
+  test("tool 层（多边形绘制的十字光标）压过 ghost / hover，被 drag 压过；未知层忽略", () => {
+    setCursor("hover", "grab");
+    setCursor("tool", "crosshair", "polygon-draw");
+    expect(currentCursor()).toBe("crosshair");
+    setCursor("ghost", "copy");
+    expect(currentCursor()).toBe("crosshair");
+    setCursor("drag", "grabbing");
+    expect(currentCursor()).toBe("grabbing");
+    clearCursor("drag");
+    expect(currentCursor()).toBe("crosshair");
+    clearCursor("tool", "someone-else");
+    expect(currentCursor()).toBe("crosshair");
+    clearCursor("tool", "polygon-draw");
+    expect(currentCursor()).toBe("copy");
+    setCursor("bogus", "wait");
+    expect(currentCursor()).toBe("copy");
+  });
+
   test("带 owner 的清除不会误清别人写入的值（迟到的 out 不覆盖新的 over）", () => {
     const a = {};
     const b = {};

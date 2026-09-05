@@ -3,12 +3,14 @@ import { useEffect } from "react";
 import { groundHitFromClient, rayFromClient } from "./cameraRay.js";
 import { interactionStore } from "./interactionStore.js";
 
-// 把拖拽工具与相机桥组合成场景 API，写入外部 sceneApiRef（Workbench 通过它调用 beginAttach），
-// dev 模式下同时挂到 window.__garden 供 Playwright 探测脚本读取 groundHitFromClient。
-export function useSceneApi({ sceneApiRef, dragTool, bridgeRef, templateRef }) {
+// 把拖拽工具、多边形绘制工具与相机桥组合成场景 API，写入外部 sceneApiRef（Workbench 通过它调用
+// beginAttach / beginDraw），dev 模式下同时挂到 window.__garden 供 Playwright 探测脚本读取 groundHitFromClient。
+// drawTool（可选）：{ beginDraw, addVertex, undoVertex, finishDraw, cancelDraw, isDrawing }（usePolygonDraw）。
+export function useSceneApi({ sceneApiRef, dragTool, drawTool, bridgeRef, templateRef }) {
   useEffect(() => {
     const api = {
       ...dragTool,
+      ...(drawTool || {}),
       bridgeRef,
       interactionStore,
       groundHitFromClient: (clientX, clientY, options) =>
@@ -23,5 +25,5 @@ export function useSceneApi({ sceneApiRef, dragTool, bridgeRef, templateRef }) {
       if (sceneApiRef && sceneApiRef.current === api) sceneApiRef.current = null;
       if (debug && window.__garden === api) delete window.__garden;
     };
-  }, [sceneApiRef, dragTool, bridgeRef, templateRef]);
+  }, [sceneApiRef, dragTool, drawTool, bridgeRef, templateRef]);
 }

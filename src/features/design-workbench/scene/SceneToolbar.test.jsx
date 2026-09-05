@@ -4,7 +4,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, test, vi } from "vite
 
 import { SNAP_STORAGE_KEY, interactionStore, resetInteraction, selectPlanStyle, selectSnapEnabled } from "../interaction/interactionStore.js";
 import { installStorage, memoryStorage } from "../interaction/storage.testkit.js";
-import { ATTACH_HINT, SNAP_TITLE, SceneToolbar, VIEW_HINTS } from "./SceneToolbar.jsx";
+import { ATTACH_HINT, DRAW_HINT, SNAP_TITLE, SceneToolbar, VIEW_HINTS } from "./SceneToolbar.jsx";
 
 // 这里的 jsdom（opaque origin）没有可用的 localStorage：吸附偏好的持久化用装到窗口上的内存实现验证。
 const storage = memoryStorage();
@@ -70,6 +70,28 @@ describe("SceneToolbar", () => {
     act(() => interactionStore.setState({ drag: null }));
     expect(hint()).toBe(VIEW_HINTS.orbit);
     expect(screen.getByRole("button", { name: "重置视角" })).toHaveAttribute("title", expect.stringContaining("重置视角"));
+  });
+
+  test("多边形绘制中（interactionStore.draw 非空）：提示行换成绘制说明并高亮；attach 提示优先；结束后恢复视角提示", () => {
+    render(<SceneToolbar view="top" onView={vi.fn()} onFit={vi.fn()} onReset={vi.fn()} />);
+    const hint = () => document.querySelector(".scene-view-hint");
+    expect(hint()).toHaveTextContent(VIEW_HINTS.top);
+    act(() => interactionStore.setState({ draw: { spec: { areaKind: "surface", surface: "path" }, points: [], cursor: null, closable: false } }));
+    expect(hint()).toHaveTextContent(DRAW_HINT);
+    expect(hint()).toHaveClass("is-drawing");
+    expect(DRAW_HINT).toMatch(/Enter 闭合/);
+    expect(DRAW_HINT).toMatch(/Backspace/);
+    expect(DRAW_HINT).toMatch(/Esc 取消/);
+    // 视角按钮仍在（绘制中可以切视角）
+    expect(screen.getByLabelText("3D 视角控制").querySelectorAll("button")).toHaveLength(5);
+
+    const drag = { target: { kind: "plant", id: "rose", index: null, scope: "cluster" }, mode: "attach", offset: { dx: 0, dz: 0 }, grabHeight: 0, last: null, pointerId: null };
+    act(() => interactionStore.setState({ drag }));
+    expect(hint()).toHaveTextContent(ATTACH_HINT);
+    expect(hint()).not.toHaveClass("is-drawing");
+    act(() => interactionStore.setState({ drag: null, draw: null }));
+    expect(hint()).toHaveTextContent(VIEW_HINTS.top);
+    expect(hint()).not.toHaveClass("is-drawing");
   });
 
   test("「吸附」开关：默认按下，点击切换 aria-pressed 与 interactionStore.snap 并持久化，不进入「3D 视角控制」组，title 提示 Alt", async () => {

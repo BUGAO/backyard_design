@@ -1,5 +1,5 @@
 // 与后端 catalog.DefaultGardenTemplate 对应的内置模板夹具（人工同步），
-// 含数据化的台地与硬景观结构。
+// 含数据化的台地与硬景观结构，以及表面列表（surfaces）。
 export function createBuiltinTemplate() {
   return {
     id: "south-backyard-v1",
@@ -17,8 +17,20 @@ export function createBuiltinTemplate() {
       { id: "retaining-wall-bed", zoneId: "retaining-wall-edge", name: "挡土墙沿种植带", shape: "rectangle", x: 0, z: 1.15, width: 11.6, depth: 1.1 }
     ],
     exclusionAreas: [
-      { id: "stair-path", name: "中央台阶与平台", shape: "rectangle", x: 0, z: 0.65, width: 1.9, depth: 2.3 },
       { id: "plum-root-zone", name: "李子树根系保护区", shape: "circle", x: 0, z: -2, radius: 0.72 }
+    ],
+    // 中央台阶与平台是小径表面（六边形，旧 1.9×2.3 矩形的子集：南端两角切 0.2m 斜角），
+    // points 相对锚点 (x, z)；数字与 catalog.DefaultGardenTemplate 逐字一致。
+    surfaces: [
+      {
+        id: "stair-path",
+        name: "中央台阶与平台",
+        shape: "polygon",
+        surface: "path",
+        x: 0,
+        z: 0.65,
+        points: [[-0.95, -1.15], [0.95, -1.15], [0.95, 0.85], [0.75, 1.15], [-0.75, 1.15], [-0.95, 0.85]]
+      }
     ],
     terraces: [
       { id: "upper-terrace", name: "上层种植台地", x: 0, z: -2.08, width: 12.8, depth: 4.45, elevation: 0.82 }

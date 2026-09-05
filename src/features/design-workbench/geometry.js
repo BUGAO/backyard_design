@@ -489,7 +489,7 @@ export function normalizePlantSpecimens(template, selection, count = selection.c
   const existing = Array.isArray(selection.specimens) ? selection.specimens : [];
   return generated.map((position, index) => {
     const specimen = existing[index];
-    const fallbackId = `${selection.plantId}-${index + 1}`;
+    const fallbackId = `${selection.id || selection.plantId}-${index + 1}`;
     if (!specimen || !Number.isFinite(specimen.x) || !Number.isFinite(specimen.z)) {
       return { id: specimen?.id || fallbackId, x: position.x, z: position.z };
     }
@@ -502,9 +502,12 @@ export function resolveSpecimenPositions(template, selection, spacingM = 0.5) {
   return normalizePlantSpecimens(template, selection, selection.count, spacingM);
 }
 
-// Ensure every plant selection carries coordinates and specimens, and that
-// custom plants defined by the design are placeable (legacy designs stored
-// custom plants without a matching selection).
+// Ensure every plant selection carries a group id, coordinates and specimens,
+// and that custom plants defined by the design are placeable (legacy designs
+// stored custom plants without a matching selection). Group id migration:
+// designs saved before "several groups per species" carry no `id`, so the
+// first (only) group of a species keeps `id = plantId` — every existing
+// selector, scene-signature prefix and specimen id stays the same.
 export function withNormalizedState(template, state) {
   const selectionIds = new Set((state.plants || []).map((plant) => plant.plantId));
   const migratedSelections = (state.customPlants || [])
@@ -523,7 +526,7 @@ export function withNormalizedState(template, state) {
     ...state,
     plants: [...(state.plants || []), ...migratedSelections].map((plant) => {
       const [x, z] = plantCenter(plant);
-      const seeded = { ...plant, x, z };
+      const seeded = { ...plant, id: plant.id || plant.plantId, x, z };
       return { ...seeded, specimens: normalizePlantSpecimens(template, seeded, plant.count) };
     }),
     customPlants: state.customPlants || []

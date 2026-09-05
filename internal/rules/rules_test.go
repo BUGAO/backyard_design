@@ -337,3 +337,31 @@ func hasCode(messages []domain.RuleMessage, code string) bool {
 	_, ok := findCode(messages, code)
 	return ok
 }
+
+func TestEvaluateCoversEverySpecimenAcrossGroupsOfOneSpecies(t *testing.T) {
+	plants := catalog.DefaultPlants()
+	template := catalog.DefaultGardenTemplate()
+	state := domain.DefaultDesignState()
+	// Two groups of the same species: the first carries explicit specimens, the
+	// second is a legacy centre-only group whose fallback specimen id is keyed
+	// by the group id, so the two groups never share a specimen id.
+	state.Plants = []domain.PlantSelection{
+		{ID: "rose", PlantID: "rose", ZoneID: "sunny-side-beds", X: 0, Z: 0.8, Count: 1, Color: "#d96f85", Enabled: true, Specimens: []domain.PlantSpecimen{{ID: "rose-1", X: 0, Z: 0.8}}},
+		{ID: "rose-k2", PlantID: "rose", ZoneID: "sunny-side-beds", X: 0.3, Z: 0.8, Count: 1, Color: "#d96f85", Enabled: true},
+	}
+
+	result := rules.Evaluate(state, plants, template)
+
+	specimenIDs := map[string]bool{}
+	for _, warning := range result.HardWarnings {
+		if warning.Code != "path_clearance" {
+			continue
+		}
+		for _, id := range warning.RelatedSpecimenIDs {
+			specimenIDs[id] = true
+		}
+	}
+	if !specimenIDs["rose-1"] || !specimenIDs["rose-k2-cluster"] {
+		t.Fatalf("expected path clearance warnings for the specimens of both rose groups, got %#v", result.HardWarnings)
+	}
+}

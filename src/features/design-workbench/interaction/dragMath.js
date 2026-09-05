@@ -11,6 +11,7 @@ import {
   structureBaseY,
   surfaceYAt
 } from "../geometry.js";
+import { findPlantGroup } from "../plantGroups.js";
 
 // 拖拽数学（纯函数）：拖拽目标中心、抓取偏移、取整。
 //
@@ -22,10 +23,11 @@ import {
 export function dragTargetCenter(state, template, target, plantsById = {}) {
   if (!target) return null;
   if (target.kind === "plant") {
-    const plant = (state?.plants || []).find((candidate) => candidate.plantId === target.id);
+    // target.id 是组 id（迁移后的首组 = plantId）；档案按物种 id 取
+    const plant = findPlantGroup(state, target.id);
     if (!plant) return null;
     if (target.scope !== "cluster" && Number.isInteger(target.index)) {
-      const specimen = resolveSpecimenPositions(template, plant, plantsById[target.id]?.spacingM)[target.index];
+      const specimen = resolveSpecimenPositions(template, plant, plantsById[plant.plantId]?.spacingM)[target.index];
       if (specimen) return { x: specimen.x, z: specimen.z };
     }
     const [x, z] = plantCenter(plant);

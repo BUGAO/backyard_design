@@ -328,20 +328,57 @@ describe("useDesignEditor：placeFromPalette（从库拖入）", () => {
     expect(selectTemplate(result.current.store.getState()).surfaces).toBe(surfacesBefore);
   });
 
-  test("已在设计中的植物、未知植物 / 结构种类 / payload 被拒绝，文档不变", async () => {
+  test("同物种再拖入生成第二组：id 带时间戳、单株 id 以组 id 为前缀、选中新组、状态栏「灌木月季 #2」", async () => {
+    const { result } = await setup();
+    const first = result.current.state.plants.find((plant) => plant.plantId === "rose");
+    expect(first.id).toBe("rose");
+
+    let changed;
+    act(() => {
+      changed = result.current.placeFromPalette({ kind: "plant", plantId: "rose" }, 1, 1);
+    });
+    expect(changed).toBe(true);
+    const groups = result.current.state.plants.filter((plant) => plant.plantId === "rose");
+    expect(groups).toHaveLength(2);
+    const second = groups[1];
+    expect(second.id).toMatch(/^rose-[0-9a-z]+$/);
+    expect(second.id).not.toBe("rose");
+    expect([second.x, second.z]).toEqual([1, 1]);
+    expect(second.specimens.map((specimen) => specimen.id)).toEqual([`${second.id}-1`, `${second.id}-2`, `${second.id}-3`]);
+    // 第一组原封不动
+    expect(result.current.state.plants.find((plant) => plant.id === "rose")).toBe(first);
+    expect(result.current.selection).toEqual({ kind: "plant", id: second.id, index: null });
+    expect(result.current.status).toBe("已把灌木月季 #2放到画布上");
+    expect(result.current.undoLabel).toBe("添加灌木月季");
+
+    // 规则条目按单株 id 找到第二组；只有物种 id 时退回第一组
+    act(() => {
+      result.current.selectRule({ relatedPlantIds: ["rose"], relatedSpecimenIds: [`${second.id}-2`] });
+    });
+    expect(result.current.selection).toEqual({ kind: "plant", id: second.id, index: null });
+    act(() => {
+      result.current.selectRule({ relatedPlantIds: ["rose"] });
+    });
+    expect(result.current.selection).toEqual({ kind: "plant", id: "rose", index: null });
+
+    act(() => {
+      result.current.undo();
+    });
+    expect(result.current.state.plants.filter((plant) => plant.plantId === "rose")).toHaveLength(1);
+  });
+
+  test("未知植物 / 结构种类 / payload 被拒绝，文档不变", async () => {
     const { result } = await setup();
     const before = result.current.state;
     let outcomes;
     act(() => {
       outcomes = [
-        result.current.placeFromPalette({ kind: "plant", plantId: "rose" }, 1, 1),
         result.current.placeFromPalette({ kind: "plant", plantId: "nope" }, 1, 1),
         result.current.placeFromPalette({ kind: "structure", structureKind: "pool" }, 1, 1),
         result.current.placeFromPalette(null, 1, 1)
       ];
     });
-    expect(outcomes).toEqual([false, false, false, false]);
-    expect(result.current.status).toBe("灌木月季已在设计中");
+    expect(outcomes).toEqual([false, false, false]);
     expect(result.current.state).toBe(before);
     expect(result.current.canUndo).toBe(false);
   });

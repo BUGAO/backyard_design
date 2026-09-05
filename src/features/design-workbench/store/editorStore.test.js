@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, test, vi } from "vitest";
 
 import { createBuiltinTemplate, createDefaultState } from "../fixtures.js";
-import { templateBounds, withNormalizedState } from "../geometry.js";
+import { resolveSpecimenPositions, templateBounds, withNormalizedState } from "../geometry.js";
 import { createEditorStore } from "./editorStore.js";
 import { selectCanRedo, selectCanUndo, selectPlantsById, selectTemplate, selectUndoLabel } from "./selectors.js";
 
@@ -423,5 +423,103 @@ describe("editorStore", () => {
     store.getState().startPlacement({ kind: "plant", payload: { id: "rose" } });
     expect(store.getState().cancelPlacement()).toBe(true);
     expect(store.getState().placement).toBeNull();
+  });
+});
+
+describe("同物种多组（F6）", () => {
+  const roseProfile = () => PLANTS[1];
+  const roses = (store) => store.getState().doc.state.plants.filter((plant) => plant.plantId === "rose");
+
+  test("迁移：没有 id 的组 id = plantId；已有 id 的组保留；单株兜底 id 以组 id 为前缀", () => {
+    const template = createBuiltinTemplate();
+    const migrated = withNormalizedState(template, createDefaultState());
+    expect(migrated.plants.every((plant) => plant.id === plant.plantId)).toBe(true);
+
+    const raw = {
+      ...createDefaultState(),
+      customPlants: [],
+      plants: [
+        { plantId: "rose", x: -4, z: -0.7, count: 2, color: "#d96f85", enabled: true, specimens: [] },
+        { id: "rose-k2", plantId: "rose", x: 3, z: -0.7, count: 2, color: "#d96f85", enabled: true, specimens: [] }
+      ]
+    };
+    const state = withNormalizedState(template, raw);
+    expect(state.plants.map((plant) => plant.id)).toEqual(["rose", "rose-k2"]);
+    expect(state.plants[0].specimens.map((specimen) => specimen.id)).toEqual(["rose-1", "rose-2"]);
+    expect(state.plants[1].specimens.map((specimen) => specimen.id)).toEqual(["rose-k2-1", "rose-k2-2"]);
+    expect(resolveSpecimenPositions(template, { id: "rose-k2", plantId: "rose", x: 0, z: 0, count: 1 }).map((specimen) => specimen.id)).toEqual(["rose-k2-1"]);
+  });
+
+  test("addPlant 同物种：第二组 id 带时间戳并被选中；历史标签与显示名带「 #2」；改 / 移第二组不碰第一组", () => {
+    const { store } = setup();
+    const { addPlant, updatePlant, movePlant, removePlant, undo } = store.getState();
+    const first = rose(store);
+    addPlant(roseProfile());
+    expect(roses(store)).toHaveLength(2);
+    const second = roses(store)[1];
+    expect(second.id).toMatch(/^rose-[0-9a-z]+$/);
+    expect(second.specimens.map((specimen) => specimen.id)).toEqual([`${second.id}-1`, `${second.id}-2`, `${second.id}-3`]);
+    expect(store.getState().selection).toEqual({ kind: "plant", id: second.id, index: null });
+    expect(selectUndoLabel(store.getState())).toBe("添加灌木月季");
+
+    updatePlant(second.id, { count: 5 });
+    expect(selectUndoLabel(store.getState())).toBe("修改灌木月季 #2数量");
+    expect(roses(store)[1].count).toBe(5);
+    expect(roses(store)[0]).toBe(first);
+
+    movePlant(second.id, 1, 1, { moveSpecimens: true });
+    expect(selectUndoLabel(store.getState())).toBe("移动灌木月季 #2");
+    expect(roses(store)[0]).toBe(first);
+
+    removePlant(second.id);
+    expect(selectUndoLabel(store.getState())).toBe("移除灌木月季 #2");
+    expect(roses(store)).toHaveLength(1);
+    expect(rose(store)).toBe(first);
+    expect(store.getState().selection).toBeNull();
+
+    // 删掉第一组后剩余的组顺延为首组（名字不带后缀）
+    undo();
+    removePlant("rose");
+    expect(roses(store)).toHaveLength(1);
+    updatePlant(roses(store)[0].id, { count: 2 });
+    expect(selectUndoLabel(store.getState())).toBe("修改灌木月季数量");
+  });
+
+  test("removePlant 自定义植物的第二组：customPlants 保留；删最后一组才删档案", () => {
+    const { store } = setup();
+    const { addCustomPlant, removePlant } = store.getState();
+    const custom = store.getState().doc.state.customPlants[0];
+    expect(custom.id).toBe("custom-maple");
+    addCustomPlant({ ...custom, count: 2 });
+    const groups = store.getState().doc.state.plants.filter((plant) => plant.plantId === "custom-maple");
+    expect(groups).toHaveLength(2);
+    expect(groups[1].id).toMatch(/^custom-maple-[0-9a-z]+$/);
+    // 档案不重复登记
+    expect(store.getState().doc.state.customPlants.filter((entry) => entry.id === "custom-maple")).toHaveLength(1);
+
+    removePlant(groups[1].id);
+    expect(store.getState().doc.state.plants.filter((plant) => plant.plantId === "custom-maple")).toHaveLength(1);
+    expect(store.getState().doc.state.customPlants).toHaveLength(1);
+    expect(selectPlantsById(store.getState())["custom-maple"].commonName).toBe("鸡爪槭");
+
+    removePlant("custom-maple");
+    expect(store.getState().doc.state.customPlants).toHaveLength(0);
+    expect(selectPlantsById(store.getState())["custom-maple"]).toBeUndefined();
+  });
+
+  test("selection 按组 id 校正：删第二组后选中清空、第一组的选中不受影响；deleteSelection 单株按组 id 删", () => {
+    const { store } = setup();
+    const { addPlant, select, deleteSelection, removePlant } = store.getState();
+    addPlant(roseProfile());
+    const second = roses(store)[1];
+    select({ kind: "plant", id: second.id, index: 1 });
+    expect(deleteSelection()).toBe(true);
+    expect(roses(store)[1].count).toBe(2);
+    expect(roses(store)[0].count).toBe(4);
+    expect(selectUndoLabel(store.getState())).toBe("移除灌木月季 #2第2株");
+
+    select({ kind: "plant", id: "rose", index: null });
+    removePlant(second.id);
+    expect(store.getState().selection).toEqual({ kind: "plant", id: "rose", index: null });
   });
 });

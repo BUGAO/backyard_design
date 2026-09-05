@@ -24,6 +24,7 @@ import {
   snapPoint
 } from "../geometry.js";
 import { structureKindLabel, surfaceKindLabel } from "../labels.js";
+import { findPlantGroup, nextPlantGroupId, plantGroupId } from "../plantGroups.js";
 
 // 文档变更命令：每个命令签名 (doc, ctx, ...args) => doc'，纯函数、不改入参。
 //   doc = { state, templateDraft, layoutDirty }
@@ -114,16 +115,17 @@ function sameSpecimens(a, b) {
 }
 
 // —— 植物 ——
+// 植物命令的第一个 id 参数都是「组 id」（PlantSelection.id，迁移后首组 = plantId）；物种档案经 plant.plantId 取。
 
-export function updatePlantCommand(doc, { template, plantsById }, plantId, patch) {
+export function updatePlantCommand(doc, { template, plantsById }, groupId, patch) {
   const current = doc.state;
   return withState(doc, {
     ...current,
     plants: current.plants.map((plant) => {
-      if (plant.plantId !== plantId) return plant;
+      if (plantGroupId(plant) !== groupId) return plant;
       const next = { ...plant, ...patch };
       if (Object.hasOwn(patch, "count")) {
-        return { ...next, specimens: normalizePlantSpecimens(template, next, next.count, plantsById[plantId]?.spacingM) };
+        return { ...next, specimens: normalizePlantSpecimens(template, next, next.count, plantsById[plant.plantId]?.spacingM) };
       }
       return next;
     })
@@ -131,16 +133,16 @@ export function updatePlantCommand(doc, { template, plantsById }, plantId, patch
 }
 
 // 夹紧 / 取整后落在原坐标（贴着边界拖、原地按下松开）时返回原 doc：不入历史、不触发评估。
-export function movePlantCommand(doc, { template, plantsById }, plantId, x, z, options = {}) {
+export function movePlantCommand(doc, { template, plantsById }, groupId, x, z, options = {}) {
   const current = doc.state;
-  const plant = current.plants.find((candidate) => candidate.plantId === plantId);
+  const plant = findPlantGroup(current, groupId);
   if (!plant) return doc;
   let moved;
   if (Number.isInteger(options.specimenIndex)) {
-    const specimens = resolveSpecimenPositions(template, plant, plantsById[plantId]?.spacingM);
+    const specimens = resolveSpecimenPositions(template, plant, plantsById[plant.plantId]?.spacingM);
     const clamped = clampPlantPosition(template, x, z);
     specimens[options.specimenIndex] = {
-      ...(specimens[options.specimenIndex] || { id: `${plant.plantId}-${options.specimenIndex + 1}` }),
+      ...(specimens[options.specimenIndex] || { id: `${plantGroupId(plant)}-${options.specimenIndex + 1}` }),
       x: clamped.x,
       z: clamped.z
     };
@@ -152,7 +154,7 @@ export function movePlantCommand(doc, { template, plantsById }, plantId, x, z, o
     const currentZ = Number.isFinite(plant.z) ? plant.z : next.z;
     const dx = next.x - currentX;
     const dz = next.z - currentZ;
-    const specimens = resolveSpecimenPositions(template, plant, plantsById[plantId]?.spacingM).map((specimen) => {
+    const specimens = resolveSpecimenPositions(template, plant, plantsById[plant.plantId]?.spacingM).map((specimen) => {
       const moved = clampPlantPosition(template, specimen.x + dx, specimen.z + dz);
       return { ...specimen, x: moved.x, z: moved.z };
     });
@@ -162,35 +164,42 @@ export function movePlantCommand(doc, { template, plantsById }, plantId, x, z, o
   return withState(doc, { ...current, plants: current.plants.map((candidate) => (candidate === plant ? moved : candidate)) });
 }
 
-export function removePlantCommand(doc, ctx, plantId) {
+// 移除一组；自定义植物的档案（customPlants）只在没有其他组再引用它时一起删。
+export function removePlantCommand(doc, ctx, groupId) {
   const current = doc.state;
-  if (!current.plants.some((plant) => plant.plantId === plantId)) return doc;
+  const plant = findPlantGroup(current, groupId);
+  if (!plant) return doc;
+  const plants = current.plants.filter((candidate) => candidate !== plant);
+  const stillReferenced = plants.some((candidate) => candidate.plantId === plant.plantId);
   return withState(doc, {
     ...current,
-    plants: current.plants.filter((plant) => plant.plantId !== plantId),
-    customPlants: (current.customPlants || []).filter((custom) => custom.id !== plantId)
+    plants,
+    customPlants: (current.customPlants || []).filter((custom) => custom.id !== plant.plantId || stillReferenced)
   });
 }
 
 // 删单株：保留其余单株的手工坐标与 id，count = 剩余株数；删到 0 株退化为整组移除。
-export function removeSpecimenCommand(doc, ctx, plantId, index) {
+export function removeSpecimenCommand(doc, ctx, groupId, index) {
   const current = doc.state;
-  const plant = current.plants.find((candidate) => candidate.plantId === plantId);
+  const plant = findPlantGroup(current, groupId);
   if (!plant || !Number.isInteger(index)) return doc;
-  const specimens = resolveSpecimenPositions(ctx.template, plant, ctx.plantsById[plantId]?.spacingM);
+  const specimens = resolveSpecimenPositions(ctx.template, plant, ctx.plantsById[plant.plantId]?.spacingM);
   if (index < 0 || index >= specimens.length) return doc;
   const remaining = specimens.filter((_, candidate) => candidate !== index);
-  if (remaining.length === 0) return removePlantCommand(doc, ctx, plantId);
+  if (remaining.length === 0) return removePlantCommand(doc, ctx, groupId);
   return withState(doc, {
     ...current,
     plants: current.plants.map((candidate) => candidate === plant ? { ...plant, count: remaining.length, specimens: remaining } : candidate)
   });
 }
 
-export function addPlantCommand(doc, { template }, profile, at) {
+// 组 id 在命令外生成（store 用 nextPlantGroupId；redo 恢复的是同一份快照，id 不变）；缺省时这里生成。
+// 同一物种可以反复添加：每次都是一个新组（不再拒绝「已在设计中」）。
+export function addPlantCommand(doc, { template }, profile, at, groupId = nextPlantGroupId(doc.state, profile.id)) {
   const current = doc.state;
   const drop = plantDropPoint(template, current, profile, at);
   const selectionSeed = {
+    id: groupId,
     plantId: profile.id,
     zoneId: "",
     x: drop.x,
@@ -205,10 +214,11 @@ export function addPlantCommand(doc, { template }, profile, at) {
   });
 }
 
-export function addCustomPlantCommand(doc, { template }, custom, at) {
+export function addCustomPlantCommand(doc, { template }, custom, at, groupId = nextPlantGroupId(doc.state, custom.id)) {
   const current = doc.state;
   const drop = plantDropPoint(template, current, custom, at);
   const selectionSeed = {
+    id: groupId,
     plantId: custom.id,
     zoneId: "",
     x: drop.x,
@@ -217,9 +227,11 @@ export function addCustomPlantCommand(doc, { template }, custom, at) {
     color: custom.color,
     enabled: true
   };
+  // 同一自定义植物再加一组时档案已在 customPlants 里，不重复登记
+  const customPlants = current.customPlants || [];
   return withState(doc, {
     ...current,
-    customPlants: [...(current.customPlants || []), custom],
+    customPlants: customPlants.some((entry) => entry.id === custom.id) ? customPlants : [...customPlants, custom],
     plants: [...current.plants, { ...selectionSeed, specimens: normalizePlantSpecimens(template, selectionSeed, custom.count, custom.spacingM) }]
   });
 }
@@ -491,7 +503,7 @@ export function resetTerrainCommand(doc, ctx) {
 export function reconcileSelection(selection, doc, savedTemplate) {
   if (!selection) return null;
   if (selection.kind === "plant") {
-    const plant = doc.state.plants.find((candidate) => candidate.plantId === selection.id);
+    const plant = findPlantGroup(doc.state, selection.id);
     if (!plant) return null;
     return Number.isInteger(selection.index) && selection.index >= plant.count ? { ...selection, index: null } : selection;
   }
@@ -507,7 +519,7 @@ export function reconcileSelection(selection, doc, savedTemplate) {
 export function selectionPosition(selection, doc, ctx) {
   if (!selection) return null;
   if (selection.kind === "plant") {
-    const plant = doc.state.plants.find((candidate) => candidate.plantId === selection.id);
+    const plant = findPlantGroup(doc.state, selection.id);
     if (!plant) return null;
     if (Number.isInteger(selection.index)) {
       const specimen = resolveSpecimenPositions(ctx.template, plant, ctx.plantsById[plant.plantId]?.spacingM)[selection.index];

@@ -3,6 +3,7 @@ import { createStore } from "zustand/vanilla";
 import { createDefaultState } from "../fixtures.js";
 import { findTemplateItem } from "../geometry.js";
 import { structureKindLabel, surfaceKindLabel } from "../labels.js";
+import { nextPlantGroupId, plantGroupNameById } from "../plantGroups.js";
 import {
   POLYGON_ID_PREFIX,
   addBedCommand,
@@ -114,8 +115,10 @@ export function createEditorStore({ catalog = {}, limit = 100, now = Date.now, s
       set({ history: historyEndBatch(s.history, s.doc, label) });
     }
 
-    function plantName(plantId) {
-      return selectPlantsById(get())[plantId]?.commonName || plantId;
+    // 组的显示名：首组「灌木月季」、同物种第二组起「灌木月季 #2」（plantGroups.plantGroupName）。
+    function plantName(groupId) {
+      const s = get();
+      return plantGroupNameById(s.doc.state, selectPlantsById(s), groupId);
     }
 
     // 区域重命名缺省以 "area" 调用：床位 / 禁植区 / 表面共用一个入口，依次兜底查找（给了 kind 则先按种类找）。
@@ -206,40 +209,43 @@ export function createEditorStore({ catalog = {}, limit = 100, now = Date.now, s
         if (sealed !== s.history) set({ history: sealed });
       },
 
-      // —— 植物 ——
-      updatePlant(plantId, patch, opts) {
+      // —— 植物 ——（第一个参数都是组 id：PlantSelection.id；迁移后的首组 id = plantId）
+      updatePlant(groupId, patch, opts) {
         const keys = Object.keys(patch);
         const field = keys.length === 1 ? PLANT_FIELD_LABELS[keys[0]] || "" : "";
         return commit(
-          `修改${plantName(plantId)}${field}`,
-          (doc, ctx) => updatePlantCommand(doc, ctx, plantId, patch),
-          { coalesceKey: coalesceKeyFor(opts, `plant:${plantId}:${keys.join(",")}`) }
+          `修改${plantName(groupId)}${field}`,
+          (doc, ctx) => updatePlantCommand(doc, ctx, groupId, patch),
+          { coalesceKey: coalesceKeyFor(opts, `plant:${groupId}:${keys.join(",")}`) }
         );
       },
-      movePlant(plantId, x, z, options = {}) {
+      movePlant(groupId, x, z, options = {}) {
         const label = Number.isInteger(options.specimenIndex)
-          ? `移动${plantName(plantId)}第${options.specimenIndex + 1}株`
-          : `移动${plantName(plantId)}`;
-        return commit(label, (doc, ctx) => movePlantCommand(doc, ctx, plantId, x, z, options), { coalesceKey: coalesceKeyFor(options, null) });
+          ? `移动${plantName(groupId)}第${options.specimenIndex + 1}株`
+          : `移动${plantName(groupId)}`;
+        return commit(label, (doc, ctx) => movePlantCommand(doc, ctx, groupId, x, z, options), { coalesceKey: coalesceKeyFor(options, null) });
       },
-      removePlant(plantId) {
-        const changed = commit(`移除${plantName(plantId)}`, (doc, ctx) => removePlantCommand(doc, ctx, plantId));
-        set((s) => ({ selection: s.selection?.kind === "plant" && s.selection.id === plantId ? null : s.selection }));
+      removePlant(groupId) {
+        const changed = commit(`移除${plantName(groupId)}`, (doc, ctx) => removePlantCommand(doc, ctx, groupId));
+        set((s) => ({ selection: s.selection?.kind === "plant" && s.selection.id === groupId ? null : s.selection }));
         return changed;
       },
-      removeSpecimen(plantId, index) {
-        const changed = commit(`移除${plantName(plantId)}第${index + 1}株`, (doc, ctx) => removeSpecimenCommand(doc, ctx, plantId, index));
+      removeSpecimen(groupId, index) {
+        const changed = commit(`移除${plantName(groupId)}第${index + 1}株`, (doc, ctx) => removeSpecimenCommand(doc, ctx, groupId, index));
         if (changed) set((s) => ({ selection: reconcile(s.selection, s.doc) }));
         return changed;
       },
+      // 同一物种可以反复添加：每次一个新组（id 在这里生成：首组 = plantId，之后带时间戳；redo 恢复同一 id），并选中新组。
       addPlant(profile, at) {
-        const changed = commit(`添加${profile.commonName || profile.id}`, (doc, ctx) => addPlantCommand(doc, ctx, profile, at));
-        set({ selection: { kind: "plant", id: profile.id, index: null } });
+        const groupId = nextPlantGroupId(get().doc.state, profile.id);
+        const changed = commit(`添加${profile.commonName || profile.id}`, (doc, ctx) => addPlantCommand(doc, ctx, profile, at, groupId));
+        set({ selection: { kind: "plant", id: groupId, index: null } });
         return changed;
       },
       addCustomPlant(custom, at) {
-        const changed = commit(`添加自定义植物${custom.name}`, (doc, ctx) => addCustomPlantCommand(doc, ctx, custom, at));
-        set({ selection: { kind: "plant", id: custom.id, index: null } });
+        const groupId = nextPlantGroupId(get().doc.state, custom.id);
+        const changed = commit(`添加自定义植物${custom.name}`, (doc, ctx) => addCustomPlantCommand(doc, ctx, custom, at, groupId));
+        set({ selection: { kind: "plant", id: groupId, index: null } });
         return changed;
       },
 

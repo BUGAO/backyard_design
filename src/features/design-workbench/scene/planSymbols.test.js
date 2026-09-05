@@ -120,6 +120,19 @@ describe("plantGroupLabels：每组一条「名称 ×数」", () => {
     expect(byId(labels, "custom-maple").text).toBe("custom-maple ×1");
   });
 
+  test("同物种第二组：标签 / 冠幅圆按组 id 归属，文案「绣球 #2 ×3」", () => {
+    const hydrangea = state.plants.find((group) => group.plantId === "hydrangea");
+    const second = { ...hydrangea, id: "hydrangea-k2", x: 3, z: 3, specimens: [{ id: "hydrangea-k2-1", x: 3, z: 3 }, { id: "hydrangea-k2-2", x: 4, z: 3 }, { id: "hydrangea-k2-3", x: 3.5, z: 3.8 }] };
+    const twoGroups = { ...state, plants: [...state.plants, second] };
+    const labels = plantGroupLabels(twoGroups, template, plantsById, { kind: "plant", id: "hydrangea-k2", index: null });
+    expect(byId(labels, "hydrangea").text).toBe("绣球 ×3");
+    expect(byId(labels, "hydrangea").selected).toBe(false);
+    expect(byId(labels, "hydrangea-k2")).toMatchObject({ kind: "plant", text: "绣球 #2 ×3", selected: true });
+    const crowns = crownSymbols(twoGroups, template, plantsById, { kind: "plant", id: "hydrangea-k2", index: 1 });
+    expect(crowns.filter((crown) => crown.groupId === "hydrangea-k2").map((crown) => crown.selected)).toEqual([null, "specimen", null]);
+    expect(crowns.filter((crown) => crown.groupId === "hydrangea").every((crown) => crown.selected === null)).toBe(true);
+  });
+
   test("禁用组不出标签；选中（整组或单株）都标 selected", () => {
     const disabled = { ...state, plants: state.plants.map((group) => (group.plantId === "hydrangea" ? { ...group, enabled: false } : group)) };
     expect(plantGroupLabels(disabled, template, plantsById).some((label) => label.id === "hydrangea")).toBe(false);

@@ -1,3 +1,4 @@
+import { groupsByPlantId } from "../plantGroups.js";
 import { canRedo, canUndo, redoLabel, undoLabel } from "./history.js";
 
 // 编辑器 store 的派生读取。全部是 (storeState) => value 的纯函数，可直接传给 useStore。
@@ -53,3 +54,6 @@ export const selectCanUndo = (s) => canUndo(s.history);
 export const selectCanRedo = (s) => canRedo(s.history);
 export const selectUndoLabel = (s) => undoLabel(s.history);
 export const selectRedoLabel = (s) => redoLabel(s.history);
+
+// { [plantId]: [group, …] }：同物种的全部组（按创建顺序）。非缓存：给一次性读取（清单 / 面板计数）用，别直接喂 useStore。
+export const selectGroupsByPlantId = (s) => groupsByPlantId(s.doc.state);

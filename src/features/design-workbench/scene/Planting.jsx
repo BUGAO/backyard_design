@@ -2,6 +2,7 @@ import { memo, useMemo } from "react";
 
 import { plantCenter, resolveSpecimenPositions, specimenFootprint, surfaceYAt } from "../geometry.js";
 import { SpecimenHitProxy } from "../interaction/HitProxy.jsx";
+import { plantGroupId } from "../plantGroups.js";
 import { ConflictMarker, isSelected } from "./markers.jsx";
 import { PlantBodies } from "./plants/PlantBodies.jsx";
 
@@ -20,13 +21,13 @@ export function Planting({ state, template, plantsById, interactive, selection, 
     <group>
       {state.plants.map((plantSelection) => (
         <PlantCluster
-          key={plantSelection.plantId}
+          key={plantGroupId(plantSelection)}
           selection={plantSelection}
           template={template}
           profile={plantsById[plantSelection.plantId]}
           interactive={interactive}
-          selected={isSelected(selection, "plant", plantSelection.plantId)}
-          selectedSpecimenIndex={isSelected(selection, "plant", plantSelection.plantId) ? selection.index : null}
+          selected={isSelected(selection, "plant", plantGroupId(plantSelection))}
+          selectedSpecimenIndex={isSelected(selection, "plant", plantGroupId(plantSelection)) ? selection.index : null}
           conflictSpecimenIds={conflictSpecimenIds}
           beginDrag={beginDrag}
           foliageVisible={foliageVisible}
@@ -55,15 +56,16 @@ const PlantCluster = memo(function PlantCluster({
   // 造型体的 specimens（含所站表面高度）：只在模板 / 株位（plantId、x、z、count、specimens）/ 间距变化时重算，
   // 换色 / 改 zoneId 不重算（resolveSpecimenPositions 只读这几个字段），PlantBodies 按引用记忆化部件实例
   const { plantId, x: centerXRaw, z: centerZRaw, count, specimens: rawSpecimens } = selection;
+  const groupId = plantGroupId(selection);
   const placed = useMemo(() => {
     if (!enabled) return [];
-    return resolveSpecimenPositions(template, { plantId, x: centerXRaw, z: centerZRaw, count, specimens: rawSpecimens }, spacingM).map((specimen) => ({
+    return resolveSpecimenPositions(template, { id: groupId, plantId, x: centerXRaw, z: centerZRaw, count, specimens: rawSpecimens }, spacingM).map((specimen) => ({
       id: specimen.id,
       x: specimen.x,
       z: specimen.z,
       y: surfaceYAt(template, specimen.x, specimen.z)
     }));
-  }, [enabled, template, plantId, centerXRaw, centerZRaw, count, rawSpecimens, spacingM]);
+  }, [enabled, template, groupId, plantId, centerXRaw, centerZRaw, count, rawSpecimens, spacingM]);
   if (!enabled) return null;
   const [centerX, centerZ] = plantCenter(selection);
   const { radius: proxyRadius, height: proxyHeight } = specimenFootprint(profile);
@@ -106,14 +108,14 @@ const PlantCluster = memo(function PlantCluster({
               radius={proxyRadius}
               height={proxyHeight}
               selected={specimenSelected}
-              id={selection.plantId}
+              id={groupId}
               index={index}
               onPointerDown={
                 interactive
                   ? (event) => {
                       const shift = Boolean(event.shiftKey ?? event.nativeEvent?.shiftKey);
                       const cluster = shift || wholeGroupSelected;
-                      beginDrag(event, { kind: "plant", id: selection.plantId, index, scope: cluster ? "cluster" : "single" });
+                      beginDrag(event, { kind: "plant", id: groupId, index, scope: cluster ? "cluster" : "single" });
                     }
                   : undefined
               }

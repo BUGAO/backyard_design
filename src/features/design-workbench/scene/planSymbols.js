@@ -12,6 +12,7 @@ import {
   templateSize
 } from "../geometry.js";
 import { SURFACE_KIND_LABELS, structureKindLabel } from "../labels.js";
+import { plantGroupId, plantGroupName } from "../plantGroups.js";
 import { SURFACE_COLORS } from "./surfaceMaterials.js";
 
 // 平面符号（plan 模式）的纯函数：冠幅圆、植物组标签、模板项描边与标签、缩放阈值、结构旋转足迹角点。
@@ -118,16 +119,17 @@ export function crownSymbols(state, template, plantsById, selection = null) {
   for (const group of state?.plants || []) {
     if (!isDrawnGroup(group)) continue;
     const profile = plantsById?.[group.plantId];
+    const groupId = plantGroupId(group);
     const radius = crownRadius(profile);
     const color = group.color || DEFAULT_PLANT_COLOR;
-    const groupSelected = isSelectedItem(selection, "plant", group.plantId);
+    const groupSelected = isSelectedItem(selection, "plant", groupId);
     const selectedIndex = groupSelected && Number.isInteger(selection.index) ? selection.index : null;
     resolveSpecimenPositions(template, group, profile?.spacingM).forEach((specimen, index) => {
       let selected = null;
       if (groupSelected) selected = selectedIndex === null ? "group" : selectedIndex === index ? "specimen" : null;
       symbols.push({
         id: specimen.id,
-        groupId: group.plantId,
+        groupId,
         x: specimen.x,
         z: specimen.z,
         y: surfaceYAt(template, specimen.x, specimen.z),
@@ -141,7 +143,7 @@ export function crownSymbols(state, template, plantsById, selection = null) {
 }
 
 // 每个植物组一条标签「名称 ×数」：锚点 = 组内单株的几何中心（不是 plantCenter，手工挪株后不会偏离）。
-// 缺档案时名称用 plantId。
+// 缺档案时名称用 plantId；同物种第二组起带「 #2」后缀（「绣球 #2 ×3」）。
 export function plantGroupLabels(state, template, plantsById, selection = null) {
   const labels = [];
   for (const group of state?.plants || []) {
@@ -151,15 +153,16 @@ export function plantGroupLabels(state, template, plantsById, selection = null) 
     if (positions.length === 0) continue;
     const x = positions.reduce((sum, specimen) => sum + specimen.x, 0) / positions.length;
     const z = positions.reduce((sum, specimen) => sum + specimen.z, 0) / positions.length;
+    const groupId = plantGroupId(group);
     labels.push({
-      id: group.plantId,
+      id: groupId,
       kind: "plant",
-      text: `${profile?.commonName || group.plantId} ×${positions.length}`,
+      text: `${plantGroupName(state, plantsById, group)} ×${positions.length}`,
       x,
       z,
       y: surfaceYAt(template, x, z),
       color: group.color || DEFAULT_PLANT_COLOR,
-      selected: isSelectedItem(selection, "plant", group.plantId)
+      selected: isSelectedItem(selection, "plant", groupId)
     });
   }
   return labels;

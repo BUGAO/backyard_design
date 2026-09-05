@@ -5,6 +5,7 @@ import { useShallow } from "zustand/react/shallow";
 import { createDefaultState } from "../fixtures.js";
 import { MIN_POLYGON_POINTS, defaultPolygonPoints, findTemplateItem, isPolygon, polygonProblem, withNormalizedState } from "../geometry.js";
 import { DRAW_HINT, STRUCTURE_KIND_LABELS, SURFACE_KIND_LABELS, surfaceKindLabel } from "../labels.js";
+import { plantGroupId, plantGroupNameById } from "../plantGroups.js";
 import { cloneTemplate, templateItemName } from "./commands.js";
 import { createEditorStore } from "./editorStore.js";
 import {
@@ -144,7 +145,10 @@ export function useDesignEditor(api) {
 
   function targetName(target) {
     if (!target) return "对象";
-    if (target.kind === "plant") return selectPlantsById(store.getState())[target.id]?.commonName || target.id;
+    if (target.kind === "plant") {
+      const s = store.getState();
+      return plantGroupNameById(s.doc.state, selectPlantsById(s), target.id);
+    }
     const kind = target.kind === "handle" ? target.itemKind : target.kind === "vertex" ? target.areaKind : target.kind;
     const name = templateItemName(kind, findTemplateItem(selectTemplate(store.getState()), kind, target.id));
     return target.kind === "vertex" ? `${name}顶点` : name;
@@ -295,10 +299,7 @@ export function useDesignEditor(api) {
       case "plant": {
         const profile = snapshot.catalog.plants.find((candidate) => candidate.id === payload.plantId);
         if (!profile) return false;
-        if (snapshot.doc.state.plants.some((plant) => plant.plantId === profile.id)) {
-          setStatus(`${profile.commonName}已在设计中`);
-          return false;
-        }
+        // 同一物种再拖入 → 第二组（不再拒绝「已在设计中」）
         changed = actions.addPlant(profile, at);
         break;
       }
@@ -480,11 +481,17 @@ export function useDesignEditor(api) {
     setStatus("设计已删除");
   }
 
+  // 点击规则条目选中相关植物组：先按单株 id 找到所在组（同物种多组时不会选错组），再退回该物种的第一组。
   function selectRule(rule) {
+    const { plants } = store.getState().doc.state;
+    const specimenId = rule?.relatedSpecimenIds?.[0];
+    const bySpecimen = specimenId
+      ? plants.find((plant) => (plant.specimens || []).some((specimen) => specimen.id === specimenId))
+        || plants.find((plant) => specimenId.startsWith(`${plantGroupId(plant)}-`))
+      : null;
     const plantId = rule?.relatedPlantIds?.[0];
-    if (plantId && store.getState().doc.state.plants.some((plant) => plant.plantId === plantId)) {
-      actions.select({ kind: "plant", id: plantId, index: null });
-    }
+    const group = bySpecimen || (plantId ? plants.find((plant) => plant.plantId === plantId) : null);
+    if (group) actions.select({ kind: "plant", id: plantGroupId(group), index: null });
   }
 
   return {

@@ -15,6 +15,7 @@ import {
   surfaceKindLabel,
   waterLabel
 } from "../labels.js";
+import { findPlantGroup, plantGroupId, plantGroupName } from "../plantGroups.js";
 import { useEditorStore } from "../store/EditorStoreProvider.jsx";
 
 // —— 选中对象的上下文卡：画布左下角浮动，选什么显示什么 ——
@@ -44,11 +45,13 @@ export function SelectionCard({
   const convertAreaToPolygon = useEditorStore((s) => s.convertAreaToPolygon);
   if (!selection) return null;
   if (selection.kind === "plant") {
-    const plant = state.plants.find((candidate) => candidate.plantId === selection.id);
+    // selection.id 是组 id（迁移后的首组 = plantId）；同物种第二组起显示名带「 #2」
+    const plant = findPlantGroup(state, selection.id);
     if (!plant) return null;
     return (
       <PlantCard
         plant={plant}
+        name={plantGroupName(state, plantsById, plant)}
         profile={plantsById[plant.plantId]}
         template={template}
         specimenIndex={selection.index}
@@ -113,8 +116,8 @@ function ShortcutHints({ items }) {
   );
 }
 
-function PlantCard({ plant, profile, template, specimenIndex, onSelect, movePlant, updatePlant, removePlant, sealHistory }) {
-  const name = profile?.commonName || plant.plantId;
+function PlantCard({ plant, name, profile, template, specimenIndex, onSelect, movePlant, updatePlant, removePlant, sealHistory }) {
+  const groupId = plantGroupId(plant);
   const [centerX, centerZ] = plantCenter(plant);
   const specimens = resolveSpecimenPositions(template, plant, profile?.spacingM);
   const single = Number.isInteger(specimenIndex);
@@ -124,10 +127,10 @@ function PlantCard({ plant, profile, template, specimenIndex, onSelect, movePlan
     if (single) {
       const specimen = specimens[specimenIndex];
       if (!specimen) return;
-      movePlant(plant.plantId, specimen.x + dx, specimen.z + dz, { specimenIndex });
+      movePlant(groupId, specimen.x + dx, specimen.z + dz, { specimenIndex });
       return;
     }
-    movePlant(plant.plantId, centerX + dx, centerZ + dz, { moveSpecimens: true });
+    movePlant(groupId, centerX + dx, centerZ + dz, { moveSpecimens: true });
   }
 
   const scopeLabel = single ? "单株" : "整组";
@@ -141,13 +144,13 @@ function PlantCard({ plant, profile, template, specimenIndex, onSelect, movePlan
       <p className="card-hint">画布中直接拖动单株；按住 Shift 拖动整组。</p>
       <ShortcutHints items={[["↑↓←→", "微调 0.1m（Shift 0.5m）"], ["Delete", single ? "移除本株" : "移除整组"], ["Esc", "取消选中"]]} />
       <div className="card-row specimen-chips" aria-label="单株选择">
-        <button type="button" className={single ? "" : "selected"} onClick={() => onSelect({ kind: "plant", id: plant.plantId, index: null })} aria-label={`选择${name}整组`}>整组</button>
+        <button type="button" className={single ? "" : "selected"} onClick={() => onSelect({ kind: "plant", id: groupId, index: null })} aria-label={`选择${name}整组`}>整组</button>
         {specimens.map((specimen, index) => (
           <button
             type="button"
             key={specimen.id}
             className={specimenIndex === index ? "selected" : ""}
-            onClick={() => onSelect({ kind: "plant", id: plant.plantId, index })}
+            onClick={() => onSelect({ kind: "plant", id: groupId, index })}
             aria-label={`选择${name}第${index + 1}株`}
           >
             {index + 1}
@@ -169,7 +172,7 @@ function PlantCard({ plant, profile, template, specimenIndex, onSelect, movePlan
             min="0"
             max="48"
             value={plant.count}
-            onChange={(event) => updatePlant(plant.plantId, { count: Number(event.target.value) })}
+            onChange={(event) => updatePlant(groupId, { count: Number(event.target.value) })}
           />
         </label>
         <label>
@@ -177,10 +180,10 @@ function PlantCard({ plant, profile, template, specimenIndex, onSelect, movePlan
           <ThrottledColorInput
             aria-label={`选中${name}颜色`}
             value={plant.color}
-            onCommit={(color) => updatePlant(plant.plantId, { color })}
+            onCommit={(color) => updatePlant(groupId, { color })}
           />
         </label>
-        <button type="button" className="icon-button danger" aria-label={`移除选中${name}`} onClick={() => removePlant(plant.plantId)}>
+        <button type="button" className="icon-button danger" aria-label={`移除选中${name}`} onClick={() => removePlant(groupId)}>
           <Trash2 size={14} /> 移除
         </button>
       </div>

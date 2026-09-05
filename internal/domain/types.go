@@ -5,7 +5,12 @@ import (
 	"time"
 )
 
+// PlantSelection is one planting group. A species may appear in several
+// groups: ID identifies the group (designs saved before group ids carry none,
+// and the frontend then treats the group id as equal to PlantID), PlantID is
+// the species.
 type PlantSelection struct {
+	ID        string          `json:"id,omitempty"`
 	PlantID   string          `json:"plantId"`
 	ZoneID    string          `json:"zoneId"`
 	X         float64         `json:"x"`

@@ -3,6 +3,7 @@ import { useState } from "react";
 import { ThrottledColorInput } from "../fields.jsx";
 import { specimenFootprint } from "../geometry.js";
 import { paletteDragProps } from "../interaction/paletteDrag.js";
+import { plantGroupId, plantGroupName } from "../plantGroups.js";
 import {
   LIGHT_OPTIONS,
   MAINTENANCE_OPTIONS,
@@ -16,6 +17,8 @@ import {
 
 // —— 植物面板（种植模式的左侧抽屉）：已选植物列表、植物库、自定义植物表单 ——
 // 植物库按钮：点击 → 添加后吸附到指针（attach 模式，Workbench 负责）；按钮内的 <span> 可直接拖到画布。
+// 同一物种可以加多组：植物库始终列出全部物种；列表按组 id 分行，首组名字不带后缀（aria-label 与以前一致），
+// 第二组起「灌木月季 #2」（选择 / 数量 / 颜色 / 移除的 aria-label 都带后缀）。
 
 export function PlantEditor({ state, plants, plantsById, selection, onSelectPlant, updatePlant, removePlant, addPlant, addCustomPlant }) {
   const [search, setSearch] = useState("");
@@ -23,7 +26,6 @@ export function PlantEditor({ state, plants, plantsById, selection, onSelectPlan
   const [showCustomForm, setShowCustomForm] = useState(false);
 
   const available = plants.filter((profile) => {
-    if (state.plants.some((candidate) => candidate.plantId === profile.id)) return false;
     if (typeFilter && profile.type !== typeFilter) return false;
     if (search && !`${profile.commonName}${profile.label}`.toLowerCase().includes(search.toLowerCase())) return false;
     return true;
@@ -37,19 +39,20 @@ export function PlantEditor({ state, plants, plantsById, selection, onSelectPlan
       <div className="plant-list">
         {state.plants.map((plantSelection) => {
           const profile = plantsById[plantSelection.plantId];
-          const name = profile?.commonName || plantSelection.plantId;
-          const active = selection?.kind === "plant" && selection.id === plantSelection.plantId;
+          const groupId = plantGroupId(plantSelection);
+          const name = plantGroupName(state, plantsById, plantSelection);
+          const active = selection?.kind === "plant" && selection.id === groupId;
           return (
-            <div className={`plant-row${active ? " active" : ""}`} key={plantSelection.plantId}>
+            <div className={`plant-row${active ? " active" : ""}`} key={groupId}>
               <label className="toggle-line">
                 <input
                   aria-label={`启用${name}`}
                   type="checkbox"
                   checked={plantSelection.enabled}
-                  onChange={(event) => updatePlant(plantSelection.plantId, { enabled: event.target.checked })}
+                  onChange={(event) => updatePlant(groupId, { enabled: event.target.checked })}
                 />
               </label>
-              <button type="button" className="plant-select" onClick={() => onSelectPlant(plantSelection.plantId)} aria-label={`选择${name}`}>
+              <button type="button" className="plant-select" onClick={() => onSelectPlant(groupId)} aria-label={`选择${name}`}>
                 <i className="swatch" style={{ background: plantSelection.color }} />
                 <span>{name}{profile?.custom ? <em className="custom-mark">自定义</em> : null}</span>
                 <small>× {plantSelection.count}</small>
@@ -62,7 +65,7 @@ export function PlantEditor({ state, plants, plantsById, selection, onSelectPlan
                   min="0"
                   max="48"
                   value={plantSelection.count}
-                  onChange={(event) => updatePlant(plantSelection.plantId, { count: Number(event.target.value) })}
+                  onChange={(event) => updatePlant(groupId, { count: Number(event.target.value) })}
                 />
               </label>
               <label className="count-inline">
@@ -70,10 +73,10 @@ export function PlantEditor({ state, plants, plantsById, selection, onSelectPlan
                 <ThrottledColorInput
                   aria-label={`${name}颜色`}
                   value={plantSelection.color}
-                  onCommit={(color) => updatePlant(plantSelection.plantId, { color })}
+                  onCommit={(color) => updatePlant(groupId, { color })}
                 />
               </label>
-              <button type="button" className="icon-button danger" aria-label={`移除${name}`} title={`移除${name}`} onClick={() => removePlant(plantSelection.plantId)}>
+              <button type="button" className="icon-button danger" aria-label={`移除${name}`} title={`移除${name}`} onClick={() => removePlant(groupId)}>
                 移除
               </button>
             </div>

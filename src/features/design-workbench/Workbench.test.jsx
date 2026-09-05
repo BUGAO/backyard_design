@@ -836,3 +836,56 @@ describe("多边形绘制与顶点编辑（阶段 2A 阶段 3）", () => {
     expect(screen.queryByLabelText("已选中砾石 1")).not.toBeInTheDocument();
   });
 });
+
+describe("同物种多组（阶段 2B F6）", () => {
+  const signature = (scene) => scene.getAttribute("data-scene-signature");
+
+  test("再次「添加灌木月季」得到第二组「灌木月季 #2」：两行并存、植物库仍列出该物种、单株 id 以组 id 为前缀", async () => {
+    render(<Workbench api={createApi()} />);
+    const scene = await screen.findByLabelText("交互式 3D 花园场景");
+    expect(screen.getByLabelText("灌木月季数量")).toHaveValue(4);
+
+    await userEvent.click(screen.getByRole("button", { name: "添加灌木月季" }));
+    expect(screen.getByLabelText("灌木月季数量")).toHaveValue(4);
+    expect(screen.getByLabelText("灌木月季 #2数量")).toHaveValue(3);
+    expect(screen.getByRole("button", { name: "选择灌木月季" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "选择灌木月季 #2" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "添加灌木月季" })).toBeInTheDocument();
+    // 新组被选中，选中卡显示带后缀的名字
+    expect(screen.getByLabelText("已选中灌木月季 #2")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "撤销" })).toHaveAttribute("title", expect.stringContaining("添加灌木月季"));
+    // 场景签名：第一组的单株 id 不变（rose-1），第二组的单株 id 以时间戳组 id 为前缀
+    expect(signature(scene)).toMatch(/:rose-1:-5:-1\.3/);
+    expect(signature(scene)).toMatch(/rose-[0-9a-z]+-1:/);
+  });
+
+  test("改第二组数量不影响第一组；「移除灌木月季 #2」后第一组仍在；保存时两条 plantId 'rose' 且 id 不同", async () => {
+    const api = createApi();
+    render(<Workbench api={api} />);
+    await screen.findByLabelText("交互式 3D 花园场景");
+    await userEvent.click(screen.getByRole("button", { name: "添加灌木月季" }));
+
+    fireEvent.change(screen.getByLabelText("灌木月季 #2数量"), { target: { value: "5" } });
+    expect(screen.getByLabelText("灌木月季 #2数量")).toHaveValue(5);
+    expect(screen.getByLabelText("灌木月季数量")).toHaveValue(4);
+    expect(screen.getByRole("button", { name: "撤销" })).toHaveAttribute("title", expect.stringContaining("修改灌木月季 #2数量"));
+
+    await userEvent.click(screen.getByRole("button", { name: /保存设计/ }));
+    await waitFor(() => expect(api.updateDesign).toHaveBeenCalled());
+    const payload = api.updateDesign.mock.calls.at(-1)[1];
+    const roses = payload.state.plants.filter((plant) => plant.plantId === "rose");
+    expect(roses).toHaveLength(2);
+    expect(roses[0].id).toBe("rose");
+    expect(roses[1].id).toMatch(/^rose-[0-9a-z]+$/);
+    expect(roses.map((plant) => plant.count)).toEqual([4, 5]);
+    expect(roses[1].specimens.every((specimen) => specimen.id.startsWith(`${roses[1].id}-`))).toBe(true);
+
+    await userEvent.click(screen.getByRole("button", { name: "移除灌木月季 #2" }));
+    expect(screen.queryByLabelText("灌木月季 #2数量")).not.toBeInTheDocument();
+    expect(screen.getByLabelText("灌木月季数量")).toHaveValue(4);
+    expect(screen.getByRole("button", { name: "撤销" })).toHaveAttribute("title", expect.stringContaining("移除灌木月季 #2"));
+
+    await userEvent.click(screen.getByRole("button", { name: "撤销" }));
+    expect(screen.getByLabelText("灌木月季 #2数量")).toHaveValue(5);
+  });
+});

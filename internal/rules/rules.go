@@ -127,11 +127,19 @@ func Evaluate(state domain.DesignState, plants []domain.PlantProfile, template d
 	return result
 }
 
+// effectiveSpecimens returns the group's specimens, falling back to one
+// specimen at the group centre for legacy selections; the fallback id is
+// keyed by the group id (PlantID for designs saved before group ids) so two
+// groups of one species never share a specimen id.
 func effectiveSpecimens(selection domain.PlantSelection) []domain.PlantSpecimen {
 	if len(selection.Specimens) > 0 {
 		return selection.Specimens
 	}
-	return []domain.PlantSpecimen{{ID: selection.PlantID + "-cluster", X: selection.X, Z: selection.Z}}
+	groupID := selection.ID
+	if groupID == "" {
+		groupID = selection.PlantID
+	}
+	return []domain.PlantSpecimen{{ID: groupID + "-cluster", X: selection.X, Z: selection.Z}}
 }
 
 // surfaceFor looks up a surface and its material; surfaces with an unknown

@@ -282,7 +282,7 @@ export function Workbench({ api }) {
               plants={plants}
               plantsById={plantsById}
               selection={selection}
-              onSelectPlant={(plantId) => setSelection({ kind: "plant", id: plantId, index: null })}
+              onSelectPlant={(groupId) => setSelection({ kind: "plant", id: groupId, index: null })}
               updatePlant={updatePlant}
               removePlant={removePlant}
               addPlant={addPlant}

@@ -7,18 +7,30 @@ import (
 	"backyard-design/internal/spatial"
 )
 
+// BuildPack lists one row per species: several planting groups of the same
+// species (PlantSelection.ID differs, PlantID equal) are merged — counts add
+// up, specimens are pooled before the actual-spacing average, costs follow
+// the total count, and the zone is taken from the first group. Rows keep the
+// order in which a species first appears in the design.
 func BuildPack(state domain.DesignState, plants []domain.PlantProfile, template domain.GardenTemplate, evaluation domain.RuleEvaluation) domain.PlantingPack {
 	profiles := domain.MergedProfiles(state, plants)
 	pack := domain.PlantingPack{Advisory: len(evaluation.HardWarnings) > 0}
 	for _, warning := range evaluation.HardWarnings {
 		pack.Warnings = append(pack.Warnings, warning.Message)
 	}
+	rowByPlant := map[string]int{}
+	specimensByPlant := map[string][]domain.PlantSpecimen{}
 	for _, selection := range state.Plants {
 		if !selection.Enabled || selection.Count <= 0 {
 			continue
 		}
 		profile, ok := profiles[selection.PlantID]
 		if !ok {
+			continue
+		}
+		specimensByPlant[selection.PlantID] = append(specimensByPlant[selection.PlantID], selection.Specimens...)
+		if index, merged := rowByPlant[selection.PlantID]; merged {
+			pack.Items[index].Count += selection.Count
 			continue
 		}
 		zoneID := selection.ZoneID
@@ -29,13 +41,18 @@ func BuildPack(state domain.DesignState, plants []domain.PlantProfile, template 
 		if profile.Custom {
 			note = "自定义植物：请自行核对苗源、价格与种植要求。"
 		}
-		item := domain.PlantingPackItem{
+		rowByPlant[selection.PlantID] = len(pack.Items)
+		pack.Items = append(pack.Items, domain.PlantingPackItem{
 			PlantID: selection.PlantID, Name: profile.CommonName, Count: selection.Count, ZoneID: zoneID,
-			RecommendedSpacingM: profile.SpacingM, ActualSpacingM: averageNearestSpacing(selection.Specimens),
-			CostLow: float64(selection.Count) * profile.CostLow, CostHigh: float64(selection.Count) * profile.CostHigh,
-			InstallationNote: note,
-		}
-		pack.Items = append(pack.Items, item)
+			RecommendedSpacingM: profile.SpacingM, InstallationNote: note,
+		})
+	}
+	for index := range pack.Items {
+		item := &pack.Items[index]
+		profile := profiles[item.PlantID]
+		item.ActualSpacingM = averageNearestSpacing(specimensByPlant[item.PlantID])
+		item.CostLow = float64(item.Count) * profile.CostLow
+		item.CostHigh = float64(item.Count) * profile.CostHigh
 		pack.TotalCostLow += item.CostLow
 		pack.TotalCostHigh += item.CostHigh
 	}

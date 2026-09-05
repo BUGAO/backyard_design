@@ -19,12 +19,15 @@ import { DRAG_MOVE_THRESHOLD_PX, shouldIgnorePointerMissed } from "../interactio
 import { DrawPreview } from "./DrawPreview.jsx";
 import { PolygonOutline, SelectionFootprint, isSelected } from "./markers.jsx";
 import { PolygonHandles } from "./PolygonHandles.jsx";
+import { getGroundMaterial } from "./ground.js";
 import { surfaceMaterialFor } from "./surfaceMaterials.js";
 
 // —— 数据驱动地形 ——
 // 草坪底座 + 台地（terraces）+ 表面（surfaces：小径 / 铺装 / 砾石 / 草坪 / 木平台）+ 种植床（plantableAreas）
 // + 禁植区（exclusionAreas），全部来自模板数据，建造模式下可点选、可悬停、可拖拽。
 // 绘制顺序：草坪 → 台地 → 表面 → 床 → 禁植区 → 选中多边形的顶点手柄 → 绘制预览。
+// 地面材质（草坪顶 / 床板 / 台地面）来自 ground.js 的 getGroundMaterial：程序化贴图按世界坐标平铺、模块级缓存，
+// 三种几何体共用一个 program；表面（小径 / 铺装 …）沿用 surfaceMaterials.js。
 // 三种区域都支持矩形 / 圆形 / 多边形：轮廓统一由 areaOutline 变成 THREE.Shape ——
 // 床是 ExtrudeGeometry（厚 BED_SLAB_HEIGHT 的实心板），表面与禁植区是贴地的 ShapeGeometry；
 // 2D 形状坐标是 (x, −z)（shapePoints2D）：group 绕 X 轴转 −90° 后，形状的 +y 指向世界 −z、挤出方向指向世界 +y。
@@ -87,6 +90,7 @@ export function Terrain({ template, interactive, selection, beginDrag, onSelect 
       <mesh
         receiveShadow
         position={[0, -0.04, 0]}
+        material={getGroundMaterial("lawn")}
         onClick={(event) => {
           if (!isLawnMiss(event)) return;
           event.stopPropagation();
@@ -94,7 +98,6 @@ export function Terrain({ template, interactive, selection, beginDrag, onSelect 
         }}
       >
         <boxGeometry args={[widthM + 0.6, 0.08, depthM + 0.6]} />
-        <meshStandardMaterial color="#91aa68" roughness={0.94} />
       </mesh>
       {(template?.terraces || []).map((terrace) => (
         <TerraceBlock
@@ -197,9 +200,8 @@ function TerraceBlock({ terrace, interactive, selected, beginDrag }) {
         <boxGeometry args={[terrace.width, bodyHeight + 0.02, terrace.depth]} />
         <meshStandardMaterial color="#d2c09c" roughness={0.98} />
       </mesh>
-      <mesh receiveShadow position={[terrace.x, terrace.elevation + 0.005, terrace.z]} rotation={[-Math.PI / 2, 0, 0]}>
+      <mesh receiveShadow position={[terrace.x, terrace.elevation + 0.005, terrace.z]} rotation={[-Math.PI / 2, 0, 0]} material={getGroundMaterial("terrace")}>
         <planeGeometry args={[Math.max(terrace.width - 0.1, 0.1), Math.max(terrace.depth - 0.1, 0.1)]} />
-        <meshStandardMaterial color="#a3b578" roughness={0.95} />
       </mesh>
       <Footprint
         selected={selected}
@@ -249,11 +251,11 @@ function BedSlab({ template, area, interactive, selected, beginDrag }) {
         castShadow
         position={[area.x, y, area.z]}
         rotation={[-Math.PI / 2, 0, 0]}
+        material={getGroundMaterial("soil")}
         onPointerDown={interactive ? (event) => beginDrag(event, { kind: "area", id: area.id }) : undefined}
         {...bind}
       >
         <extrudeGeometry args={extrudeArgs} />
-        <meshStandardMaterial color={BED_COLOR} roughness={0.98} />
       </mesh>
       <AreaFootprint area={area} selected={selected} hovered={hovered} y={areaTopY(template, "area", area) + 0.01} />
     </group>

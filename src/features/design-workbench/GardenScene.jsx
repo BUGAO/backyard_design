@@ -1,5 +1,6 @@
 import { Canvas } from "@react-three/fiber";
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import * as THREE from "three";
 
 import { plantCenter, resolveSpecimenPositions } from "./geometry.js";
 import { useCanvasDropZone } from "./interaction/paletteDrag.js";
@@ -121,7 +122,7 @@ export function GardenScene({
         <div className="scene-test-canvas" role="img" aria-label="3D 场景测试渲染器" />
       ) : (
         <Canvas
-          shadows
+          shadows={/* SEAM:renderer —— PCFShadowMap（r185 已弃用 PCFSoft；Environment 的太阳光按此调 bias / radius） */ { type: THREE.PCFShadowMap }}
           camera={{ position: cameraPresets[view].position, fov: 45 }}
           dpr={[1, 2]}
           gl={{ preserveDrawingBuffer: true }}

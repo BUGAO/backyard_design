@@ -1,0 +1,116 @@
+// 风摆与法线弯曲：共享的 uTime 由一个 useFrame 推进（WindClock），applyWind 用 onBeforeCompile 往任意材质
+// （标准材质与阴影用的深度材质都行）的顶点着色器注入：
+//   - 顶点沿卡的局部 x / z 按 uv.y（底 0 → 顶 1）摆动，幅度是每材质的 uniform uWindAmp（米），
+//     相位由实例在世界里的位置决定（同株同相、邻株错相）；实例缩放已除掉，摆幅不随卡大小变化；
+//   - 法线朝实例属性 aBend（世界方向，InstancedCards 写入）混合 uBend，让一团朝外的叶卡有球体明暗。
+// customProgramCacheKey 固定为常量：不同幅度 / 弯曲强度只是 uniform 不同，共用同一个 program（预算 < 20 个）。
+
+import { useFrame } from "@react-three/fiber";
+import { useEffect, useRef } from "react";
+
+export const windUniforms = { uTime: { value: 0 } };
+export const WIND_PROGRAM_KEY = "garden-wind-v1";
+
+export const WIND_VERTEX_PARS = `
+uniform float uTime;
+uniform float uWindAmp;
+uniform float uBend;
+#ifdef USE_INSTANCING
+attribute vec3 aBend;
+#endif
+`;
+
+export const WIND_VERTEX_BODY = `
+{
+  #ifdef USE_INSTANCING
+    vec3 windAnchor = (modelMatrix * instanceMatrix * vec4(0.0, 0.0, 0.0, 1.0)).xyz;
+    vec3 windScale = vec3(length(instanceMatrix[0].xyz), length(instanceMatrix[1].xyz), length(instanceMatrix[2].xyz));
+  #else
+    vec3 windAnchor = (modelMatrix * vec4(0.0, 0.0, 0.0, 1.0)).xyz;
+    vec3 windScale = vec3(1.0);
+  #endif
+  float windPhase = uTime * 1.4 + windAnchor.x * 0.9 + windAnchor.z * 0.7;
+  float windSway = sin(windPhase) * 0.7 + sin(windPhase * 2.3 + windAnchor.y * 3.0) * 0.3;
+  float windFlap = sin(windPhase * 1.7 + windAnchor.z * 1.3) * 0.6;
+  float windWeight = uWindAmp * uv.y;
+  transformed.x += windSway * windWeight / max(windScale.x, 1e-4);
+  transformed.z += windFlap * windWeight / max(windScale.z, 1e-4);
+}
+`;
+
+export const BEND_NORMAL_BODY = `
+#ifdef USE_INSTANCING
+if (uBend > 0.0 && dot(aBend, aBend) > 0.25) {
+  vec3 bendDir = normalize((modelViewMatrix * vec4(aBend, 0.0)).xyz);
+  transformedNormal = normalize(mix(normalize(transformedNormal), bendDir, uBend));
+}
+#endif
+`;
+
+// 往 three 传给 onBeforeCompile 的 shader 对象里打补丁（纯函数，wind.test 直接调用）
+export function patchWindShader(shader, settings) {
+  shader.uniforms.uTime = windUniforms.uTime;
+  shader.uniforms.uWindAmp = settings.uniforms.uWindAmp;
+  shader.uniforms.uBend = settings.uniforms.uBend;
+  shader.vertexShader = shader.vertexShader
+    .replace("#include <common>", `#include <common>\n${WIND_VERTEX_PARS}`)
+    .replace("#include <begin_vertex>", `#include <begin_vertex>\n${WIND_VERTEX_BODY}`)
+    .replace("#include <defaultnormal_vertex>", `#include <defaultnormal_vertex>\n${BEND_NORMAL_BODY}`);
+  return shader;
+}
+
+export function windSettings(material) {
+  return material?.userData?.wind || null;
+}
+
+// amp：摆幅（米，0 = 不摆但仍走同一 program）；bend：法线弯向 aBend 的强度 0..1
+export function applyWind(material, amp = 0.02, { bend = 0 } = {}) {
+  const existing = windSettings(material);
+  if (existing) {
+    existing.uniforms.uWindAmp.value = amp;
+    existing.uniforms.uBend.value = bend;
+    existing.amp = amp;
+    existing.bend = bend;
+    return material;
+  }
+  const settings = { amp, bend, uniforms: { uWindAmp: { value: amp }, uBend: { value: bend } } };
+  material.userData.wind = settings;
+  material.onBeforeCompile = (shader) => {
+    patchWindShader(shader, settings);
+  };
+  material.customProgramCacheKey = () => WIND_PROGRAM_KEY;
+  material.needsUpdate = true;
+  return material;
+}
+
+export function setWindAmplitude(material, amp) {
+  const settings = windSettings(material);
+  if (settings) {
+    settings.amp = amp;
+    settings.uniforms.uWindAmp.value = amp;
+  }
+}
+
+// 时钟：可以挂多份（每个 PlantBodies 一份），但只有最早挂上的那份真正写 uTime，其余空转
+const clocks = new Set();
+
+export function WindClock() {
+  const token = useRef(null);
+  if (!token.current) token.current = {};
+  useEffect(() => {
+    const current = token.current;
+    clocks.add(current);
+    return () => {
+      clocks.delete(current);
+    };
+  }, []);
+  useFrame((state) => {
+    if (clocks.values().next().value !== token.current) return;
+    windUniforms.uTime.value = state.clock.elapsedTime;
+  });
+  return null;
+}
+
+export function activeWindClocks() {
+  return clocks.size;
+}

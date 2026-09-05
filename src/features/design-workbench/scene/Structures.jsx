@@ -1,8 +1,10 @@
+import { useMemo } from "react";
+
 import { shadeColor as shade } from "../foliage.js";
 import { structureBaseY } from "../geometry.js";
 import { HoverFootprint, useHoverable } from "../interaction/HitProxy.jsx";
 import { SelectionFootprint, isSelected } from "./markers.jsx";
-import { FoliageCards } from "./plants/FoliageCards.jsx";
+import { PlantBodies } from "./plants/PlantBodies.jsx";
 
 // —— 数据驱动硬景观 ——
 // 挡土墙 / 台阶 / 围栏 / 平台 / 现有乔木，全部由 template.structures 参数生成。
@@ -148,28 +150,24 @@ function Platform({ structure }) {
   );
 }
 
-// 场地既有乔木（如成年李子树）：树干 + 分枝 + 贴图树冠，尺寸由数据决定；「平面符号」下树冠隐藏（树干留着）。
+// 场地既有乔木（如成年李子树）：走植物配方 tree-round（合并分枝树干 + 实例化叶卡 + 足迹卡），尺寸由数据决定；
+// 「平面符号」下 PlantBodies 只隐藏树冠与足迹卡（树干留着）。造型体不挂指针事件，命中仍是外层定位 group。
+export const EXISTING_TREE_COLOR = "#728c5a";
+
+export function existingTreeProfile(structure) {
+  return {
+    id: "existing-tree",
+    type: "tree",
+    form: "round",
+    matureHeightM: Math.max(structure.height || 2.5, 1.2),
+    matureSpreadM: Math.max(structure.width || 2.4, 1)
+  };
+}
+
 function ExistingTree({ structure, foliageVisible = true }) {
   const height = Math.max(structure.height || 2.5, 1.2);
   const canopy = Math.max(structure.width || 2.4, 1);
-  const trunkHeight = height * 0.55;
-  return (
-    <group>
-      <mesh castShadow position={[0, trunkHeight / 2, 0]}>
-        <cylinderGeometry args={[0.17, 0.24, trunkHeight, 10]} />
-        <meshStandardMaterial color="#5b3a26" roughness={0.9} />
-      </mesh>
-      <mesh castShadow position={[-0.45, trunkHeight * 0.8, 0.1]} rotation={[0, 0, 0.7]}>
-        <cylinderGeometry args={[0.06, 0.1, trunkHeight * 0.55, 8]} />
-        <meshStandardMaterial color="#5b3a26" roughness={0.9} />
-      </mesh>
-      <mesh castShadow position={[0.5, trunkHeight * 0.82, -0.05]} rotation={[0, 0, -0.6]}>
-        <cylinderGeometry args={[0.06, 0.1, trunkHeight * 0.58, 8]} />
-        <meshStandardMaterial color="#5b3a26" roughness={0.9} />
-      </mesh>
-      <group visible={foliageVisible}>
-        <FoliageCards color={structure.color || "#728c5a"} width={canopy} height={height * 0.62} y={height * 0.68} seed={0.4} cards={5} />
-      </group>
-    </group>
-  );
+  const profile = useMemo(() => existingTreeProfile({ height, width: canopy }), [height, canopy]);
+  const specimens = useMemo(() => [{ id: structure.id, x: 0, y: 0, z: 0 }], [structure.id]);
+  return <PlantBodies profile={profile} specimens={specimens} color={structure.color || EXISTING_TREE_COLOR} foliageVisible={foliageVisible} />;
 }

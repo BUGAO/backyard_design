@@ -16,12 +16,14 @@
 //     --license CC0-1.0 --source <url> --author <name>   写进 manifest 片段
 //     --pack       仅打包：无依赖地把 .gltf + .bin + 外部贴图无损合成单个 .glb（不归一化、不减面；
 //                  运行时 PlantModel 会自己量包围盒归一化）。gltf-transform 缺席时的兜底路径。
+//       --base-color <png|jpg|webp>  （仅 --pack）用这张图替换所有材质的底色贴图（例如 bake-plant-texture.mjs 烘出的 RGBA）
+//       --strip-maps                 （仅 --pack）去掉法线 / 金属粗糙 / AO / 自发光贴图，只留底色（风格化场景不需要扫描细节）
 //     --dry-run    只打印将执行的步骤与 manifest 片段，不写文件
 //     --help
 // 退出码：0 成功；1 用法 / 输入错误；2 缺少 @gltf-transform（附安装说明）。
 
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
-import { basename, dirname, extname, join, resolve } from "node:path";
+import { basename, dirname, extname, isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -36,7 +38,7 @@ export const INSTALL_HINT = [
 ].join("\n");
 
 const USAGE = `用法：node scripts/normalize-plant-model.mjs <speciesId> [input] [--keep-nodes] [--ratio 0.75] [--max-texture 1024] [--out path]
-       [--license CC0-1.0] [--source url] [--author name] [--pack] [--dry-run] [--help]`;
+       [--license CC0-1.0] [--source url] [--author name] [--pack [--base-color img] [--strip-maps]] [--dry-run] [--help]`;
 
 // —— 参数 ——
 export function parseArgs(argv) {
@@ -51,6 +53,8 @@ export function parseArgs(argv) {
     source: "",
     author: "",
     pack: false,
+    baseColor: null,
+    stripMaps: false,
     dryRun: false,
     help: false
   };
@@ -65,10 +69,12 @@ export function parseArgs(argv) {
     if (arg === "--help" || arg === "-h") options.help = true;
     else if (arg === "--keep-nodes") options.keepNodes = true;
     else if (arg === "--pack") options.pack = true;
+    else if (arg === "--strip-maps") options.stripMaps = true;
     else if (arg === "--dry-run") options.dryRun = true;
     else if (arg === "--ratio") options.ratio = Number(next());
     else if (arg === "--max-texture") options.maxTexture = Number(next());
     else if (arg === "--out") options.out = next();
+    else if (arg === "--base-color") options.baseColor = next();
     else if (arg === "--license") options.license = next();
     else if (arg === "--source") options.source = next();
     else if (arg === "--author") options.author = next();
@@ -80,6 +86,7 @@ export function parseArgs(argv) {
     if (!options.id || !/^[a-z][a-z0-9-]*$/.test(options.id)) throw new Error("speciesId 必须是小写字母 / 数字 / 连字符");
     if (!(options.ratio > 0 && options.ratio <= 1)) throw new Error("--ratio 必须在 (0, 1]");
     if (!(options.maxTexture >= 64)) throw new Error("--max-texture 至少 64");
+    if ((options.baseColor || options.stripMaps) && !options.pack) throw new Error("--base-color / --strip-maps 只能与 --pack 一起用");
   }
   return options;
 }
@@ -157,16 +164,16 @@ export function boundsSize(bounds) {
 
 const round = (value, digits = 3) => Number(value.toFixed(digits));
 
-// manifest.json 片段：heightM / spreadM 来自归一化前的真实包围盒
-export function manifestSnippet({ id, file, bounds, triangles, variants, license, source, author, alphaTest }) {
-  const size = boundsSize(bounds);
+// manifest.json 片段：heightM / spreadM 来自归一化前的真实包围盒（或显式给出，例如 --keep-nodes 时取各变体的最大值）
+export function manifestSnippet({ id, file, bounds, heightM, spreadM, triangles, variants, license, source, author, alphaTest }) {
+  const size = bounds ? boundsSize(bounds) : { width: 0, height: 0, depth: 0 };
   const entry = {
     file,
     source: source || "",
     author: author || "",
     license: license || "CC0-1.0",
-    heightM: round(size.height),
-    spreadM: round(Math.max(size.width, size.depth)),
+    heightM: round(heightM ?? size.height),
+    spreadM: round(spreadM ?? Math.max(size.width, size.depth)),
     pivot: "ground-center",
     yaw: 0,
     fit: "height",
@@ -182,7 +189,8 @@ export function manifestSnippet({ id, file, bounds, triangles, variants, license
 const GLB_MAGIC = 0x46546c67;
 const CHUNK_JSON = 0x4e4f534a;
 const CHUNK_BIN = 0x004e4942;
-const MIME_BY_EXTENSION = { ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".webp": "image/webp", ".ktx2": "image/ktx2" };
+const COMPRESSION_EXTENSIONS = ["EXT_meshopt_compression", "KHR_draco_mesh_compression", "KHR_texture_basisu"];
+export const MIME_BY_EXTENSION = { ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".webp": "image/webp", ".ktx2": "image/ktx2" };
 
 function padTo4(length) {
   return (4 - (length % 4)) % 4;
@@ -196,10 +204,128 @@ function decodeDataUri(uri) {
   return header.endsWith(";base64") ? Buffer.from(payload, "base64") : Buffer.from(decodeURIComponent(payload), "utf8");
 }
 
-// resolve(uri) → Buffer：相对 .gltf 所在目录读取；data: URI 直接解码。
-export function packGltf(gltfJson, resolveResource) {
-  const json = JSON.parse(JSON.stringify(gltfJson));
+const clone = (value) => JSON.parse(JSON.stringify(value));
+
+// 材质里所有 *Texture 引用（含 KHR_materials_* 扩展里的），回调 (info) 可改写 info.index
+function forEachTextureInfo(material, visit) {
+  const walk = (value, key) => {
+    if (!value || typeof value !== "object") return;
+    if (Array.isArray(value)) {
+      value.forEach((item) => walk(item, key));
+      return;
+    }
+    if (typeof key === "string" && key.endsWith("Texture") && typeof value.index === "number") visit(value);
+    for (const [childKey, child] of Object.entries(value)) walk(child, childKey);
+  };
+  walk(material, "");
+}
+
+// 去掉没有材质引用的 texture / image / bufferView（重编号），供 --strip-maps / --base-color 之后收拾残留。
+export function pruneUnusedResources(gltfJson) {
+  const json = clone(gltfJson);
+  // textures
+  const usedTextures = new Set();
+  for (const material of json.materials || []) forEachTextureInfo(material, (info) => usedTextures.add(info.index));
+  const textureMap = new Map();
+  json.textures = (json.textures || []).filter((texture, index) => {
+    if (!usedTextures.has(index)) return false;
+    textureMap.set(index, textureMap.size);
+    return true;
+  });
+  for (const material of json.materials || []) forEachTextureInfo(material, (info) => (info.index = textureMap.get(info.index)));
+  // images
+  const usedImages = new Set();
+  const imageRefs = (texture) => {
+    const refs = [];
+    if (typeof texture.source === "number") refs.push(texture);
+    for (const extension of Object.values(texture.extensions || {})) if (typeof extension?.source === "number") refs.push(extension);
+    return refs;
+  };
+  for (const texture of json.textures) imageRefs(texture).forEach((ref) => usedImages.add(ref.source));
+  const imageMap = new Map();
+  json.images = (json.images || []).filter((image, index) => {
+    if (!usedImages.has(index)) return false;
+    imageMap.set(index, imageMap.size);
+    return true;
+  });
+  for (const texture of json.textures) imageRefs(texture).forEach((ref) => (ref.source = imageMap.get(ref.source)));
+  // bufferViews（accessor / sparse / image / draco 引用的才留）
+  const usedViews = new Set();
+  for (const accessor of json.accessors || []) {
+    if (typeof accessor.bufferView === "number") usedViews.add(accessor.bufferView);
+    if (typeof accessor.sparse?.indices?.bufferView === "number") usedViews.add(accessor.sparse.indices.bufferView);
+    if (typeof accessor.sparse?.values?.bufferView === "number") usedViews.add(accessor.sparse.values.bufferView);
+  }
+  for (const image of json.images) if (typeof image.bufferView === "number") usedViews.add(image.bufferView);
+  for (const mesh of json.meshes || []) {
+    for (const primitive of mesh.primitives || []) {
+      const draco = primitive.extensions?.KHR_draco_mesh_compression;
+      if (typeof draco?.bufferView === "number") usedViews.add(draco.bufferView);
+    }
+  }
+  const viewMap = new Map();
+  json.bufferViews = (json.bufferViews || []).filter((view, index) => {
+    if (!usedViews.has(index)) return false;
+    viewMap.set(index, viewMap.size);
+    return true;
+  });
+  const remapView = (owner) => {
+    if (owner && typeof owner.bufferView === "number") owner.bufferView = viewMap.get(owner.bufferView);
+  };
+  for (const accessor of json.accessors || []) {
+    remapView(accessor);
+    remapView(accessor.sparse?.indices);
+    remapView(accessor.sparse?.values);
+  }
+  for (const image of json.images) remapView(image);
+  for (const mesh of json.meshes || []) for (const primitive of mesh.primitives || []) remapView(primitive.extensions?.KHR_draco_mesh_compression);
+  if (json.images.length === 0) delete json.images;
+  if (json.textures.length === 0) delete json.textures;
+  return json;
+}
+
+// 去掉法线 / 金属粗糙 / AO / 自发光贴图，只留底色（金属度归 0，粗糙度维持原 factor 或 spec 默认 1）
+export function stripMaterialMaps(gltfJson) {
+  const json = clone(gltfJson);
+  for (const material of json.materials || []) {
+    delete material.normalTexture;
+    delete material.occlusionTexture;
+    delete material.emissiveTexture;
+    if (material.pbrMetallicRoughness) {
+      delete material.pbrMetallicRoughness.metallicRoughnessTexture;
+      material.pbrMetallicRoughness.metallicFactor = 0;
+    }
+  }
+  return pruneUnusedResources(json);
+}
+
+// 用一张外部图替换所有材质的底色贴图：新增 image（uri 由调用方在打包时解析）与复用采样器的 texture
+export function replaceBaseColorImage(gltfJson, { uri, mimeType = MIME_BY_EXTENSION[extname(uri).toLowerCase()] || "image/png", name }) {
+  const json = clone(gltfJson);
+  json.images = json.images || [];
+  json.textures = json.textures || [];
+  const imageIndex = json.images.push({ uri, mimeType, ...(name ? { name } : {}) }) - 1;
+  const bySampler = new Map();
+  for (const material of json.materials || []) {
+    const info = material.pbrMetallicRoughness?.baseColorTexture;
+    if (!info) continue;
+    const sampler = json.textures[info.index]?.sampler;
+    const key = sampler === undefined ? "none" : sampler;
+    if (!bySampler.has(key)) {
+      bySampler.set(key, json.textures.push({ ...(sampler !== undefined ? { sampler } : {}), source: imageIndex }) - 1);
+    }
+    info.index = bySampler.get(key);
+  }
+  return pruneUnusedResources(json);
+}
+
+// resolve(uri) → Buffer：相对 .gltf 所在目录读取；data: URI 直接解码；binary 是 GLB 输入的 BIN chunk（buffers[0] 无 uri 时使用）。
+// 所有 bufferView 逐个拷贝进新的单一 buffer（4 字节对齐），外部 / data: 图片追加为新的 bufferView。
+export function packGltf(gltfJson, resolveResource, { binary = null } = {}) {
+  const json = clone(gltfJson);
   if (!json.asset || json.asset.version !== "2.0") throw new Error("只支持 glTF 2.0");
+  const compressed = (json.extensionsRequired || []).concat(json.extensionsUsed || []).filter((name) => COMPRESSION_EXTENSIONS.includes(name));
+  if (compressed.length) throw new Error(`输入使用了 ${compressed.join(" / ")}：--pack 只处理未压缩的 glTF，已压缩的 .glb 请直接使用原文件`);
   const chunks = [];
   let total = 0;
   const append = (bytes) => {
@@ -215,17 +341,25 @@ export function packGltf(gltfJson, resolveResource) {
   };
   const load = (uri) => (uri.startsWith("data:") ? decodeDataUri(uri) : resolveResource(uri));
 
-  const bufferOffsets = (json.buffers || []).map((buffer) => {
-    if (typeof buffer.uri !== "string") throw new Error("buffer 缺少 uri（输入已是 GLB？直接用原文件即可）");
-    const bytes = load(buffer.uri);
-    if (bytes.length !== buffer.byteLength) throw new Error(`buffer 长度不符：${buffer.uri} ${bytes.length} != ${buffer.byteLength}`);
-    return append(bytes);
+  const sources = (json.buffers || []).map((buffer, index) => {
+    if (typeof buffer.uri === "string") {
+      const bytes = load(buffer.uri);
+      if (bytes.length !== buffer.byteLength) throw new Error(`buffer 长度不符：${buffer.uri} ${bytes.length} != ${buffer.byteLength}`);
+      return bytes;
+    }
+    if (index === 0 && binary) {
+      if (binary.length < buffer.byteLength) throw new Error(`GLB 二进制块短于 buffers[0].byteLength（${binary.length} < ${buffer.byteLength}）`);
+      return binary;
+    }
+    throw new Error(`buffers[${index}] 缺少 uri（GLB 输入请传入 binary）`);
   });
-  json.bufferViews = (json.bufferViews || []).map((view) => ({
-    ...view,
-    buffer: 0,
-    byteOffset: (view.byteOffset || 0) + bufferOffsets[view.buffer || 0]
-  }));
+  json.bufferViews = (json.bufferViews || []).map((view) => {
+    const source = sources[view.buffer || 0];
+    const start = view.byteOffset || 0;
+    if (start + view.byteLength > source.length) throw new Error("bufferView 越界");
+    const byteOffset = append(source.subarray(start, start + view.byteLength));
+    return { ...view, buffer: 0, byteOffset };
+  });
   json.images = (json.images || []).map((image) => {
     if (typeof image.uri !== "string") return image;
     const bytes = load(image.uri);
@@ -240,48 +374,49 @@ export function packGltf(gltfJson, resolveResource) {
   });
   json.buffers = [{ byteLength: total }];
 
-  const binary = Buffer.concat(chunks, total);
+  const binaryOut = Buffer.concat(chunks, total);
   let jsonBytes = Buffer.from(JSON.stringify(json), "utf8");
   const jsonPad = padTo4(jsonBytes.length);
   if (jsonPad) jsonBytes = Buffer.concat([jsonBytes, Buffer.alloc(jsonPad, 0x20)]);
   const header = Buffer.alloc(12);
   header.writeUInt32LE(GLB_MAGIC, 0);
   header.writeUInt32LE(2, 4);
-  header.writeUInt32LE(12 + 8 + jsonBytes.length + (binary.length ? 8 + binary.length : 0), 8);
+  header.writeUInt32LE(12 + 8 + jsonBytes.length + (binaryOut.length ? 8 + binaryOut.length : 0), 8);
   const jsonHeader = Buffer.alloc(8);
   jsonHeader.writeUInt32LE(jsonBytes.length, 0);
   jsonHeader.writeUInt32LE(CHUNK_JSON, 4);
   const parts = [header, jsonHeader, jsonBytes];
-  if (binary.length) {
+  if (binaryOut.length) {
     const binHeader = Buffer.alloc(8);
-    binHeader.writeUInt32LE(binary.length, 0);
+    binHeader.writeUInt32LE(binaryOut.length, 0);
     binHeader.writeUInt32LE(CHUNK_BIN, 4);
-    parts.push(binHeader, binary);
+    parts.push(binHeader, binaryOut);
   }
   return { glb: Buffer.concat(parts), json };
 }
 
-// GLB 结构自检（打包后 / 测试用）：返回 { json, binaryLength }
+// GLB 结构自检（打包后 / 测试用）：返回 { json, binaryLength, binary }
 export function readGlb(buffer) {
   if (buffer.length < 12 || buffer.readUInt32LE(0) !== GLB_MAGIC) throw new Error("不是 GLB 文件");
   if (buffer.readUInt32LE(4) !== 2) throw new Error("GLB 版本必须是 2");
   if (buffer.readUInt32LE(8) !== buffer.length) throw new Error("GLB 总长度不符");
   let offset = 12;
   let json = null;
-  let binaryLength = 0;
+  let binary = null;
   while (offset < buffer.length) {
     const length = buffer.readUInt32LE(offset);
     const type = buffer.readUInt32LE(offset + 4);
     const data = buffer.subarray(offset + 8, offset + 8 + length);
     if (type === CHUNK_JSON) json = JSON.parse(data.toString("utf8"));
-    else if (type === CHUNK_BIN) binaryLength = length;
+    else if (type === CHUNK_BIN) binary = data;
     offset += 8 + length;
   }
   if (!json) throw new Error("GLB 缺少 JSON chunk");
+  const binaryLength = binary ? binary.length : 0;
   for (const view of json.bufferViews || []) {
     if ((view.byteOffset || 0) + view.byteLength > binaryLength) throw new Error("bufferView 越界");
   }
-  return { json, binaryLength };
+  return { json, binaryLength, binary };
 }
 
 export function gltfTriangles(json) {
@@ -295,8 +430,8 @@ export function gltfTriangles(json) {
   return triangles;
 }
 
-// .gltf JSON 的场景包围盒（按节点平移，忽略旋转 / 缩放以外的层级——足够给 manifest 填 heightM）
-export function gltfBounds(json) {
+// .gltf JSON 的包围盒（按节点平移 / 缩放，忽略旋转——足够给 manifest 填 heightM）；rootNodes 缺省为默认场景的根节点
+export function gltfBounds(json, rootNodes) {
   const bounds = { min: [Infinity, Infinity, Infinity], max: [-Infinity, -Infinity, -Infinity] };
   const nodes = json.nodes || [];
   const visit = (nodeIndex, parentTranslation) => {
@@ -316,10 +451,16 @@ export function gltfBounds(json) {
     }
     for (const child of node.children || []) visit(child, translation);
   };
-  const scene = json.scenes?.[json.scene || 0];
-  for (const nodeIndex of scene?.nodes || []) visit(nodeIndex, [0, 0, 0]);
+  const roots = rootNodes || json.scenes?.[json.scene || 0]?.nodes || [];
+  for (const nodeIndex of roots) visit(nodeIndex, [0, 0, 0]);
   if (!Number.isFinite(bounds.min[0])) return { min: [0, 0, 0], max: [0, 0, 0] };
   return bounds;
+}
+
+// 默认场景每个根节点 = 一个变体：[{ name, index, bounds }]
+export function variantBounds(json) {
+  const roots = json.scenes?.[json.scene || 0]?.nodes || [];
+  return roots.map((index) => ({ name: json.nodes?.[index]?.name || `node-${index}`, index, bounds: gltfBounds(json, [index]) }));
 }
 
 // —— gltf-transform 路径 ——
@@ -427,24 +568,44 @@ async function normalizeWithTransform(options, inputPath, outputPath, libraries)
 
 // —— 无依赖打包路径 ——
 function packOnly(options, inputPath, outputPath) {
-  if (extname(inputPath).toLowerCase() === ".glb") {
+  const isGlb = extname(inputPath).toLowerCase() === ".glb";
+  const rewrite = Boolean(options.baseColor || options.stripMaps);
+  if (isGlb && !rewrite) {
     const glb = readFileSync(inputPath);
     const { json } = readGlb(glb);
     if (!options.dryRun) {
       mkdirSync(dirname(outputPath), { recursive: true });
       writeFileSync(outputPath, glb);
     }
-    return { json, bytes: glb.length };
+    return { json, bytes: glb.length, images: [] };
   }
-  const json = JSON.parse(readFileSync(inputPath, "utf8"));
+  let json;
+  let binary = null;
+  if (isGlb) ({ json, binary } = readGlb(readFileSync(inputPath)));
+  else json = JSON.parse(readFileSync(inputPath, "utf8"));
   const base = dirname(inputPath);
-  const { glb, json: packed } = packGltf(json, (uri) => readFileSync(join(base, decodeURIComponent(uri))));
+  const overrides = new Map();
+  if (options.stripMaps) json = stripMaterialMaps(json);
+  if (options.baseColor) {
+    const path = resolve(options.baseColor);
+    if (!existsSync(path)) throw new Error(`--base-color 不存在：${path}`);
+    const uri = basename(path);
+    overrides.set(uri, readFileSync(path));
+    json = replaceBaseColorImage(json, { uri, name: basename(uri, extname(uri)) });
+  }
+  const images = [];
+  const resolveResource = (uri) => {
+    const bytes = overrides.has(uri) ? overrides.get(uri) : readFileSync(isAbsolute(uri) ? uri : join(base, decodeURIComponent(uri)));
+    if (MIME_BY_EXTENSION[extname(uri).toLowerCase()]) images.push({ uri, bytes: bytes.length });
+    return bytes;
+  };
+  const { glb, json: packed } = packGltf(json, resolveResource, { binary });
   readGlb(glb);
   if (!options.dryRun) {
     mkdirSync(dirname(outputPath), { recursive: true });
     writeFileSync(outputPath, glb);
   }
-  return { json: packed, bytes: glb.length };
+  return { json: packed, bytes: glb.length, images };
 }
 
 export async function main(argv = process.argv.slice(2)) {
@@ -474,16 +635,29 @@ export async function main(argv = process.argv.slice(2)) {
   let snippet;
   let bytes = 0;
   if (options.pack) {
-    const result = packOnly(options, inputPath, outputPath);
+    let result;
+    try {
+      result = packOnly(options, inputPath, outputPath);
+    } catch (error) {
+      console.error(error.message);
+      return 1;
+    }
     bytes = result.bytes;
     const json = result.json;
-    const variants = (json.scenes?.[json.scene || 0]?.nodes || []).map((index) => json.nodes?.[index]?.name).filter(Boolean);
+    const perVariant = options.keepNodes ? variantBounds(json) : [];
+    for (const image of result.images) console.log(`嵌入贴图：${image.uri}（${(image.bytes / 1024).toFixed(0)} KiB）`);
+    for (const variant of perVariant) {
+      const size = boundsSize(variant.bounds);
+      console.log(`变体 ${variant.name}：高 ${round(size.height)} m，冠幅 ${round(Math.max(size.width, size.depth))} m`);
+    }
     snippet = manifestSnippet({
       id: options.id,
       file,
       bounds: gltfBounds(json),
+      heightM: perVariant.length ? Math.max(...perVariant.map(({ bounds }) => boundsSize(bounds).height)) : undefined,
+      spreadM: perVariant.length ? Math.max(...perVariant.map(({ bounds }) => Math.max(boundsSize(bounds).width, boundsSize(bounds).depth))) : undefined,
       triangles: gltfTriangles(json),
-      variants: options.keepNodes ? variants : [],
+      variants: perVariant.map(({ name }) => name),
       license: options.license,
       source: options.source,
       author: options.author,

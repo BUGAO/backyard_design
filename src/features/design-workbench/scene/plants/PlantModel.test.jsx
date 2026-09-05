@@ -1,6 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import * as THREE from "three";
+import { GLTFLoader } from "three-stdlib";
 import { afterEach, describe, expect, test } from "vitest";
 
 import {
@@ -94,20 +95,105 @@ describe("manifest.json schema", () => {
   });
 });
 
-describe("PlantModel public API with the shipped (empty) manifest", () => {
-  test("hasPlantModel is false for every catalogue species and preload is a no-op", () => {
-    for (const id of ["fern", "maple", "hydrangea", "lavender", "custom-1", "", undefined]) expect(hasPlantModel(id)).toBe(false);
-    expect(preloadPlantModels(["fern", "maple"])).toEqual([]);
+describe("PlantModel public API with the shipped manifest (fern bundled)", () => {
+  test("hasPlantModel is true only for fern; preload de-duplicates URLs and never fetches in test mode", () => {
+    expect(hasPlantModel("fern")).toBe(true);
+    for (const id of ["maple", "hydrangea", "lavender", "custom-1", "", undefined]) expect(hasPlantModel(id)).toBe(false);
+    expect(listPlantModelIds()).toEqual(["fern"]);
+    const fern = resolvePlantModel("fern");
+    expect(fern.url).toMatch(/fern[^/]*\.glb$/);
+    expect(fern).toMatchObject({ id: "fern", pivot: "ground-center", fit: "height", alphaTest: 0.5, castShadow: true, receiveShadow: true, license: "CC0-1.0" });
+    expect(fern.variants).toEqual(["fern_02_b", "fern_02_c", "fern_02_a", "fern_02_d"]);
+    expect(preloadPlantModels(["fern", "fern", "maple"])).toEqual([fern.url]);
     expect(preloadPlantModels()).toEqual([]);
-    expect(listPlantModelIds()).toEqual([]);
   });
 
-  test("PlantModelCluster renders nothing (null) when the species has no model, and never registers pointer handlers", () => {
-    const element = PlantModelCluster({ profile: { id: "fern", matureHeightM: 0.6 }, specimens: [{ id: "fern-1", x: 0, z: 0 }], color: "#4a7340" });
-    expect(element).toBeNull();
+  test("PlantModelCluster renders null without a model or specimens, an element for fern, and never registers pointer handlers", () => {
+    const specimens = [{ id: "fern-1", x: 0, z: 0 }];
+    expect(PlantModelCluster({ profile: { id: "maple", matureHeightM: 4 }, specimens, color: "#4a7340" })).toBeNull();
+    expect(PlantModelCluster({ profile: { id: "fern", matureHeightM: 0.6 }, specimens: [], color: "#4a7340" })).toBeNull();
+    const element = PlantModelCluster({ profile: { id: "fern", matureHeightM: 0.6 }, specimens, color: "#4a7340" });
+    expect(element).not.toBeNull();
+    expect(element.props.entry.id).toBe("fern");
+    expect(element.props.specimens).toBe(specimens);
     const source = readFileSync(join(process.cwd(), "src/features/design-workbench/scene/plants/PlantModel.jsx"), "utf8");
     expect(source).not.toMatch(/onPointer(Down|Up|Over|Out|Move)|onClick/);
     expect(source).toContain("useGLTF(entry.url, false, true)");
+  });
+});
+
+// 用 drei 同款的 three-stdlib GLTFLoader 解析打包好的 .glb。
+// - jsdom 环境里全局 ArrayBuffer 是 jsdom 领域的构造器，Node Buffer 的底层 ArrayBuffer 过不了 GLTFLoader 的
+//   `data instanceof ArrayBuffer`，所以先拷进一个用全局构造器新建的 ArrayBuffer；
+// - jsdom 不解码图片：用 GLTFLoader 的插件钩子 loadTexture 直接给一张空 Texture（几何 / 材质 / 节点名照常解析）。
+async function parseShippedGlb(file) {
+  const buffer = readFileSync(join(MODELS_DIR, file));
+  const array = new ArrayBuffer(buffer.byteLength);
+  new Uint8Array(array).set(buffer);
+  const loader = new GLTFLoader().register(() => ({
+    name: "TEST_STUB_TEXTURES",
+    loadTexture: (textureIndex) => {
+      const texture = new THREE.Texture();
+      texture.name = `stub-texture-${textureIndex}`;
+      return Promise.resolve(texture);
+    }
+  }));
+  return new Promise((resolve, reject) => loader.parse(array, "", resolve, reject));
+}
+
+describe("shipped fern.glb end to end", () => {
+  test("GLTFLoader parses four named variants with one MASK double-sided base-colour-only material", async () => {
+    const gltf = await parseShippedGlb("fern.glb");
+    expect(gltf.scene.children.map((child) => child.name)).toEqual(["fern_02_b", "fern_02_c", "fern_02_a", "fern_02_d"]);
+    const materials = new Set();
+    gltf.scene.traverse((object) => {
+      if (object.isMesh) materials.add(object.material);
+    });
+    expect(materials.size).toBe(1);
+    const [material] = materials;
+    expect(material.name).toBe("fern_02");
+    expect(material.alphaTest).toBe(0.5);
+    expect(material.transparent).toBe(false);
+    expect(material.side).toBe(THREE.DoubleSide);
+    expect(material.metalness).toBe(0);
+    expect(material.map).toBeTruthy();
+    expect(material.normalMap).toBeNull();
+    expect(material.roughnessMap).toBeNull();
+    expect(material.aoMap).toBeNull();
+  });
+
+  test("runtime normalisation: every variant becomes one unit-height ground-centred part, 6232 triangles in total", async () => {
+    const gltf = await parseShippedGlb("fern.glb");
+    const entry = resolvePlantModel("fern");
+    const variants = collectModelParts(gltf.scene, entry);
+    expect(variants.map((variant) => variant.name)).toEqual(entry.variants);
+    let triangles = 0;
+    for (const variant of variants) {
+      expect(variant.parts).toHaveLength(1);
+      const [part] = variant.parts;
+      expect(part.materialName).toBe("fern_02");
+      const box = part.geometry.boundingBox;
+      expect(box.min.y).toBeCloseTo(0, 5);
+      expect(box.max.y).toBeCloseTo(1, 5);
+      expect((box.min.x + box.max.x) / 2).toBeCloseTo(0, 5);
+      expect((box.min.z + box.max.z) / 2).toBeCloseTo(0, 5);
+      expect(Math.max(box.max.x - box.min.x, box.max.z - box.min.z)).toBeGreaterThan(1); // 扫描蕨偏宽（高 : 宽 ≈ 1 : 2.3）
+      triangles += part.geometry.index.count / 3;
+      const material = tintedMaterial(part.sourceMaterial, entry, "#4a7340", { materialName: part.materialName });
+      expect(material.alphaTest).toBe(0.5);
+      expect(material.side).toBe(THREE.DoubleSide);
+      expect(material.map).toBe(part.sourceMaterial.map);
+      expect(material.color.getHexString()).toBe("ffffff"); // 清单没有 tint：扫描底色不受选色影响
+      const depth = depthMaterialFor(material);
+      expect(depth.map).toBe(material.map);
+      expect(depth.alphaTest).toBe(0.5);
+      expect(depth.side).toBe(THREE.DoubleSide);
+    }
+    expect(triangles).toBe(entry.triangles);
+    // 一株成株 0.6 m 的观赏蕨：按高度缩放
+    const placement = instancePlacement({ x: 1, y: 0.2, z: 2 }, 0, entry, { id: "fern", matureHeightM: 0.6, matureSpreadM: 0.6 });
+    expect(placement.scale).toBeCloseTo(0.6 * specimenJitter(0), 9);
+    expect(assignVariants(Array.from({ length: 6 }, (_, index) => ({ id: `f${index}` })), variants.length).map((bucket) => bucket.length)).toEqual([2, 2, 1, 1]);
   });
 });
 

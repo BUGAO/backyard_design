@@ -23,7 +23,8 @@ export const SUN_DIRECTION = [2, 4, 2];
 export const SUN_DISTANCE_M = 18;
 export const SUN = {
   color: "#fff1dc",
-  intensity: 2.6,
+  // 2.6 在 ACES 下把草坪压成粉白（集成截图复审），降到 1.9：受光面 ≈ 太阳 1.55 + PMREM 0.7 + 半球 0.4 + 环境 0.15
+  intensity: 1.9,
   shadowMapSize: 2048,
   near: 1,
   far: 45,

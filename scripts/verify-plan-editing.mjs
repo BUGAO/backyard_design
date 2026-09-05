@@ -85,12 +85,18 @@ try {
     await page.waitForTimeout(250);
   };
   const dragging = () => scene.getAttribute("data-dragging");
-  // 上一帧的 draw call 数（等两帧再读，保证读到开关生效后的帧）：叶片是每株几十个 mesh，隐藏后骤降。
-  const drawCalls = () =>
+  // 上一帧的渲染统计（等两帧再读，保证读到开关生效后的帧）：阶段 2C 起植物按物种组实例化（每个部件一个
+  // InstancedMesh），隐藏叶片后 draw call 只少掉叶 / 花 / 足迹部件，三角形数才是「叶片被隐藏」的可靠证据。
+  const drawStats = () =>
     page.evaluate(
       () =>
         new Promise((resolve) =>
-          requestAnimationFrame(() => requestAnimationFrame(() => resolve(window.__garden?.bridgeRef?.current?.get?.()?.gl?.info?.render?.calls ?? null)))
+          requestAnimationFrame(() =>
+            requestAnimationFrame(() => {
+              const render = window.__garden?.bridgeRef?.current?.get?.()?.gl?.info?.render;
+              resolve(render ? { calls: render.calls, triangles: render.triangles } : null);
+            })
+          )
         )
     );
 
@@ -203,16 +209,21 @@ try {
   }
   assert(sampled.length >= 6, `too few specimen centres clear of labels / conflict markers to sample (${sampled.length}, conflicted ${conflicted.size})`);
   const signatureBeforeToggle = await sig();
-  const callsOverlay = await drawCalls();
-  assert(Number.isFinite(callsOverlay) && callsOverlay > 300, `overlay plan view should draw the foliage (hundreds of draw calls), got ${callsOverlay}`);
+  const statsOverlay = await drawStats();
+  assert(statsOverlay && statsOverlay.calls > 40 && statsOverlay.triangles > 10000, `overlay plan view should draw the foliage (instanced plant parts, tens of thousands of triangles), got ${JSON.stringify(statsOverlay)}`);
+  const callsOverlay = statsOverlay.calls;
   const symbolsButton = page.getByRole("button", { name: "平面符号" });
   assert((await symbolsButton.getAttribute("aria-pressed")) === "false", "平面符号 should start unpressed (overlay)");
   await symbolsButton.click();
   await page.waitForTimeout(500);
   assert((await symbolsButton.getAttribute("aria-pressed")) === "true", "平面符号 should be pressed after one click");
   assert((await sig()) === signatureBeforeToggle, "toggling 平面符号 must not change the document signature");
-  const callsSymbols = await drawCalls();
-  assert(callsSymbols > 0 && callsSymbols < callsOverlay * 0.25, `平面符号 should hide the foliage meshes: draw calls ${callsOverlay} → ${callsSymbols} (expected < 25%)`);
+  const statsSymbols = await drawStats();
+  const callsSymbols = statsSymbols?.calls ?? null;
+  assert(
+    statsSymbols && callsSymbols > 0 && callsSymbols < callsOverlay && statsSymbols.triangles < statsOverlay.triangles * 0.5,
+    `平面符号 should hide the foliage meshes: draw calls ${callsOverlay} → ${callsSymbols}, triangles ${statsOverlay.triangles} → ${statsSymbols?.triangles} (expected fewer calls and < 50% triangles)`
+  );
   const shotSymbols = await shot("02-plan-symbols");
   // 像素证据：株心颜色从「叶片 + 淡淡冠幅圆」变成「实心冠幅圆 + 地面」；不同物种的叶片色与组色接近程度不同，
   // 按设计阈值要求至少有株心变化 > 30（常绿灌木 / 观赏草最明显），其余只记录。
@@ -228,9 +239,13 @@ try {
   await page.waitForTimeout(400);
   assert((await symbolsButton.getAttribute("aria-pressed")) === "false", "平面符号 should toggle back to overlay");
   assert((await sig()) === signatureBeforeToggle, "toggling 平面符号 back must not change the document signature");
-  const callsRestored = await drawCalls();
-  assert(Math.abs(callsRestored - callsOverlay) <= callsOverlay * 0.1, `foliage should come back after toggling 平面符号 off: draw calls ${callsOverlay} → ${callsSymbols} → ${callsRestored}`);
-  console.log(`plan symbols: signature unchanged, draw calls ${callsOverlay} → ${callsSymbols} → ${callsRestored}, ${changed.length}/${sampled.length} specimen centres changed > 30 (max ${strongest.id} ${strongest.before} → ${strongest.after} Δ${strongest.distance})`);
+  const statsRestored = await drawStats();
+  const callsRestored = statsRestored?.calls ?? null;
+  assert(
+    statsRestored && Math.abs(callsRestored - callsOverlay) <= callsOverlay * 0.1 && Math.abs(statsRestored.triangles - statsOverlay.triangles) <= statsOverlay.triangles * 0.1,
+    `foliage should come back after toggling 平面符号 off: draw calls ${callsOverlay} → ${callsSymbols} → ${callsRestored}, triangles ${statsOverlay.triangles} → ${statsSymbols.triangles} → ${statsRestored?.triangles}`
+  );
+  console.log(`plan symbols: signature unchanged, draw calls ${callsOverlay} → ${callsSymbols} → ${callsRestored}, triangles ${statsOverlay.triangles} → ${statsSymbols.triangles} → ${statsRestored.triangles}, ${changed.length}/${sampled.length} specimen centres changed > 30 (max ${strongest.id} ${strongest.before} → ${strongest.after} Δ${strongest.distance})`);
 
   // —— 2. F2 手柄：建造模式选中西侧向阳花床 → 东边手柄光标 → Alt 自由缩放 → 撤销 → 吸边缩放 → 旋转 ——
   await page.getByRole("button", { name: "建造模式" }).click();

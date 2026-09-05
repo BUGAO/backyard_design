@@ -16,9 +16,10 @@ import { Planting } from "./Planting.jsx";
 import { SnapGuides } from "./SnapGuides.jsx";
 import { Structures } from "./Structures.jsx";
 import { Terrain } from "./Terrain.jsx";
+import { ToneExposure } from "./ToneExposure.jsx";
 import { TransformHandles } from "./TransformHandles.jsx";
 
-// 场景组合根：相机桥 + 环境 + 地形（含表面 / 多边形顶点手柄 / 绘制预览）+ 硬景观 + 种植 + 幽灵代理体
+// 场景组合根：相机桥 + 曝光（按视角）+ 环境 + 地形（含表面 / 多边形顶点手柄 / 绘制预览）+ 硬景观 + 种植 + 幽灵代理体
 // + 缩放旋转手柄 + 吸附引导线 + 拖动尺寸标注 + 相机装置 + 平面符号。
 // view / insets / fitToken / onCameraChange 从 GardenScene 透传到 CameraRig（正交平面模式与按自由矩形拟合）。
 // 拖拽：useDragTool（地形射线 + 抓取偏移 + window 级监听）取代了虚拟接收面；controlsRef 与 CameraRig 共用，
@@ -106,6 +107,7 @@ export function GardenWorld({
   return (
     <>
       <CameraBridge bridgeRef={bridge} />
+      <ToneExposure view={view} />
       <Environment template={template} view={view} />
       <Terrain template={template} interactive={build} selection={selection} beginDrag={dragTool.beginDrag} onSelect={onSelect} />
       <Structures template={template} interactive={build} selection={selection} beginDrag={dragTool.beginDrag} foliageVisible={foliageVisible} />

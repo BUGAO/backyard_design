@@ -2,6 +2,7 @@ import { act, renderHook, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, test, vi } from "vitest";
 
 import { createBuiltinTemplate, createDefaultState } from "../fixtures.js";
+import { areaPoints } from "../geometry.js";
 import { CANVAS_RECT, clientOf, orbitCamera } from "../interaction/cameras.testkit.js";
 import { resetCursorLayers } from "../interaction/cursor.js";
 import { resetInteraction } from "../interaction/interactionStore.js";
@@ -343,6 +344,68 @@ describe("useDesignEditor：placeFromPalette（从库拖入）", () => {
     expect(result.current.status).toBe("灌木月季已在设计中");
     expect(result.current.state).toBe(before);
     expect(result.current.canUndo).toBe(false);
+  });
+});
+
+describe("useDesignEditor：绘制会话与其他工具互斥", () => {
+  test("switchEditTarget：绘制中切换种植 / 建造先 cancelDraw 再改 editTarget；没在绘制时不调", async () => {
+    const { result } = await setup();
+    const cancelDraw = vi.fn();
+    let drawing = true;
+    result.current.sceneApiRef.current.isDrawing = () => drawing;
+    result.current.sceneApiRef.current.cancelDraw = cancelDraw;
+    act(() => result.current.switchEditTarget("plants"));
+    expect(cancelDraw).toHaveBeenCalledTimes(1);
+    expect(result.current.editTarget).toBe("plants");
+    drawing = false;
+    act(() => result.current.switchEditTarget("build"));
+    expect(cancelDraw).toHaveBeenCalledTimes(1);
+    expect(result.current.editTarget).toBe("build");
+    // 旧桩（没有 isDrawing）也能切换
+    result.current.sceneApiRef.current = { beginAttach: vi.fn(), isActive: () => false };
+    act(() => result.current.switchEditTarget("plants"));
+    expect(result.current.editTarget).toBe("plants");
+  });
+
+  test("库按钮（attach）与拖入画布在绘制中先 cancelDraw：addStructure 取消后才 beginAttach，placeFromPalette 落下前取消", async () => {
+    const { result, beginAttach } = await setup();
+    const order = [];
+    result.current.sceneApiRef.current.isDrawing = () => true;
+    result.current.sceneApiRef.current.cancelDraw = vi.fn(() => order.push("cancelDraw"));
+    beginAttach.mockImplementation(() => {
+      order.push("beginAttach");
+      return true;
+    });
+    act(() => {
+      result.current.addStructure("platform");
+    });
+    expect(order).toEqual(["cancelDraw", "beginAttach"]);
+    expect(result.current.selection?.kind).toBe("structure");
+
+    act(() => {
+      result.current.placeFromPalette({ kind: "terrace" }, 1, 2);
+    });
+    expect(order).toEqual(["cancelDraw", "beginAttach", "cancelDraw"]);
+    expect(selectTemplate(result.current.store.getState()).terraces.at(-1)).toMatchObject({ x: 1, z: 2 });
+    // 无效 payload 不动绘制会话
+    act(() => {
+      result.current.placeFromPalette(null, 1, 2);
+    });
+    expect(order).toHaveLength(3);
+  });
+
+  test("dragVertex（GardenScene 的 onMoveVertex）：吸附器给出的点原样入命令，不再吸 0.1 网格", async () => {
+    const { result } = await setup({ scene: false });
+    act(() => {
+      result.current.onDragStart();
+      result.current.dragVertex("surface", "stair-path", 0, -0.95, 0.34);
+      result.current.onDragEnd({ kind: "vertex", areaKind: "surface", id: "stair-path", index: 0 }, { cancelled: false, mode: "pointer" });
+    });
+    const path = selectTemplate(result.current.store.getState()).surfaces.find((surface) => surface.id === "stair-path");
+    const [x, z] = areaPoints(path)[0];
+    expect(x).toBeCloseTo(-0.95, 6);
+    expect(z).toBeCloseTo(0.34, 6);
+    expect(result.current.undoLabel).toBe("拖动中央台阶与平台顶点");
   });
 });
 

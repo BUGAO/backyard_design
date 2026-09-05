@@ -5,9 +5,11 @@ import {
   areaTopY,
   polygonBounds,
   resolveSpecimenPositions,
+  rotatedRectCorners,
   specimenFootprint,
   structureBaseY,
-  surfaceYAt
+  surfaceYAt,
+  templateSize
 } from "../geometry.js";
 import { SURFACE_KIND_LABELS, structureKindLabel } from "../labels.js";
 import { SURFACE_COLORS } from "./surfaceMaterials.js";
@@ -37,8 +39,13 @@ const SURFACE_FALLBACK_COLOR = "#8f8a7e";
 const DEFAULT_PLANT_COLOR = "#6f9c61";
 // 描边 / 标签抬离区域顶面（geometry.areaTopY）的高度：床板顶 +0.02、禁植区色片 +0.015（= 地面 +0.08）、表面片 +0.02（= 地面 +0.05）。
 const AREA_OUTLINE_LIFT = { area: 0.02, exclusion: 0.015, surface: 0.02 };
-
-const DEG = Math.PI / 180;
+// 标签在平面图上大致占的范围（米）：按拟合缩放（≈ 70 px/m）一条标签约 105 × 21 px。只用来做去重叠估算，不随缩放重算。
+export const LABEL_BOX_M = { width: 1.5, height: 0.3 };
+// 叠放时每级向下错开的像素（一行标签的高度）。
+export const LABEL_STACK_PX = 22;
+// 平面标签总数上限（00-plan 裁决 3：≤ 30）；超出时先保留选中项，再模板项，最后植物组。
+export const LABEL_BUDGET = 30;
+const MAX_LABEL_STACK = 8;
 
 function isSelectedItem(selection, kind, id) {
   return Boolean(selection && selection.kind === kind && selection.id === id);
@@ -72,37 +79,31 @@ function structureFootY(template, structure) {
   return structureBaseY(template, structure) + 0.05;
 }
 
-// 结构的旋转足迹角点（F2 手柄 / F3 吸附 AABB / F4 框选共用）。顺序 nw, ne, se, sw。
-// 与 Structures.jsx 同一约定：rotation.y = −θ，局部 (lx, lz) → 世界 c + lx·u + lz·v，u = (cos θ, sin θ)，v = (−sin θ, cos θ)；
-// 因此 θ = 90° 时局部东端转到世界 +Z（南），平面图上顺时针。
-export function rotatedRectCorners(x, z, width, depth, rotationDeg = 0) {
-  const theta = (rotationDeg || 0) * DEG;
-  const cos = Math.cos(theta);
-  const sin = Math.sin(theta);
-  const hw = (width || 0) / 2;
-  const hd = (depth || 0) / 2;
-  const cx = x || 0;
-  const cz = z || 0;
-  return [
-    [-hw, -hd],
-    [hw, -hd],
-    [hw, hd],
-    [-hw, hd]
-  ].map(([lx, lz]) => [cx + lx * cos - lz * sin, cz + lx * sin + lz * cos]);
+// 结构的旋转足迹角点（F2 手柄 / F3 吸附 AABB / F4 框选共用）住在 geometry.js（纯几何，交互层也用）；这里再导出。
+export { rotatedRectCorners };
+
+// 圆形描边（48 段，绝对坐标，不重复首点）：圆形区域与现有乔木的冠幅都用它。
+function circleOutlinePoints(x, z, radius) {
+  return Array.from({ length: CIRCLE_OUTLINE_SEGMENTS }, (_, index) => {
+    const angle = (index / CIRCLE_OUTLINE_SEGMENTS) * Math.PI * 2;
+    return [(x || 0) + Math.cos(angle) * (radius || 0), (z || 0) + Math.sin(angle) * (radius || 0)];
+  });
 }
 
 // 区域描边顶点（绝对坐标 [x, z]，不重复首点；渲染时闭合）：矩形 4 角、圆 48 段、多边形按顶点。
 export function areaOutlinePoints(area) {
   if (!area) return [];
-  if (area.shape === "circle") {
-    const radius = area.radius || 0;
-    return Array.from({ length: CIRCLE_OUTLINE_SEGMENTS }, (_, index) => {
-      const angle = (index / CIRCLE_OUTLINE_SEGMENTS) * Math.PI * 2;
-      return [(area.x || 0) + Math.cos(angle) * radius, (area.z || 0) + Math.sin(angle) * radius];
-    });
-  }
+  if (area.shape === "circle") return circleOutlinePoints(area.x, area.z, area.radius);
   if (area.shape === "polygon") return polygonOutlinePoints(area);
   return rotatedRectCorners(area.x, area.z, area.width, area.depth, 0);
+}
+
+// 结构描边：现有乔木（kind "tree"）按冠幅画圆（与植株的冠幅圆一致，「平面符号」下不再露出方框里的照片树冠），
+// 其余按 rotationDeg 旋转的矩形足迹。
+export function structureOutlinePoints(structure) {
+  if (!structure) return [];
+  if (structure.kind === "tree") return circleOutlinePoints(structure.x, structure.z, (structure.width || 0) / 2);
+  return rotatedRectCorners(structure.x, structure.z, structure.width, structure.depth, structure.rotationDeg || 0);
 }
 
 export function crownRadius(profile) {
@@ -210,7 +211,7 @@ export function itemOutlines(template, selection = null) {
     outlines.push({
       id: structure.id,
       kind: "structure",
-      points: rotatedRectCorners(structure.x, structure.z, structure.width, structure.depth, structure.rotationDeg || 0).map(([x, z]) => [x, y, z]),
+      points: structureOutlinePoints(structure).map(([x, z]) => [x, y, z]),
       color: selected ? SELECTED_COLOR : OUTLINE_COLORS.structure,
       dashed: false,
       selected
@@ -245,7 +246,23 @@ function areaLabelAnchor(area) {
   };
 }
 
-// 模板项标签：床位 / 禁植区 / 表面 / 台地锚在西北角内侧，结构锚在中心。顺序与 itemOutlines 一致。
+// 横贯花园宽度的结构（挡土墙 / 后侧栅栏）：标签锚在西端内侧而不是中心，避开园心的台阶 / 小径 / 乔木标签。
+export function spansGardenWidth(template, structure) {
+  return (structure?.width || 0) >= templateSize(template).widthM - 1e-6;
+}
+
+function structureLabelAnchor(template, structure) {
+  if (spansGardenWidth(template, structure)) {
+    return {
+      x: (structure.x || 0) - (structure.width || 0) / 2 + ITEM_LABEL_INSET_M,
+      z: (structure.z || 0) - (structure.depth || 0) / 2 + ITEM_LABEL_INSET_M,
+      anchor: "nw"
+    };
+  }
+  return { x: structure.x || 0, z: structure.z || 0, anchor: "center" };
+}
+
+// 模板项标签：床位 / 禁植区 / 表面 / 台地锚在西北角内侧，结构锚在中心（横贯花园的结构锚在西端）。顺序与 itemOutlines 一致。
 export function itemLabels(template, selection = null) {
   const labels = [];
   for (const terrace of template?.terraces || []) {
@@ -279,18 +296,64 @@ export function itemLabels(template, selection = null) {
   pushArea("area", template?.plantableAreas || []);
   pushArea("exclusion", template?.exclusionAreas || []);
   for (const structure of template?.structures || []) {
+    const { x, z, anchor } = structureLabelAnchor(template, structure);
     labels.push({
       id: structure.id,
       kind: "structure",
       text: itemLabelText("structure", structure),
-      x: structure.x || 0,
-      z: structure.z || 0,
+      x,
+      z,
       y: structureFootY(template, structure),
-      anchor: "center",
+      anchor,
       selected: isSelectedItem(selection, "structure", structure.id)
     });
   }
   return labels;
+}
+
+// —— 标签去重叠与预算（PlanSymbols 对模板项标签 + 植物组标签一起做）——
+
+// 标签在平面上的估算盒（米）：nw 锚点从锚点向东南展开，center 锚点以锚点为中心；stack 级数把盒子往南推。
+function labelBox(label, stack, dx, dz) {
+  const shift = stack * dz;
+  if (label.anchor === "nw") return { minX: label.x, maxX: label.x + dx, minZ: label.z + shift, maxZ: label.z + shift + dz };
+  return { minX: label.x - dx / 2, maxX: label.x + dx / 2, minZ: label.z - dz / 2 + shift, maxZ: label.z + dz / 2 + shift };
+}
+
+function boxesOverlap(a, b) {
+  return a.minX < b.maxX && b.minX < a.maxX && a.minZ < b.maxZ && b.minZ < a.maxZ;
+}
+
+// 去重叠：按渲染顺序逐条放置，与前面已放好的标签（含它们的错开量）相撞就再往下错一级（stack + 1），直到不撞为止
+//（最多 MAX_LABEL_STACK 级）。PlanLabel 按 stack × LABEL_STACK_PX 向下平移。盒子按 LABEL_BOX_M 的固定米制尺寸估算
+//（拟合缩放下约一条标签的宽高），不随缩放重算——否则每次缩放都要重渲染全部标签。
+export function stackLabels(labels, { dx = LABEL_BOX_M.width, dz = LABEL_BOX_M.height } = {}) {
+  const placed = [];
+  return (labels || []).map((label) => {
+    let stack = 0;
+    let box = labelBox(label, stack, dx, dz);
+    while (stack < MAX_LABEL_STACK && placed.some((other) => boxesOverlap(box, other))) {
+      stack += 1;
+      box = labelBox(label, stack, dx, dz);
+    }
+    placed.push(box);
+    return { ...label, stack };
+  });
+}
+
+// 标签预算：超过 limit 时先保留选中项，再模板项，最后植物组；留下的标签保持原来的渲染顺序。
+export function budgetLabels(labels, limit = LABEL_BUDGET) {
+  const list = labels || [];
+  if (list.length <= limit) return list;
+  const priority = (label) => (label.selected ? 0 : label.kind === "plant" ? 2 : 1);
+  const kept = new Set(
+    list
+      .map((label, index) => ({ label, index }))
+      .sort((a, b) => priority(a.label) - priority(b.label) || a.index - b.index)
+      .slice(0, limit)
+      .map((entry) => entry.index)
+  );
+  return list.filter((_, index) => kept.has(index));
 }
 
 // 按缩放决定标签是否显示：植物标签 ≥ 40 px/m，模板项标签 ≥ 24 px/m；未知种类按模板项阈值；非数值 zoom（透视相机切换中）不显示。

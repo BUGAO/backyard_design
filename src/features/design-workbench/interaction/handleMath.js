@@ -17,7 +17,19 @@ import { BED_SLAB_HEIGHT, findTemplateItem, groundYAt, roundTo, structureBaseY }
 // 旋转按 1°；吸附回调（F3 的 snapper）给出的值原样采用；中心只清理浮点尾数（1e-4），
 // 这样固定边在轴对齐的情况下严格不动。缩放期间不做 clampTemplateItemPosition。
 
-export const HANDLE_KINDS = ["n", "ne", "e", "se", "s", "sw", "w", "nw", "rotate", "radius"];
+// 矩形手柄的局部方向：[handle, sx, sz]，sx / sz ∈ {−1, 0, 1}。
+const RECT_HANDLES = [
+  ["n", 0, -1],
+  ["ne", 1, -1],
+  ["e", 1, 0],
+  ["se", 1, 1],
+  ["s", 0, 1],
+  ["sw", -1, 1],
+  ["w", -1, 0],
+  ["nw", -1, -1]
+];
+// 全部手柄种类：8 个矩形缩放手柄 + 旋转 + 圆半径（useDragTool.beginHandle 据此拒绝未知手柄）。
+export const HANDLE_KINDS = [...RECT_HANDLES.map(([handle]) => handle), "rotate", "radius"];
 // 像素尺寸（半径）：可见手柄、命中圆、旋转手柄离局部北边的距离。
 export const HANDLE_PX = { edge: 6, corner: 7, rotate: 7, hit: 12, rotateOffset: 28 };
 // 最小尺寸（与选中卡一致）。
@@ -31,17 +43,6 @@ export const MIN_SIZES = {
 export const SIZE_STEP_M = 0.01;
 export const ANGLE_STEP_DEG = 1;
 
-// 矩形手柄的局部方向：[handle, sx, sz]，sx / sz ∈ {−1, 0, 1}。
-const RECT_HANDLES = [
-  ["n", 0, -1],
-  ["ne", 1, -1],
-  ["e", 1, 0],
-  ["se", 1, 1],
-  ["s", 0, 1],
-  ["sw", -1, 1],
-  ["w", -1, 0],
-  ["nw", -1, -1]
-];
 const HANDLE_AXES = Object.fromEntries(RECT_HANDLES.map(([handle, sx, sz]) => [handle, { x: sx, z: sz }]));
 // 手柄方向在 (x, z) 平面里的角度（从 +x 向 +z 量，+z = 屏幕下方）。
 const HANDLE_ANGLES = { e: 0, se: 45, s: 90, sw: 135, w: 180, nw: 225, n: 270, ne: 315, radius: 0 };

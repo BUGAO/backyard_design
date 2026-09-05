@@ -96,3 +96,7 @@ export const SURFACE_KIND_LABELS = {
 export const SURFACE_OPTIONS = Object.entries(SURFACE_KIND_LABELS);
 
 export const surfaceKindLabel = (value) => SURFACE_KIND_LABELS[value] || value;
+
+// 多边形绘制中的提示（工具条替换视角提示、状态栏「正在绘制X」都用它）：文案放在标签层，
+// usePolygonDraw / SceneToolbar / useDesignEditor 共用，store 层不再反向依赖交互层。
+export const DRAW_HINT = "点击添加顶点 · 点首个顶点或 Enter 闭合 · Backspace 退一步 · Esc 取消";

@@ -1,6 +1,7 @@
 import { Grid, Sky } from "@react-three/drei";
 
 import { templateSize } from "../geometry.js";
+import { SNAP_MAJOR_M } from "../interaction/snapping.js";
 
 // 场景环境：背景色、雾、天空与灯光；plan（正交俯视）模式下换成"纸面"环境：
 //   - 不挂雾：正交相机在 60m 高处所有片元深度都 ≈ 60，雾会把整屏吞成背景色；
@@ -27,8 +28,9 @@ export function Environment({ template, view }) {
 
 // drei Grid 的着色器把 position.xzy 交换后直接躺在 XZ 平面，无需旋转；mesh 没有事件
 // handler，r3f 不会对它做射线检测。台地顶面也铺一层，否则上层台地会把草坪网格盖住。
+// 细格 = 吸附层的 SNAP_MAJOR_M（0.5m 主格；吸附本身按 SNAP_GRID_M 0.1m），两处只有一份数字。
 const GRID_PROPS = {
-  cellSize: 0.5,
+  cellSize: SNAP_MAJOR_M,
   sectionSize: 5,
   cellColor: "#a9b39c",
   sectionColor: "#6f7f63",

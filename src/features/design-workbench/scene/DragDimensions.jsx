@@ -13,14 +13,27 @@ import { itemExtent } from "../interaction/snapping.js";
 
 const MINUS = "−";
 
-export function formatMeters(value) {
-  return `${(Number.isFinite(value) ? value : 0).toFixed(2)} m`;
+// 两位小数；吸到别的项的边后尺寸 / 坐标会带上候选边的精度（平台西边 −1.125 → 宽 4.475、中心 −3.3625），
+// 两位放不下时用刚好放得下的三 / 四位——与选中卡里的数字一致，存储值不动；1 厘米以内的值一律两位（−0.001 → 0.00）。
+export function fixedMeters(value) {
+  const number = Number.isFinite(value) ? value : 0;
+  if (Math.abs(number) >= 0.01) {
+    for (const digits of [2, 3, 4]) {
+      const text = number.toFixed(digits);
+      if (Math.abs(Number(text) - number) < 1e-9) return text;
+    }
+  }
+  return number.toFixed(2);
 }
 
-// 坐标：两位小数，负号用排版减号（U+2212），−0.00 归 0.00。
+export function formatMeters(value) {
+  return `${fixedMeters(value)} m`;
+}
+
+// 坐标：两位小数（吸附边的精度需要时三 / 四位），负号用排版减号（U+2212），−0.00 归 0.00。
 export function formatCoord(value) {
-  const fixed = Math.abs(Number.isFinite(value) ? value : 0).toFixed(2);
-  const negative = value < 0 && fixed !== "0.00";
+  const fixed = fixedMeters(Math.abs(Number.isFinite(value) ? value : 0));
+  const negative = value < 0 && Number(fixed) !== 0;
   return `${negative ? MINUS : ""}${fixed}`;
 }
 

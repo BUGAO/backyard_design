@@ -1,7 +1,7 @@
 import { LayoutGrid, Magnet, Maximize2, RotateCcw, ScanEye, Shapes, ZoomIn } from "lucide-react";
 
 import { selectPlanStyle, selectSnapEnabled, setSnapEnabled, togglePlanStyle, useInteraction } from "../interaction/interactionStore.js";
-import { DRAW_HINT } from "../interaction/usePolygonDraw.js";
+import { DRAW_HINT } from "../labels.js";
 
 // 相机操作提示：按视角给出一行文案（工具条同一行左侧，不可点）。
 export const VIEW_HINTS = {
@@ -11,7 +11,7 @@ export const VIEW_HINTS = {
 };
 // 点击库按钮后对象吸附在指针上（attach 模式）时替换视角提示：状态栏放不下整句操作说明。
 export const ATTACH_HINT = "移动指针定位 · 点击落下 · Esc 取消";
-// 多边形绘制中（interactionStore.draw 非空）替换视角提示；文案定义在绘制工具里（状态栏也用）。
+// 多边形绘制中（interactionStore.draw 非空）替换视角提示；文案定义在 labels.js（状态栏也用）。
 export { DRAW_HINT };
 // 「吸附」开关的悬停提示（须提到 Alt：按住 Alt 临时反转吸附）。
 export const SNAP_TITLE = "网格 / 边缘吸附（按住 Alt 临时反转）";

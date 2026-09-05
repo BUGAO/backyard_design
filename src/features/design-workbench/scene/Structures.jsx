@@ -8,8 +8,10 @@ import { FoliageCards } from "./plants/FoliageCards.jsx";
 // 挡土墙 / 台阶 / 围栏 / 平台 / 现有乔木，全部由 template.structures 参数生成。
 // 指针事件挂在每个结构的定位 group 上（结构整体就是合理的命中体），
 // 建造模式下悬停显示白色足迹、光标 grab，按下交给交互层 beginDrag(event, target)。
+// foliageVisible=false（平面模式「平面符号」开关，与 Planting 同一开关）只隐藏现有乔木的树冠：树干 / 分枝、
+// 命中体与足迹照常。
 
-export function Structures({ template, interactive, selection, beginDrag }) {
+export function Structures({ template, interactive, selection, beginDrag, foliageVisible = true }) {
   return (
     <group>
       {(template?.structures || []).map((structure) => (
@@ -20,13 +22,14 @@ export function Structures({ template, interactive, selection, beginDrag }) {
           interactive={interactive}
           selected={isSelected(selection, "structure", structure.id)}
           beginDrag={beginDrag}
+          foliageVisible={foliageVisible}
         />
       ))}
     </group>
   );
 }
 
-function StructureItem({ structure, baseY, interactive, selected, beginDrag }) {
+function StructureItem({ structure, baseY, interactive, selected, beginDrag, foliageVisible = true }) {
   const { hovered, bind } = useHoverable({ interactive, kind: "structure", id: structure.id });
   const rotation = [0, -((structure.rotationDeg || 0) * Math.PI) / 180, 0];
   const footprint = { x: structure.x, z: structure.z, width: structure.width, depth: structure.depth, y: baseY + 0.05 };
@@ -38,14 +41,14 @@ function StructureItem({ structure, baseY, interactive, selected, beginDrag }) {
         onPointerDown={interactive ? (event) => beginDrag(event, { kind: "structure", id: structure.id }) : undefined}
         {...bind}
       >
-        <StructureBody structure={structure} />
+        <StructureBody structure={structure} foliageVisible={foliageVisible} />
       </group>
       {selected ? <SelectionFootprint {...footprint} /> : hovered ? <HoverFootprint {...footprint} /> : null}
     </group>
   );
 }
 
-function StructureBody({ structure }) {
+function StructureBody({ structure, foliageVisible = true }) {
   switch (structure.kind) {
     case "retaining-wall":
       return <RetainingWall structure={structure} />;
@@ -56,7 +59,7 @@ function StructureBody({ structure }) {
     case "platform":
       return <Platform structure={structure} />;
     case "tree":
-      return <ExistingTree structure={structure} />;
+      return <ExistingTree structure={structure} foliageVisible={foliageVisible} />;
     default:
       return <Platform structure={structure} />;
   }
@@ -145,8 +148,8 @@ function Platform({ structure }) {
   );
 }
 
-// 场地既有乔木（如成年李子树）：树干 + 分枝 + 贴图树冠，尺寸由数据决定。
-function ExistingTree({ structure }) {
+// 场地既有乔木（如成年李子树）：树干 + 分枝 + 贴图树冠，尺寸由数据决定；「平面符号」下树冠隐藏（树干留着）。
+function ExistingTree({ structure, foliageVisible = true }) {
   const height = Math.max(structure.height || 2.5, 1.2);
   const canopy = Math.max(structure.width || 2.4, 1);
   const trunkHeight = height * 0.55;
@@ -164,7 +167,9 @@ function ExistingTree({ structure }) {
         <cylinderGeometry args={[0.06, 0.1, trunkHeight * 0.58, 8]} />
         <meshStandardMaterial color="#5b3a26" roughness={0.9} />
       </mesh>
-      <FoliageCards color={structure.color || "#728c5a"} width={canopy} height={height * 0.62} y={height * 0.68} seed={0.4} cards={5} />
+      <group visible={foliageVisible}>
+        <FoliageCards color={structure.color || "#728c5a"} width={canopy} height={height * 0.62} y={height * 0.68} seed={0.4} cards={5} />
+      </group>
     </group>
   );
 }

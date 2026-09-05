@@ -332,6 +332,33 @@ describe("createSnapper（useDragTool 的 snapper 接缝）", () => {
     expect(snapper.angle(97, { alt: true })).toBe(97);
   });
 
+  test("角手柄一帧内先后吸 x / z：一轴未命中不清另一轴的引导线（每轴各一条），end() 全清", () => {
+    const snapper = make({ prefs: () => ({ enabled: true }) });
+    const corner = { kind: "handle", itemKind: "area", id: "sunny-west-bed", handle: "ne" };
+    // 东边 −1.11 吸台阶下石板平台西边 −1.125；北边 −0.8 附近没有候选 → 网格，但 x 的引导线要留着
+    expect(snapper.edge(corner, "x", -1.11)).toBe(-1.125);
+    expect(snapper.edge(corner, "z", -0.8)).toBe(-0.8);
+    expect(selectGuides(interactionStore.getState())).toEqual([expect.objectContaining({ axis: "x", value: -1.125, id: "stair-landing", edge: "min" })]);
+    // z 也命中（李子树根系保护区南缘 −1.28）→ 两条；x 再未命中只清 x
+    expect(snapper.edge(corner, "z", -1.3)).toBe(-1.28);
+    expect(selectGuides(interactionStore.getState()).map((guide) => [guide.axis, guide.value, guide.id])).toEqual([
+      ["x", -1.125, "stair-landing"],
+      ["z", -1.28, "plum-root-zone"]
+    ]);
+    expect(snapper.edge(corner, "x", 2)).toBe(2);
+    expect(selectGuides(interactionStore.getState()).map((guide) => [guide.axis, guide.value])).toEqual([["z", -1.28]]);
+    // Alt 只清该轴
+    expect(snapper.edge(corner, "z", -1.3, { alt: true })).toBe(-1.3);
+    expect(selectGuides(interactionStore.getState())).toEqual([]);
+    expect(snapper.edge(corner, "x", -1.11)).toBe(-1.125);
+    snapper.end();
+    expect(selectGuides(interactionStore.getState())).toEqual([]);
+    // 下一次移动手势从零开始：不带上一手势的手柄引导线
+    expect(snapper.edge(corner, "x", -1.11)).toBe(-1.125);
+    snapper.move({ kind: "structure", id: "stair-landing" }, { x: 4.02, z: 3.67, y: 0 });
+    expect(selectGuides(interactionStore.getState()).some((guide) => guide.id === "stair-landing")).toBe(false);
+  });
+
   test("旋转结构的手柄只吸网格，不吸其他项的边", () => {
     const rotated = {
       ...template,

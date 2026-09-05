@@ -690,6 +690,33 @@ describe("useDragTool：多边形顶点与绘制守卫", () => {
     expect(callbacks.onDragEnd).toHaveBeenCalledWith(insertTarget, { cancelled: false, mode: "pointer" });
   });
 
+  test("边中点手柄插入后 store 里的目标只剩顶点本身（尺寸标注按活顶点显示），会话目标仍是插入目标", () => {
+    const { tool, tick, callbacks, at, downEvent } = setup();
+    const midpoint = { x: 0.85, z: 1.65 };
+    const insertTarget = { kind: "vertex", areaKind: "surface", id: "stair-path", index: 3, insert: true, at: midpoint };
+    act(() => {
+      tool.beginDrag(downEvent([midpoint.x, pathY + 0.04, midpoint.z]), insertTarget);
+    });
+    expect(interactionStore.getState().drag.target).toEqual({ kind: "vertex", areaKind: "surface", id: "stair-path", index: 3 });
+    act(() => {
+      window.dispatchEvent(pointerEvent("pointermove", at([0, pathY + 0.04, 2.5])));
+      tick();
+    });
+    // 每帧写回的 drag 只换 last，目标不带 insert / at
+    expect(interactionStore.getState().drag.target).toEqual({ kind: "vertex", areaKind: "surface", id: "stair-path", index: 3 });
+    expect(interactionStore.getState().drag.last).not.toBeNull();
+    act(() => window.dispatchEvent(pointerEvent("pointerup", at([0, pathY + 0.04, 2.5]))));
+    expect(callbacks.onDragEnd).toHaveBeenCalledWith(insertTarget, { cancelled: false, mode: "pointer" });
+  });
+
+  test("未知手柄种类：beginDrag 拒绝，不开批次、不关 controls", () => {
+    const { tool, controlsRef, callbacks, downEvent } = setup();
+    expect(tool.beginDrag(downEvent([-2.2, 1, -0.55]), { kind: "handle", itemKind: "area", id: "sunny-west-bed", handle: "diag" })).toBe(false);
+    expect(controlsRef.current.enabled).toBe(true);
+    expect(callbacks.onDragStart).not.toHaveBeenCalled();
+    expect(interactionStore.getState().drag).toBeNull();
+  });
+
   test("找不到多边形 / 非多边形区域 / 越界索引：不开始、不关 controls", () => {
     const { tool, controlsRef, callbacks, downEvent } = setup();
     expect(tool.beginDrag(downEvent([0, 0, 0]), { kind: "vertex", areaKind: "area", id: "sunny-west-bed", index: 0 })).toBe(false);
@@ -715,5 +742,20 @@ describe("useDragTool：多边形顶点与绘制守卫", () => {
     expect(interactionStore.getState().drag).toBeNull();
     interactionStore.setState({ draw: null });
     expect(shouldIgnorePointerMissed()).toBe(false);
+  });
+
+  test("绘制守卫：interactionStore.draw 非空时 beginAttach 返回 false（不叠会话、不关 controls）；绘制结束后照常", () => {
+    const { tool, controlsRef, callbacks } = setup();
+    interactionStore.setState({ draw: { spec: { areaKind: "surface", surface: "path" }, points: [[1, 2]], cursor: null, closable: false } });
+    const target = { kind: "structure", id: "stair-landing" };
+    expect(tool.beginAttach(target)).toBe(false);
+    expect(tool.isActive()).toBe(false);
+    expect(controlsRef.current.enabled).toBe(true);
+    expect(callbacks.setDragging).not.toHaveBeenCalled();
+    expect(interactionStore.getState().drag).toBeNull();
+    interactionStore.setState({ draw: null });
+    expect(tool.beginAttach(target)).toBe(true);
+    expect(tool.isActive()).toBe(true);
+    act(() => tool.cancelDrag());
   });
 });

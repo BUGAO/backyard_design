@@ -6,11 +6,13 @@ import {
   CIRCLE_OUTLINE_SEGMENTS,
   CROWN_MIN_RADIUS_M,
   ITEM_LABEL_INSET_M,
+  LABEL_BUDGET,
   LABEL_MIN_ZOOM,
   OUTLINE_COLORS,
   SELECTED_COLOR,
   SURFACE_OUTLINE_COLORS,
   areaOutlinePoints,
+  budgetLabels,
   crownRadius,
   crownSymbols,
   itemLabelText,
@@ -18,7 +20,10 @@ import {
   itemOutlines,
   plantGroupLabels,
   rotatedRectCorners,
-  shouldShowLabel
+  shouldShowLabel,
+  spansGardenWidth,
+  stackLabels,
+  structureOutlinePoints
 } from "./planSymbols.js";
 
 const template = createBuiltinTemplate();
@@ -246,6 +251,73 @@ describe("itemLabels / itemLabelText：模板项标签", () => {
     // 多边形没有有效顶点时退回锚点本身
     const empty = itemLabels({ surfaces: [{ id: "e", shape: "polygon", surface: "path", x: 3, z: 4, points: [] }] });
     expect(empty[0]).toMatchObject({ x: 3, z: 4, anchor: "center" });
+  });
+});
+
+describe("structureOutlinePoints：现有乔木按冠幅画圆", () => {
+  test("kind tree → 48 段圆（半径 = 宽 / 2），其余结构仍是旋转矩形；itemOutlines 里的李子树是圆", () => {
+    const tree = template.structures.find((structure) => structure.kind === "tree");
+    const circle = structureOutlinePoints(tree);
+    expect(circle).toHaveLength(CIRCLE_OUTLINE_SEGMENTS);
+    for (const [x, z] of circle) expect(Math.hypot(x - tree.x, z - tree.z)).toBeCloseTo(tree.width / 2);
+    expect(structureOutlinePoints(template.structures.find((structure) => structure.kind === "platform"))).toHaveLength(4);
+    expect(structureOutlinePoints(null)).toEqual([]);
+    expect(byId(itemOutlines(templateWithSurfaces), "plum-tree").points).toHaveLength(CIRCLE_OUTLINE_SEGMENTS);
+  });
+});
+
+describe("标签锚点（横贯花园的结构）与去重叠 / 预算", () => {
+  test("挡土墙 / 栅栏与花园同宽 → 标签锚在西端内侧（nw）；平台 / 乔木仍锚在中心", () => {
+    const wall = template.structures.find((structure) => structure.id === "retaining-wall");
+    expect(spansGardenWidth(template, wall)).toBe(true);
+    expect(spansGardenWidth(template, template.structures.find((structure) => structure.id === "stair-landing"))).toBe(false);
+    const labels = itemLabels(templateWithSurfaces);
+    const wallLabel = byId(labels, "retaining-wall");
+    expect(wallLabel.anchor).toBe("nw");
+    expect(wallLabel.x).toBeCloseTo(-6.4 + ITEM_LABEL_INSET_M);
+    expect(wallLabel.z).toBeCloseTo(0.15 - 0.19 + ITEM_LABEL_INSET_M);
+    expect(byId(labels, "rear-fence").anchor).toBe("nw");
+    expect(byId(labels, "stair-landing")).toMatchObject({ anchor: "center", x: 0, z: 2 });
+    expect(byId(labels, "plum-tree")).toMatchObject({ anchor: "center", x: 0, z: -2 });
+  });
+
+  test("stackLabels：栅栏与其前的灌木行标签相撞 → 后者 stack 1；台阶标签与小径（nw）和挡土墙都撞 → 跳到两者之下；不相撞全为 0", () => {
+    const fence = { id: "fence", kind: "structure", x: 0, z: -3.6, anchor: "center" };
+    const hedge = { id: "evergreen", kind: "plant", x: 0.3125, z: -3.5, anchor: "center" };
+    expect(stackLabels([fence, hedge]).map((label) => label.stack)).toEqual([0, 1]);
+    // 渲染顺序：表面 → 结构（挡土墙先于台阶）
+    const path = { id: "path", kind: "surface", x: -0.8, z: -0.35, anchor: "nw" };
+    const wall = { id: "wall", kind: "structure", x: 0, z: 0.15, anchor: "center" };
+    const stairs = { id: "stairs", kind: "structure", x: 0, z: -0.05, anchor: "center" };
+    const stacked = stackLabels([path, wall, stairs]);
+    expect(stacked.map((label) => label.id)).toEqual(["path", "wall", "stairs"]);
+    // 小径与挡土墙互不相撞（各自 0）；台阶错一行仍撞挡土墙，再错一行才空出来
+    expect(byId(stacked, "path").stack).toBe(0);
+    expect(byId(stacked, "wall").stack).toBe(0);
+    expect(byId(stacked, "stairs").stack).toBe(2);
+    const apart = stackLabels([fence, { ...hedge, z: 0 }, { ...path, x: 3 }]);
+    expect(apart.every((label) => label.stack === 0)).toBe(true);
+    expect(stackLabels([])).toEqual([]);
+    expect(stackLabels(undefined)).toEqual([]);
+    // 夹具里：同心的乔木标签错到根系保护区标签之下；台阶标签错开小径标签
+    const fixture = stackLabels([...itemLabels(templateWithSurfaces), ...plantGroupLabels(state, template, plantsById)]);
+    expect(byId(fixture, "plum-root-zone").stack).toBe(0);
+    expect(byId(fixture, "plum-tree").stack).toBe(1);
+    expect(byId(fixture, "central-stairs").stack).toBeGreaterThan(byId(fixture, "stair-path").stack);
+    expect(byId(fixture, "sunny-west-bed").stack).toBe(0);
+  });
+
+  test("budgetLabels：≤ 30 原样返回；超出时先留选中项、再模板项、最后植物组，并保持渲染顺序", () => {
+    const items = Array.from({ length: 25 }, (_, index) => ({ id: `a${index}`, kind: "area", selected: false }));
+    const plants = Array.from({ length: 10 }, (_, index) => ({ id: `p${index}`, kind: "plant", selected: index === 9 }));
+    const all = [...items, ...plants];
+    expect(LABEL_BUDGET).toBe(30);
+    expect(budgetLabels(items)).toBe(items);
+    const kept = budgetLabels(all);
+    expect(kept).toHaveLength(30);
+    expect(kept.map((label) => label.id)).toEqual([...items.map((label) => label.id), "p0", "p1", "p2", "p3", "p9"]);
+    expect(budgetLabels(all, 2).map((label) => label.id)).toEqual(["a0", "p9"]);
+    expect(budgetLabels(undefined)).toEqual([]);
   });
 });
 

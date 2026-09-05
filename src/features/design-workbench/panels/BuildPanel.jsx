@@ -8,6 +8,8 @@ import { STRUCTURE_KIND_LABELS, SURFACE_OPTIONS, structureKindLabel } from "../l
 // 结构库 / 矩形与圆形区域按钮：点击 → 添加后吸附到指针（attach 模式，Workbench 负责）；按钮内的 <span> 可直接拖到画布。
 // 「多边形种植床 / 多边形禁植区」与表面（小径 / 铺装 / 砾石 / 草坪 / 木平台）按钮：点击 → onDrawPolygon(spec) 进入画布逐点绘制
 // （Enter 闭合、Esc 取消）；表面把手拖到画布仍放一块默认矩形。
+// 各组标题的说明文字放在 .subtitle-note 里：选中卡停靠进左栏后面板只剩约 2/3 高，样式表隐藏说明段与这些注释，
+// 三组入口按钮不用滚动就能看到（plan-layout.css）。
 
 function PaletteHandle({ payload, icon: Icon = Plus, children }) {
   return (
@@ -32,7 +34,7 @@ export function BuildPanel({ template, layoutDirty, onMeta, onAddBed, onAddExclu
         <p className="summary-text">当前是内置模板。地形/结构修改在保存时会另存为自定义布局，并自动应用到当前设计。</p>
       ) : null}
       {layoutDirty ? <p className="summary-text warning-text">有未保存的布局修改。</p> : null}
-      <h3 className="layout-subtitle">结构库（点击后跟着指针放置，或直接拖到画布）</h3>
+      <h3 className="layout-subtitle">结构库<span className="subtitle-note">（点击后跟着指针放置，或直接拖到画布）</span></h3>
       <div className="layout-add-grid">
         {Object.keys(STRUCTURE_KIND_LABELS).map((kind) => (
           <button type="button" key={kind} onClick={() => onAddStructure(kind)} aria-label={`添加${structureKindLabel(kind)}`}>
@@ -43,7 +45,7 @@ export function BuildPanel({ template, layoutDirty, onMeta, onAddBed, onAddExclu
           <PaletteHandle payload={{ kind: "terrace" }}>台地</PaletteHandle>
         </button>
       </div>
-      <h3 className="layout-subtitle">种植区域（多边形：在画布上逐点绘制，Enter 闭合、Esc 取消）</h3>
+      <h3 className="layout-subtitle">种植区域<span className="subtitle-note">（多边形：在画布上逐点绘制，Enter 闭合、Esc 取消）</span></h3>
       <div className="layout-add-grid">
         <button type="button" onClick={() => onAddBed()} aria-label="添加种植床">
           <PaletteHandle payload={{ kind: "bed" }}>种植床</PaletteHandle>
@@ -61,7 +63,7 @@ export function BuildPanel({ template, layoutDirty, onMeta, onAddBed, onAddExclu
           <PenTool size={14} /> 多边形禁植区
         </button>
       </div>
-      <h3 className="layout-subtitle">表面（点击后在画布上逐点绘制轮廓，拖到画布则放一块矩形；小径 / 铺装 / 木平台阻挡种植，草坪 / 砾石不阻挡）</h3>
+      <h3 className="layout-subtitle">表面<span className="subtitle-note">（点击后在画布上逐点绘制轮廓，拖到画布则放一块矩形；小径 / 铺装 / 木平台阻挡种植，草坪 / 砾石不阻挡）</span></h3>
       <div className="layout-add-grid">
         {SURFACE_OPTIONS.map(([surface, label]) => (
           <button type="button" key={surface} className="draw-tool" onClick={() => onDrawPolygon?.({ areaKind: "surface", surface })} aria-label={`添加${label}`}>

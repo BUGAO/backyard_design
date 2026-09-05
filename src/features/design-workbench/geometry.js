@@ -105,6 +105,30 @@ export function circlePolygonPoints(radius, segments = 16) {
   });
 }
 
+// Corners of a width × depth rectangle centred on (x, z) and rotated by
+// rotationDeg, in the order nw, ne, se, sw. Same convention as Structures.jsx
+// (rotation.y = −θ): local (lx, lz) → world c + lx·u + lz·v with
+// u = (cos θ, sin θ), v = (−sin θ, cos θ), so θ = 90° turns the local east end
+// towards world +Z (south) — clockwise on the plan. Shared by the plan symbols,
+// snapping (rotated structure AABB) and box selection.
+const DEG = Math.PI / 180;
+
+export function rotatedRectCorners(x, z, width, depth, rotationDeg = 0) {
+  const theta = (rotationDeg || 0) * DEG;
+  const cos = Math.cos(theta);
+  const sin = Math.sin(theta);
+  const hw = (width || 0) / 2;
+  const hd = (depth || 0) / 2;
+  const cx = x || 0;
+  const cz = z || 0;
+  return [
+    [-hw, -hd],
+    [hw, -hd],
+    [hw, hd],
+    [-hw, hd]
+  ].map(([lx, lz]) => [cx + lx * cos - lz * sin, cz + lx * sin + lz * cos]);
+}
+
 // Absolute outline of an area: polygon offsets + anchor; rectangles give their
 // 4 corners, circles a 32-gon (outlines / snapping; containment stays exact).
 export function areaPoints(area) {
@@ -346,7 +370,7 @@ export function normalizePolygonArea(area, absPoints) {
     shape: "polygon",
     x,
     z,
-    points: points.map(([px, pz]) => [roundTo(px - x, 0.01), roundTo(pz - z, 0.01)])
+    points: relativePoints(points, x, z).map(([dx, dz]) => [roundTo(dx, 0.01), roundTo(dz, 0.01)])
   };
 }
 

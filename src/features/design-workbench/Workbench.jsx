@@ -34,7 +34,8 @@ import { VersionReview } from "./VersionReview.jsx";
 //   SEAM:surfaces             表面与床位 / 禁植区共用 AreaCard（表面类型下拉）；拖入画布的表面 payload 走 editor.placeFromPalette
 //   SEAM:polygon              多边形绘制与顶点编辑：建造面板的多边形 / 表面按钮 ↔ editor.drawPolygonArea；GardenScene 的
 //                             onCommitPolygon / onCancelPolygon / onRejectPolygon ↔ editor.commitPolygon / cancelPolygon / rejectPolygon，
-//                             onMoveVertex / onInsertVertex ↔ editor.moveVertex / insertVertex；绘制中快捷键放行（isDrawing）
+//                             onMoveVertex / onInsertVertex ↔ editor.dragVertex（吸附后的点不再吸网格）/ insertVertex；
+//                             绘制中快捷键放行（isDrawing）；种植 / 建造切换（switchEditTarget）先取消绘制
 export function Workbench({ api }) {
   const editor = useDesignEditor(api);
   // SEAM:shortcuts
@@ -102,7 +103,7 @@ export function Workbench({ api }) {
     commitPolygon,
     cancelPolygon,
     rejectPolygon,
-    moveVertex,
+    dragVertex,
     insertVertex,
     resetTerrain,
     switchEditTarget,
@@ -183,7 +184,7 @@ export function Workbench({ api }) {
             onMovePlant={movePlant}
             onMoveTemplateItem={moveTemplateItem}
             onResizeTemplateItem={updateTemplateItem}
-            onMoveVertex={moveVertex}
+            onMoveVertex={dragVertex}
             onInsertVertex={insertVertex}
             onCommitPolygon={commitPolygon}
             onCancelPolygon={cancelPolygon}

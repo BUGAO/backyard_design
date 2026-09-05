@@ -1,5 +1,4 @@
-import { findTemplateItem, isPolygon, polygonBounds, templateSize } from "../geometry.js";
-import { rotatedRectCorners } from "../scene/planSymbols.js";
+import { findTemplateItem, isPolygon, polygonBounds, rotatedRectCorners, templateSize } from "../geometry.js";
 import { interactionStore, selectSnap, setGuides } from "./interactionStore.js";
 
 // 吸附（纯函数 + 会话对象）：0.1m 网格、其他模板项的边 / 中心线、花园边界；引导线写入 interactionStore.guides。
@@ -50,7 +49,7 @@ export function isAxisAligned(rotationDeg = 0) {
 
 // 项相对锚点 (x, z) 的范围：{ minDx, maxDx, minDz, maxDz, circle, radius, rotated }
 //   矩形：±width/2、±depth/2；圆：±radius；多边形（points 是相对锚点的偏移）：相对点的包围盒；
-//   结构按 rotationDeg 取旋转角点（planSymbols.rotatedRectCorners）的包围盒，rotated = 非轴对齐（只吸尺寸与中心）。
+//   结构按 rotationDeg 取旋转角点（geometry.rotatedRectCorners）的包围盒，rotated = 非轴对齐（只吸尺寸与中心）。
 export function itemExtent(kind, item) {
   if (!item) return null;
   if (item.shape === "circle") {
@@ -259,7 +258,8 @@ export function effectiveSnap(prefs, modifiers) {
 //   getPrefs     () => { enabled }，缺省读 interactionStore.snap
 // 返回：
 //   move(target, point, modifiers)        → { x, z, ...point }（未吸附时原样返回同一对象）
-//   edge(target, axis, value, modifiers)  → 手柄运动边（"x" | "z" 轴上的世界坐标）吸候选边或网格
+//   edge(target, axis, value, modifiers)  → 手柄运动边（"x" | "z" 轴上的世界坐标）吸候选边或网格；
+//                                           角手柄一帧内先后按 x / z 各调一次，每轴的引导线各自保留（一轴未命中不清另一轴）
 //   size(value, modifiers)                → 尺寸 / 半径吸 0.1
 //   angle(deg, modifiers)                 → 旋转吸 15°
 //   end()                                 → 清空引导线（每个手势结束时调用）
@@ -268,6 +268,18 @@ export function createSnapper({ templateRef, stateRef, viewRef, getPrefs } = {})
   const template = () => templateRef?.current;
   const isPlan = () => viewRef?.current === "top";
   void stateRef;
+  // 手柄手势里每轴一条引导线（设计文档 01 §3.1）：x / z 各自记住最近一次 edge() 的结果，一起发布。
+  const axisGuides = { x: null, z: null };
+
+  function resetAxisGuides() {
+    axisGuides.x = null;
+    axisGuides.z = null;
+  }
+
+  function publishAxisGuide(axis, guide) {
+    axisGuides[axis === "x" ? "x" : "z"] = guide;
+    setGuides([axisGuides.x, axisGuides.z].filter(Boolean));
+  }
 
   function resolve(target) {
     const kind = target.kind === "handle" ? target.itemKind : target.kind;
@@ -281,6 +293,7 @@ export function createSnapper({ templateRef, stateRef, viewRef, getPrefs } = {})
 
   function move(target, point, modifiers) {
     if (!target || !point) return point;
+    resetAxisGuides();
     const { grid, edges } = effectiveSnap(prefs(), modifiers);
     if (!grid && !edges) {
       setGuides([]);
@@ -316,7 +329,7 @@ export function createSnapper({ templateRef, stateRef, viewRef, getPrefs } = {})
     if (!target || !Number.isFinite(value)) return value;
     const { grid, edges } = effectiveSnap(prefs(), modifiers);
     if (!grid && !edges) {
-      setGuides([]);
+      publishAxisGuide(axis, null);
       return value;
     }
     const { kind, item, extent } = resolve(target);
@@ -325,11 +338,11 @@ export function createSnapper({ templateRef, stateRef, viewRef, getPrefs } = {})
       const result = snapEdgeValue(value, axis === "x" ? targets.xs : targets.zs);
       if (result.matched) {
         const span = axis === "x" ? [item.z + extent.minDz, item.z + extent.maxDz] : [item.x + extent.minDx, item.x + extent.maxDx];
-        setGuides([guideFor(axis, result.matched, span)]);
+        publishAxisGuide(axis, guideFor(axis, result.matched, span));
         return result.value;
       }
     }
-    setGuides([]);
+    publishAxisGuide(axis, null);
     return grid ? roundToStep(value, SNAP_GRID_M) : value;
   }
 
@@ -344,6 +357,7 @@ export function createSnapper({ templateRef, stateRef, viewRef, getPrefs } = {})
   }
 
   function end() {
+    resetAxisGuides();
     setGuides([]);
   }
 

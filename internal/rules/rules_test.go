@@ -254,6 +254,31 @@ func TestEvaluateKeepsLegacyStairPathExclusionWording(t *testing.T) {
 	}
 }
 
+func TestEvaluateReportsSharedStairPathIDOnce(t *testing.T) {
+	// A pre-surfaces custom template restored with 恢复默认地形 used to carry the
+	// stairs in both lists under the same id: the exclusion branch already
+	// reports it, the surface branch must not add a duplicate.
+	plants := catalog.DefaultPlants()
+	template := catalog.DefaultGardenTemplate()
+	template.ExclusionAreas = append(template.ExclusionAreas, domain.SpatialArea{ID: "stair-path", Name: "中央台阶与平台", Shape: "rectangle", X: 0, Z: 0.5, Width: 1.9, Depth: 2.3})
+	state := domain.DefaultDesignState()
+	state.Plants = []domain.PlantSelection{
+		{PlantID: "rose", ZoneID: "sunny-side-beds", X: 0, Z: 0.8, Count: 1, Color: "#d96f85", Enabled: true, Specimens: []domain.PlantSpecimen{{ID: "rose-1", X: 0, Z: 0.8}}},
+	}
+
+	result := rules.Evaluate(state, plants, template)
+
+	clearance := 0
+	for _, warning := range result.HardWarnings {
+		if warning.Code == "path_clearance" {
+			clearance++
+		}
+	}
+	if clearance != 1 {
+		t.Fatalf("expected exactly one path_clearance warning for the shared stair-path id, got %d: %#v", clearance, result.HardWarnings)
+	}
+}
+
 func TestEvaluateBuiltinStairPathSurfaceLinksFeatureID(t *testing.T) {
 	plants := catalog.DefaultPlants()
 	template := catalog.DefaultGardenTemplate()

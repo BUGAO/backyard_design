@@ -217,6 +217,21 @@ describe("usePolygonDraw", () => {
     expect(isDrawing()).toBe(false);
   });
 
+  test("只有两个顶点时点回首顶点：按「顶点不足」拒绝、不落成与首顶点重合的第三点；三个点后同一点击即闭合", () => {
+    const { tool, callbacks, click } = setup();
+    act(() => tool.beginDraw({ areaKind: "area" }));
+    act(() => click(0, 0));
+    act(() => click(2, 0));
+    act(() => click(0.02, 0.01));
+    expect(callbacks.onReject).toHaveBeenLastCalledWith(DRAW_REJECTIONS.tooFew);
+    expect(draw().points).toEqual([[0, 0], [2, 0]]);
+    expect(callbacks.onCommit).not.toHaveBeenCalled();
+    act(() => click(2, 2));
+    act(() => click(0.02, 0.01));
+    expect(callbacks.onCommit).toHaveBeenCalledWith({ areaKind: "area" }, [[0, 0], [2, 0], [2, 2]]);
+    expect(callbacks.onReject).toHaveBeenCalledTimes(1);
+  });
+
   test("addVertex / undoVertex / finishDraw 也可由场景 API 直接调用（Playwright / 门面）", () => {
     const { tool, callbacks } = setup();
     expect(tool.addVertex(1, 1)).toBe(false);

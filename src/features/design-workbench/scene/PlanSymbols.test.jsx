@@ -1,3 +1,4 @@
+import { Html, Line } from "@react-three/drei";
 import { act, render, screen } from "@testing-library/react";
 import * as THREE from "three";
 import { afterEach, describe, expect, test, vi } from "vitest";
@@ -17,15 +18,16 @@ vi.mock("@react-three/fiber", () => ({
     r3f.frame = callback;
   }
 }));
+// 两个桩都是 vi.fn：记忆化测试按调用次数判断哪些叶子真的重渲染了。
 vi.mock("@react-three/drei", () => ({
-  Html: ({ children, center, wrapperClass, zIndexRange }) => (
+  Html: vi.fn(({ children, center, wrapperClass, zIndexRange }) => (
     <div className={wrapperClass} data-center={String(Boolean(center))} data-zindex={zIndexRange.join(",")}>
       {children}
     </div>
-  ),
-  Line: ({ points, dashed, color, lineWidth }) => (
+  )),
+  Line: vi.fn(({ points, dashed, color, lineWidth }) => (
     <i data-outline="" data-points={points.length} data-dashed={String(Boolean(dashed))} data-color={color} data-width={lineWidth} />
-  )
+  ))
 }));
 
 const template = createBuiltinTemplate();
@@ -103,14 +105,49 @@ describe("PlanSymbols（烟雾）", () => {
     expect(outlines().at(-1)).toBe(gold[0]);
   });
 
-  test("描边：每个模板项一条闭合折线（矩形 5 点、圆 49 点、六边形 7 点），只有禁植区虚线", () => {
+  test("描边：每个模板项一条闭合折线（矩形 5 点、圆形禁植区与现有乔木的冠幅圆 49 点、六边形 7 点），只有禁植区虚线", () => {
     render(<PlanSymbols state={state} template={templateWithSurfaces} plantsById={plantsById} selection={null} />);
     const all = outlines();
     expect(all).toHaveLength(ITEM_COUNT);
     expect(all.filter((outline) => outline.dataset.dashed === "true")).toHaveLength(1);
     const pointCounts = all.map((outline) => Number(outline.dataset.points)).sort((a, b) => a - b);
-    expect(pointCounts).toEqual([5, 5, 5, 5, 5, 5, 5, 5, 7, 49]);
+    expect(pointCounts).toEqual([5, 5, 5, 5, 5, 5, 5, 7, 49, 49]);
     expect(all.every((outline) => outline.dataset.width === "1.25")).toBe(true);
+  });
+
+  test("相撞的标签往下错行：同心的乔木标签压在根系保护区标签之下一行，台阶标签错开小径标签；不相撞的 stack 为 0", () => {
+    render(<PlanSymbols state={state} template={templateWithSurfaces} plantsById={plantsById} selection={null} />);
+    expect(screen.getByText("李子树根系保护区").dataset.stack).toBe("0");
+    const tree = screen.getByText("成年李子树");
+    expect(tree.dataset.stack).toBe("1");
+    expect(tree.style.transform).toBe("translateY(22px)");
+    expect(Number(screen.getByText("中央台阶").dataset.stack)).toBeGreaterThan(Number(screen.getByText("中央台阶与平台").dataset.stack));
+    expect(screen.getByText("西侧向阳花床").dataset.stack).toBe("0");
+    expect(screen.getByText("西侧向阳花床").style.transform).toBe("");
+    // 横贯花园的挡土墙 / 栅栏标签锚在西端（左上角落在锚点），不再与园心的台阶 / 小径标签打架
+    expect(screen.getByText("灰色砌块挡土墙").closest(".plan-label-wrap").dataset.center).toBe("false");
+    expect(screen.getByText("后侧雪松栅栏").closest(".plan-label-wrap").dataset.center).toBe("false");
+  });
+
+  test("拖拽每帧提交的模板克隆：结构相同的克隆不重渲染任何描边 / 标签（按值记忆化），挪一张床只重建它自己的描边与标签", () => {
+    Line.mockClear();
+    Html.mockClear();
+    const view = render(<PlanSymbols state={state} template={templateWithSurfaces} plantsById={plantsById} selection={null} />);
+    const lineCalls = Line.mock.calls.length;
+    const htmlCalls = Html.mock.calls.length;
+    expect(lineCalls).toBe(ITEM_COUNT);
+    expect(htmlCalls).toBe(state.plants.length + ITEM_COUNT);
+    view.rerender(<PlanSymbols state={state} template={JSON.parse(JSON.stringify(templateWithSurfaces))} plantsById={plantsById} selection={null} />);
+    expect(Line.mock.calls.length).toBe(lineCalls);
+    expect(Html.mock.calls.length).toBe(htmlCalls);
+
+    const moved = {
+      ...templateWithSurfaces,
+      plantableAreas: templateWithSurfaces.plantableAreas.map((area) => (area.id === "sunny-west-bed" ? { ...area, x: area.x + 0.5 } : area))
+    };
+    view.rerender(<PlanSymbols state={state} template={moved} plantsById={plantsById} selection={null} />);
+    expect(Line.mock.calls.length).toBe(lineCalls + 1);
+    expect(Html.mock.calls.length).toBe(htmlCalls + 1);
   });
 
   test("缩放档：zoom 跨过 40 只收起植物标签，跨过 24 再收起模板项标签，只在跨越时重渲染", () => {

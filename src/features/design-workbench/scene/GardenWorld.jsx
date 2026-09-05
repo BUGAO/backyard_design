@@ -71,6 +71,8 @@ export function GardenWorld({
   const viewRef = useLatestRef(view);
   const snapper = useMemo(() => createSnapper({ templateRef, stateRef, viewRef }), [templateRef, stateRef, viewRef]);
   const planStyle = useInteraction(selectPlanStyle);
+  // 「平面符号」（仅平面视角）：植株与现有乔木都只留冠幅圆 / 描边，叶片与树冠隐藏
+  const foliageVisible = view !== "top" || planStyle !== "symbols";
   const build = editTarget === "build";
   const dragTool = useDragTool({
     bridgeRef: bridge,
@@ -105,7 +107,7 @@ export function GardenWorld({
       <CameraBridge bridgeRef={bridge} />
       <Environment template={template} view={view} />
       <Terrain template={template} interactive={build} selection={selection} beginDrag={dragTool.beginDrag} onSelect={onSelect} />
-      <Structures template={template} interactive={build} selection={selection} beginDrag={dragTool.beginDrag} />
+      <Structures template={template} interactive={build} selection={selection} beginDrag={dragTool.beginDrag} foliageVisible={foliageVisible} />
       <Planting
         state={state}
         template={template}
@@ -114,7 +116,7 @@ export function GardenWorld({
         selection={selection}
         conflictSpecimenIds={conflictSpecimenIds}
         beginDrag={dragTool.beginDrag}
-        foliageVisible={view !== "top" || planStyle !== "symbols"}
+        foliageVisible={foliageVisible}
       />
       <TransformHandles template={template} selection={selection} interactive={build} beginDrag={dragTool.beginDrag} />
       <SnapGuides template={template} view={view} />

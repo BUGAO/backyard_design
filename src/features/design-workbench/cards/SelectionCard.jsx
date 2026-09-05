@@ -93,9 +93,9 @@ export function SelectionCard({
       onSelect={onSelect}
       update={(patch) => updateTemplateItem(selection.kind, item.id, patch)}
       updateZone={(patch) => updateZone(item.zoneId || item.id, patch)}
-      rename={(name) => renameArea(item.id, name)}
+      rename={(name) => renameArea(item.id, name, { kind: selection.kind })}
       remove={() => removeTemplateItem(selection.kind, item.id)}
-      moveVertex={(index, x, z) => moveVertex(selection.kind, item.id, index, x, z, { coalesceKey: `vertex:${item.id}:${index}` })}
+      moveVertex={(index, x, z) => moveVertex(selection.kind, item.id, index, x, z, { coalesceKey: `vertex:${item.id}:${index}`, snap: false })}
       removeVertex={(index) => removeVertex(selection.kind, item.id, index)}
       convertToPolygon={() => convertAreaToPolygon(selection.kind, item.id)}
       sealHistory={sealHistory}
@@ -354,7 +354,7 @@ function AreaCard({ area, kind, zone, vertexIndex, onSelect, update, updateZone,
           </label>
         </div>
       ) : (
-        <p className="card-hint">{isSurface ? SURFACE_HINT : "落入禁植区的植物会触发硬性警告（如树根保护、小径净空）。"}</p>
+        <p className="card-hint">{isSurface ? SURFACE_HINT : "落入禁植区的植物会触发硬性警告（如树根保护）；小径 / 铺装请用「表面」。"}</p>
       )}
       <button type="button" className="icon-button danger" onClick={remove} aria-label={`删除${area.name}`}>
         <Trash2 size={14} /> 删除该区域

@@ -40,7 +40,7 @@ cmd/server/main.go        # 入口：SQLite（GARDEN_DB_PATH，默认 data/garde
 internal/
   domain/    types.go     # 领域类型 + CustomPlant.Profile() + MergedProfiles()（目录+自定义合并）
   catalog/   catalog.go    # 46 种内置植物档案（中文名+拉丁名+完整习性+人民币成本）+ 内置后院模板
-  spatial/   spatial.go    # 坐标 → 分区/禁植区解析（矩形/圆形）
+  spatial/   spatial.go    # 坐标 → 禁植区 / 表面 / 分区解析（矩形 / 圆形 / 多边形，Go 与前端同一套点在多边形内判定）+ 模板校验
   rules/     rules.go      # 属性驱动规则引擎：有序量表邻接兼容 + 空间冲突 + 6 项分类得分
   prompts/   prompts.go    # 结构化 brief + 确定性英文图像 prompt（自定义模板用通用地形描述）
   planting/  pack.go       # 种植清单（含自定义植物，成本/间距/备注）
@@ -52,13 +52,16 @@ src/
   styles.css              # 设计令牌 + 面板样式；顶部 @import 四个阶段 1 分层样式文件
   styles/                 # interaction.css（拖拽态/触摸）editor.css（撤销重做按钮、快捷键说明）
                           # plan-layout.css（平面模式面板布局、停靠选中卡、视角工具条）palette.css（库按钮拖拽把手、拖入高亮）
+                          # 阶段 2A：plan-symbols.css（平面标签）handles.css（手柄层）snapping.css（吸附开关、尺寸标注）polygon.css（绘制按钮、顶点行）
   features/design-workbench/
     Workbench.jsx         # 容器：useDesignEditor(api) + 面板开合 / 视角 / 快捷键接线 + JSX 布局（SEAM:* 注释标出阶段 1 的接缝）
     GardenScene.jsx       # <section data-view data-dragging data-camera data-scene-signature> + Canvas + 视角工具条 + 从库拖入区
     VersionReview.jsx     # 效果图生成（provider 选择 + 截图底图）、上传、评审、画廊
     PlantingPack.jsx      # 种植清单（人民币）
     geometry.js           # 模板驱动几何纯函数：边界、groundYAt / surfaceYAt（含床板厚度）、structureBaseY、环形布点、
-                          # nextDropPoint / nextTemplateDropPoint（螺旋找空位）、clamp、roundTo、findTemplateItem、状态归一化
+                          # nextDropPoint / nextTemplateDropPoint（螺旋找空位）、clamp、roundTo、findTemplateItem、状态归一化；
+                          # 阶段 2A：多边形（areaPoints / areaContains / polygonProblem / normalizePolygonArea 唯一写入者 / 插删点）、
+                          # 表面常量（SURFACE_KINDS / SURFACE_Y）、areaTopY、rotatedRectCorners（旋转结构足迹，符号 / 吸附共用）
     labels.js  fixtures.js  foliage.js  fields.jsx   # 中文标签 / 测试夹具 / 程序化植被贴图与材质缓存 / 数字与高度步进控件
     store/                # 状态层（zustand vanilla，每个 Workbench 实例一份）
       history.js          #   纯函数撤销内核：record / undo / redo、批次 begin / end / cancel、合并键滑动窗口（500ms）、上限 100
@@ -68,31 +71,48 @@ src/
       useDesignEditor.js  #   门面：服务端生命周期（设计 / 模板 / 版本 / 评估防抖）、attach 模式、拖拽批次回调、保存布局后清历史
       EditorStoreProvider.jsx  # context 提供 store 实例（选中卡直接取 sealHistory / renameArea）
     interaction/          # 交互层：指针 → 世界坐标 → 命令
+      dom.js              #   isTypingTarget（无依赖：快捷键与绘制工具的键盘监听共用）
       pointerToGround.js  #   groundHitAlongRay：射线 ∩ {0} ∪ 台地标高平面，台地侧壁 slab 兜底（纯函数，jsdom 可测）
       cameraRay.js        #   clientX/Y → NDC → 当前相机射线 / 地面点（按下、移动、HTML5 drop 同一路径）
       dragMath.js         #   拖拽目标中心、基座高度、抓取偏移
       useDragTool.js      #   拖拽工具：r3f 按下进入，window 级 move / up / cancel / blur / Esc 接管，rAF 节流，同步禁用 OrbitControls；
-                          #   pointer / attach 两种模式；>3px 拖拽或落下后的 click 不算"点空"
-      interactionStore.js #   zustand vanilla：drag / hover / ghost（放在 React 之外，原生监听器同步读取）
-      cursor.js           #   分层光标 drag > ghost > hover，清空时写 ""（交给 CSS）
+                          #   pointer / attach 两种模式；>3px 拖拽或落下后的 click 不算"点空"；阶段 2A 加 handle（缩放 / 旋转）与
+                          #   vertex（多边形顶点，插入 + 拖动一条历史）目标、修饰键快照（Alt 反转吸附）、snapper 接缝、绘制守卫
+      handleMath.js       #   缩放 / 旋转手柄的纯数学：局部坐标系、按下快照、对边固定的补丁、手柄水平面求交、光标
+      snapping.js         #   吸附：0.1m 网格 + 其他项的边 / 中心线 + 花园边界（吸边不吸中心、边优先于网格、每轴一条引导线）；
+                          #   createSnapper 是 useDragTool 的 snapper 接缝（move / edge / size / angle / end）
+      usePolygonDraw.js   #   多边形绘制工具：window 级监听（OrbitControls 保持可用）、≤3px 点击落顶点（吸 0.1 网格）、
+                          #   靠近首顶点 / Enter 闭合、Esc 取消、⌫ 退一步；会话写 interactionStore.draw
+      interactionStore.js #   zustand vanilla：drag / hover / ghost / planStyle / snap / guides / draw（放在 React 之外，原生监听器同步读取）
+      cursor.js           #   分层光标 drag > tool > ghost > hover（tool = 绘制中的十字），清空时写 ""（交给 CSS）
+      storage.testkit.js  #   测试用的内存 localStorage（吸附偏好）
       HitProxy.jsx        #   不可见圆柱命中代理（共享几何按株缩放）+ 悬停白色地环 / 白色足迹
       GhostProxy.jsx      #   从库拖入时跟随指针的幽灵代理体（圆盘 + 圆柱 / 盒子）
       paletteDrag.js      #   HTML5 DnD：库按钮 <span draggable> 的 payload 编解码、画布拖入区（MIME 门控、rAF 节流幽灵落点）
       CameraBridge.jsx  sceneApi.js  frame.js   # 相机桥 get()（正交切换后取到新相机）/ 场景 API（dev 下 window.__garden）/ rAF 小工具
     scene/                # 渲染层（Canvas 内）
-      GardenWorld.jsx     #   组合根：CameraBridge + Environment + Terrain + Structures + Planting + GhostProxy + CameraRig + PlanSymbols
+      GardenWorld.jsx     #   组合根：CameraBridge + Environment + Terrain（含 PolygonHandles / DrawPreview）+ Structures + Planting
+                          #   + TransformHandles + SnapGuides + DragDimensions + GhostProxy + CameraRig + PlanSymbols（plan 模式）
       cameras.jsx         #   cameraPresetsFor、planFit（按自由矩形拟合）、CameraRig（正交相机 + 同一个 OrbitControls 两套映射）、cameraSnapshot
       Environment.jsx     #   背景 / 雾 / Sky / 灯光；plan 模式换"纸面"环境 + PlanGrid（0.5m 细格 / 5m 主格，草坪与台地顶面各一层）
-      Terrain.jsx  Structures.jsx  Planting.jsx  markers.jsx   # 数据驱动地形 / 硬景观 / 种植（造型体 + 命中代理）/ 选中足迹与冲突标记
-      SceneToolbar.jsx    #   视角工具条（环绕 / 正面 / 平面 / 适应 / 重置）+ 相机操作提示行（attach 期间换成放置提示）
-      PlanSymbols.jsx     #   阶段 2 占位：平面符号与标签（今天返回 null，只在 plan 模式挂载）
+      Terrain.jsx  Structures.jsx  Planting.jsx  markers.jsx   # 数据驱动地形（矩形 / 圆形 / 多边形床、表面、禁植区）/ 硬景观 / 种植
+                          #   （造型体 + 命中代理，foliageVisible 开关）/ 选中足迹、多边形描线（软渲染退化 lineLoop）与冲突标记
+      surfaceMaterials.js #   表面（小径 / 铺装 / 砾石 / 草坪 / 木平台）的底色与程序化贴图（按种类缓存）
+      PolygonHandles.jsx  DrawPreview.jsx   # 选中多边形的顶点 / 边中点手柄；绘制预览（折线、橡皮筋、闭合虚线、压暗描边 + 半透明填充）
+      TransformHandles.jsx  SnapGuides.jsx  DragDimensions.jsx   # 像素大小恒定的缩放 / 旋转手柄；红色吸附引导线；拖动时的尺寸标注
+      SceneToolbar.jsx    #   视角工具条（环绕 / 正面 / 平面 / 适应 / 重置）+ 相机操作提示行（attach / 绘制期间换提示）+「吸附」「平面符号」开关
+      PlanSymbols.jsx  PlanLabel.jsx  planSymbols.js   # 平面符号：冠幅圆（两个 InstancedMesh）、模板项描边（drei Line）、名称标签（drei Html，
+                          #   缩放阈值过滤、≤ 30 条预算、相撞往下错行）；纯函数在 planSymbols.js，叶子按值记忆化
       plants/GardenPlant.jsx  forms.jsx  FoliageCards.jsx   # form 分派器 + 16 个造型器（不挂任何指针事件）+ 交叉叶卡
     panels/               # PlantPanel（植物库，拖拽源）BuildPanel（结构库，拖拽源）ScorePanel VersionPanel DesignBar HistoryControls ShortcutLegend
     cards/SelectionCard.jsx   # 选中上下文卡（左栏打开时停靠进左栏，收起时浮在左下）
     hooks/useEditorShortcuts.js   # window 级快捷键：⌘Z / ⇧⌘Z / ⌃Y、Delete、Esc、方向键、R、?；输入控件 / 输入法 / 拖拽中放行
     layout/useOverlayInsets.js    # ResizeObserver 量出左右面板 / 顶栏 / 模式切换条占掉的像素 → 平面模式按自由矩形拟合
 scripts/                  # 本地启动脚本 + Playwright：verify-scene / closed-loop-smoke / verify-plan-mode / drag-accuracy-probe / stage1-shots
+                          # 阶段 2A：verify-plan-editing（符号 / 手柄 / 吸附）/ verify-polygon（画小径 → 通行净空）/ stage2a-shots；
+                          # 共用辅助在 scripts/lib/garden-verify.mjs（像素采样、拟合断言、探测）
 docs/plans/2026-09-03-stage1/   # 阶段 1 执行计划（裁决与契约）与三份设计（交互层 / 状态层 / 平面模式+布局+拆分）
+docs/plans/2026-09-04-stage2/   # 阶段 2 执行计划（裁决与契约）与三份设计（编辑器功能 / 多边形与表面 / 植物精细化）
 ```
 
 测试与脚本依赖的导入路径 `./Workbench.jsx`、`./GardenScene.jsx`、`./geometry.js`、`./fixtures.js` 在拆分前后保持不变。
@@ -149,6 +169,8 @@ SQLite 四张表，大字段 JSON 文本存储：`designs`（可变工作稿）�
 ### 5.2 状态层（`store/`）
 
 - **文档 = 历史单元**：`doc = { state, templateDraft, layoutDirty }` 作为一个不可变整体入历史栈；`selection` / `editTarget` / `catalog` / `placement` 不入历史。每个 Workbench 实例一份 `zustand/vanilla` store（`EditorStoreProvider` 经 context 提供），动作名与参数与拆分前的 Workbench 函数一致（`updatePlant / movePlant / addPlant(profile, at?) / editTemplate / moveTemplateItem / …`），新增 `removeSpecimen / renameArea / deleteSelection / nudgeSelection / rotateSelection / undo / redo / beginBatch / endBatch / cancelBatch / loadDocument / replaceDocument`。
+- **选择集形状**（阶段 2A）：`selection = { kind: "plant" | "structure" | "terrace" | "area" | "exclusion" | "surface", id, index?, vertexIndex? }`——`surface` 是第三个区域列表 `template.surfaces`（材质 path / paving / gravel / lawn / deck），`vertexIndex` 表示选中了多边形区域的某个顶点（Delete 删点、方向键微调该点）。多边形 `points` 是相对锚点的偏移，`geometry.normalizePolygonArea` 是唯一写入者（锚点 = 质心，0.01 取整），Go 只校验不改写。
+- **阶段 2A 的接缝**：手柄缩放 / 旋转直接在拖拽批次内复用 `updateTemplateItem`（不加新命令，标签「调整X尺寸」/「旋转X」）；多边形工具走 `addSurface / addPolygonArea / updateAreaPoints / moveVertex / insertVertex / removeVertex / convertAreaToPolygon`（插入 + 拖动合成一条历史）；`moveVertex(…, { snap: false })` 供已经拿到最终坐标的调用方（拖拽吸附器、卡片 0.01 输入）跳过命令层的 0.1 网格；`renameArea(id, name, { kind })` 按种类找对象（旧自定义模板里禁植区与表面可能共用 `stair-path`，`resetTerrain` 会把与内置表面同 id 的禁植区去掉）；门面 `useDesignEditor` 保证同一时刻只有一个活的工具——库按钮 attach、拖入画布、种植 / 建造切换都先取消进行中的多边形绘制。
 - **命令是纯函数** `(doc, ctx, …args) => doc'`（`commands.js`）；没有变化时返回原 `doc`，store 的 `commit` 因而不入栈、不置脏（无效的移动 / 步进不产生幻影撤销条目）。
 - **三种合并成一条历史**（`history.js`）：批次（`beginBatch / endBatch(label) / cancelBatch`，拖拽期间每帧提交都不入栈，松手按批次起点记一条，取消回滚到起点）；合并键（同一字段 500ms 滑动窗口内连续键入只记第一条，输入框失焦 `sealHistory` 封口）；上限 100。
 - **快捷键**（`hooks/useEditorShortcuts.js`，window 级）：⌘Z/⌃Z 撤销、⇧⌘Z/⌃Y/⌃⇧Z 重做、Delete/⌫ 删除选中（单株 → 删该株并 count−1；整组 → 删组；模板项 → 删项，床位级联 zone）、Esc（取消放置 → 关说明 → 取消选中）、方向键微调 0.1m（Shift 0.5m，↑=北=z−）、R/⇧R 结构 ±15°、? 切换说明。焦点在输入控件、输入法合成中、或 `interactionStore.drag` 非空（拖拽进行中，Esc 交给拖拽工具）时全部放行。
@@ -162,7 +184,8 @@ SQLite 四张表，大字段 JSON 文本存储：`designs`（可变工作稿）�
 - **拖拽工具**（`useDragTool`）：r3f `onPointerDown` 进入，之后 window 级 `pointermove / pointerup / pointercancel / blur / Escape` 接管（指针可离开画布）；每帧最多一次求解与一次 setState（rAF 节流）；按下时**同步**置 `controls.enabled = false`（不依赖 React 重渲染），松手前先落地最后一帧。`onDragStart(target) / onDragEnd(target, { cancelled, mode })` 是与撤销层唯一的接缝。旧的 `DragPlane` / `useDragSession` 已删除。
 - **命中代理与悬停**：每株一个 `visible={false}` 的共享圆柱命中体（three 0.185 Raycaster 与 r3f 9 事件系统都不过滤 visible），半径 = 冠幅/2（≥0.25m）、高 = 株高（≥0.4m）；16 个造型器与叶卡不再挂任何指针事件，透明矩形误选的根因随之消失。悬停：植株白色细地环，结构 / 床位 / 台地白色足迹描边，光标 `grab`；r3f 按距离派发 over 并 `stopPropagation`，重叠植株只高亮最近一株；拖拽期间忽略 over、触摸不做 hover。
 - **从库入画布**两条路：① 点击库按钮 = **attach 模式**——先在 `nextDropPoint`（从默认落点螺旋找空位，新对象不叠在同一点）添加并选中，再吸附到指针上跟随，画布内点击落下、画布外按下原地落下、Esc 取消并连同刚添加的对象一起回滚；② **HTML5 拖拽**——`draggable` 放在按钮内的 `<span>`（Firefox 对 `<button>` 不触发 dragstart），画布 section 只对 `application/x-garden-palette` MIME 做 `preventDefault`，`GhostProxy` 订阅 `interactionStore.ghost` 显示落点幽灵，drop 时同一条射线路径确定落点。
-- **光标约定**：分层 `drag > ghost > hover`，全部清空时写空字符串 `""`（不是 `"auto"`），让 CSS（plan 模式的 `grab`）接管。
+- **光标约定**：分层 `drag > tool > ghost > hover`（tool = 多边形绘制的十字），全部清空时写空字符串 `""`（不是 `"auto"`），让 CSS（plan 模式的 `grab`）接管。
+- **手柄 / 吸附 / 绘制**（阶段 2A）：手柄是 mesh（走 r3f raycast，`calculateScaleFactor` 每帧钉像素大小），指针与手柄所在水平面求交而不是地形求解，按下快照、对边固定、幂等；吸附经 `createSnapper` 接缝——吸边不吸中心、边吸附（0.15m 内，红色引导线，每轴一条）优先于 0.1m 网格、旋转结构只吸尺寸与中心、植株仅平面模式吸中心、Alt 临时反转（工具条「吸附」开关持久化到 localStorage）；吸到别的项的边后尺寸 / 坐标带上候选边的精度（平台西边 −1.125 → 宽 4.475），存储值不再取整，尺寸标注按需显示三 / 四位小数；多边形绘制是 window 级监听的会话（`interactionStore.draw`），绘制中 `beginDrag / beginAttach` 拒绝、画布点空不清选中、快捷键放行。
 - **点空守卫**：拖动超过 3px 松手或 attach 落下后紧随的 click 不算"点空"；草坪底座用 click（带 delta 阈值 + 草坪必须是最近命中）而不是 pointerdown 清选中，平面模式平移 / 环绕模式旋转都不会丢选中。
 
 ### 5.4 平面模式与相机（`scene/cameras.jsx`、`layout/`）
@@ -171,7 +194,7 @@ SQLite 四张表，大字段 JSON 文本存储：`designs`（可变工作稿）�
 - **按自由矩形拟合**：`useOverlayInsets` 用 ResizeObserver 量出左右面板 / 顶栏 / 模式切换条占掉的像素（侧栏只在明显伸到顶部浮层带以下 24px 时才算遮挡，底部固定 64px 留给工具条；「布局已修改」提示条不参与测量），`planFit()` 把花园（四周 1m 留白）居中拟合到剩下的自由矩形；自由矩形小于 240px 时忽略 insets 整幅拟合。正交相机下 1 世界米 = zoom 像素。
 - **进入 plan 的联动**（`Workbench`）：右栏自动收起（离开时恢复）、左栏变窄（`min(300px, 24vw)`）、选中卡停靠进左栏、`<main>` 加 `plan-mode` class 与 `data-view`。`Environment` 在 plan 模式不挂雾与 Sky（正交下会被吞掉 / 露出盒底）、关阴影、铺 `PlanGrid`。
 - **CameraRig 的稳定规则**（评审后定型）：拟合值只依赖花园尺寸、画布像素宽高与 insets 数值（不按 r3f `size` 对象引用记忆化，它每次 Canvas 渲染都换新对象）；透视预设 effect 绝不依赖拟合值（面板开合、状态栏变化都不能把用户转过的环绕视角拉回预设），正交拟合只在视角切换、拟合值变化与「适应花园」（`fitToken`）时重新施加；**拖拽期间冻结拟合**（中途面板开合 / resize 只在松手后生效，否则被拖对象会跳）。「重置视角」总是回到环绕视角并重新施加预设。相机快照经 `onCameraChange` 直写 `section[data-camera]`（不走 React state）。
-- `PlanSymbols` 是阶段 2 的槽位（平面符号 / 名称标签），只在 plan 模式挂载，今天返回 null。
+- `PlanSymbols`（只在 plan 模式挂载）：每株一个冠幅圆（两个 InstancedMesh，`depthTest:false`）、模板项描边（drei `Line`，禁植区虚线，现有乔木按冠幅画圆）、名称标签（drei `Html`，`pointer-events:none`，`zIndexRange=[12,1]` 压在面板之下；植物标签 ≥ 40 px/m、模板项标签 ≥ 24 px/m 才显示，总数 ≤ 30，相撞的往下错行）；「平面符号」开关隐藏叶片与树冠只留符号。
 
 ### 5.5 坐标语义集中在 `geometry.js`
 
@@ -190,14 +213,16 @@ SQLite 四张表，大字段 JSON 文本存储：`designs`（可变工作稿）�
 | 层 | 命令 | 说明 |
 |---|---|---|
 | Go 单测 | `go test ./...` | 各包 + 模板 CRUD / 渲染 / 上传 / 删除端点（`GOTOOLCHAIN=local`） |
-| 前端测试 | `npm test` | 21 个文件 / 151 用例：撤销内核与命令（history / commands / editorStore / useDesignEditor）、交互层纯函数与拖拽工具（pointerToGround / dragMath / useDragTool / paletteDrag / cursor / interactionStore）、相机与拟合（cameras / CameraRig）、浮层插入量与平面布局（useOverlayInsets / planLayout）、快捷键、Workbench 交互与撤销场景、几何、VersionReview、PlantingPack。测试模式下 Canvas 是桩（`.scene-test-canvas`），WebGL 行为靠 Playwright |
+| 前端测试 | `npm test` | 33 个文件 / 343 用例：撤销内核与命令（history / commands / editorStore 含多边形 / useDesignEditor）、交互层纯函数与工具（pointerToGround / dragMath / handleMath / snapping / useDragTool / usePolygonDraw / paletteDrag / cursor / interactionStore）、场景组件（Terrain / PlanSymbols / TransformHandles / SnapGuides / DragDimensions / SceneToolbar）、相机与拟合（cameras / CameraRig）、浮层插入量与平面布局（useOverlayInsets / planLayout）、快捷键、Workbench 交互与撤销场景、几何（含多边形）、VersionReview、PlantingPack。测试模式下 Canvas 是桩（`.scene-test-canvas`），WebGL 行为靠 Playwright |
 | 构建 | `npm run build` | vite 默认清空 `dist/`；若把验证产物放在 `dist/verify`，请用 `npm run build -- --no-emptyOutDir` |
 | 浏览器冒烟 | `npm run verify:scene`、`npm run verify:closed-loop` | 需先起 API + Vite；闭环含 mock 效果图生成、无模式植物编辑与布局另存 |
 | 平面模式验收 | `npm run verify:plan` | 正交相机、整园落在自由矩形内（矩形内不是纸底色 / 外是纸底色、常绿灌木有足迹）、左键拖空白是平移且选中不丢、滚轮缩放夹在 [fit×0.5, fit×6]、「适应花园」回到 fit、切回环绕后旋转恢复且切页签 / 收起左栏不改相机 |
 | 拖拽落点探测 | `npm run probe:drag` | `scripts/drag-accuracy-probe.mjs`：C / T1（跨台地高差）松手后指针下必须是同一对象，E（抓花头顶部平移 150px）+ 撤销回到初始签名，F / G（环绕 / 平面模式拖台地 30 步）落点单调、G 的 zoom 全程不变；`PROBE_OUT` 指定截图目录，不满足则非零退出 |
-| 截图自审 | `npm run verify:shots` | `scripts/stage1-shots.mjs`：环绕 / 平面 / 悬停 / attach / 幽灵 / 撤销重做 / 快捷键说明 / 停靠与浮动选中卡，输出到 `SHOTS_OUT`，人工查看（无叠影、入口 3 秒可见） |
+| 平面编辑验收 | `npm run verify:plan-edit` | `scripts/verify-plan-editing.mjs`：平面标签可见且不拦截指针、「平面符号」开关；东边手柄 Alt 拖 1m → 宽 4.4 / 西边不动 / 一条历史，吸附开启时吸到平台西边 −1.125 → 宽 4.475 + 引导线；旋转 90° / Alt 自由角；移动吸网格 / 吸边引导线 / 尺寸标注 / Alt 不吸 |
+| 多边形验收 | `npm run verify:polygon` | `scripts/verify-polygon.mjs`：画小径（四点吸 0.1 网格 + 标签 + 选中卡「顶点 4 个」）、拖顶点 + ⌃Z 逐字复原、保存布局后山茶落在小径上触发「通行净空」硬警告（写 scratch DB） |
+| 截图自审 | `npm run verify:shots`、`npm run verify:shots-2a` | `scripts/stage1-shots.mjs` / `scripts/stage2a-shots.mjs`：环绕 / 平面 / 悬停 / attach / 幽灵 / 撤销重做 / 快捷键说明 / 停靠与浮动选中卡；阶段 2A 的符号与标签、手柄、吸附标注、绘制、表面卡、建造面板、工具条开关，输出到 `SHOTS_OUT`，人工查看（无叠影、入口 3 秒可见） |
 
-Playwright 的抓手：`section.scene-panel` 上的 `data-scene-signature`（植物 / 结构 / 区域坐标签名）、`data-view`、`data-dragging`、`data-camera`（相机快照 JSON），`.status-pill` 文案，`document.body.style.cursor`，dev 模式下的 `window.__garden`（`groundHitFromClient` / `beginAttach` / `interactionStore`）。跑浏览器脚本时用独立数据库（`GARDEN_DB_PATH=<scratch>/garden-verify.db`），closed-loop 会写库。
+Playwright 的抓手：`section.scene-panel` 上的 `data-scene-signature`（植物 / 结构 / 区域坐标签名；区域段末尾追加 `:shape:surface:points`，`surfaces` 作为第四段）、`data-view`、`data-dragging`、`data-camera`（相机快照 JSON），`.status-pill` 文案，`.scene-view-hint` 提示行，`.plan-label` / `.drag-dimension`，`document.body.style.cursor`，dev 模式下的 `window.__garden`（`groundHitFromClient` / `beginAttach` / `beginDraw` / `interactionStore`，含 `guides` / `draw`）。跑浏览器脚本时用独立数据库（`GARDEN_DB_PATH=<scratch>/garden-verify.db`），closed-loop 会写库。
 
 一键启动：`./scripts/local-test-macos.sh` / Windows PowerShell 脚本。图像服务：启动后端前设置 `GEMINI_API_KEY` 或 `OPENAI_API_KEY`。
 
@@ -220,4 +245,4 @@ Playwright 的抓手：`section.scene-panel` 上的 `data-scene-signature`（植
 
 真实图像 API 未实测（无 key）；效果图为氛围级而非逐株精确；自定义地形仅平地矩形台地；模板删除会让旧设计静默回退内置模板；渲染同步阻塞；`fixtures.js` 与后端默认状态双份维护；ID 时间戳（同一毫秒内连续添加结构会撞 id）；上传目录无清理；植物数据为策展估值。
 
-阶段 1 遗留（详见迭代报告「遗留」一节）：抓取点悬空在台地边缘外的植株拖拽会有几像素漂移；平面模式还没有符号 / 标签 / 缩放手柄 / 多边形床位；布局与设计仍是两套保存、无自动保存；同一物种只能有一组；plan 模式截图仍是平面视角。
+阶段 1 遗留（详见迭代报告「遗留」一节）：抓取点悬空在台地边缘外的植株拖拽会有几像素漂移；布局与设计仍是两套保存、无自动保存；同一物种只能有一组（2B）；plan 模式截图仍是平面视角。阶段 2A 已知局限：标签去重叠按拟合缩放的固定米制尺寸估算，深度缩放后可能多错几行；多边形顶点按 0.01 存储，吸到 −1.125 这类候选边时落在 −1.12 / −1.13；现有乔木仍用叶卡树冠（2C 换程序化配方）。

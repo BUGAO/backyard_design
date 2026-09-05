@@ -6,13 +6,15 @@ import {
   SURFACE_KINDS,
   clampTemplateItemPosition,
   isSimplePolyline,
+  nearestVertex,
   polygonProblem,
   roundTo,
   snapPoint
 } from "../geometry.js";
-import { isTypingTarget } from "../hooks/useEditorShortcuts.js";
+import { DRAW_HINT } from "../labels.js";
 import { groundHitFromClient } from "./cameraRay.js";
 import { clearCursor, setCursor } from "./cursor.js";
+import { isTypingTarget } from "./dom.js";
 import { cancelFrame, requestFrame } from "./frame.js";
 import { setDraw } from "./interactionStore.js";
 import { armPointerMissedGuard, useLatestRef } from "./useDragTool.js";
@@ -34,8 +36,8 @@ export const CLOSE_RADIUS_PX = 12;
 export const CLOSE_RADIUS_M = 0.3;
 export const DRAW_CURSOR = "crosshair";
 export const DRAW_AREA_KINDS = ["area", "exclusion", "surface"];
-// 工具条提示（SceneToolbar 在绘制中替换视角提示）。
-export const DRAW_HINT = "点击添加顶点 · 点首个顶点或 Enter 闭合 · Backspace 退一步 · Esc 取消";
+// 工具条提示（SceneToolbar 在绘制中替换视角提示）：文案在 labels.js，这里再导出给调用方与测试。
+export { DRAW_HINT };
 export const DRAW_REJECTIONS = {
   tooFew: `至少需要 ${MIN_POLYGON_POINTS} 个顶点才能闭合`,
   tooMany: `多边形最多 ${MAX_POLYGON_POINTS} 个顶点`,
@@ -121,8 +123,7 @@ export function usePolygonDraw(options) {
     // 指针（原始地面点）是否靠近首顶点：≥3 点时再点一下即闭合。
     function isClosable(session, raw) {
       if (!raw || session.points.length < MIN_POLYGON_POINTS) return false;
-      const [fx, fz] = session.points[0];
-      return Math.hypot(raw.x - fx, raw.z - fz) <= closeRadiusFor(bridge()?.get?.()?.camera);
+      return nearestVertex([session.points[0]], raw.x, raw.z, closeRadiusFor(bridge()?.get?.()?.camera)) !== null;
     }
 
     function updateCursor(clientX, clientY) {
@@ -189,6 +190,13 @@ export function usePolygonDraw(options) {
       const last = session.points.at(-1);
       if (last && last[0] === point[0] && last[1] === point[1]) {
         reject(DRAW_REJECTIONS.duplicate);
+        return false;
+      }
+      // 只有 2 个顶点时点回首顶点：还闭合不了（isClosable 要 ≥ 3 点），也不能当第三个顶点落下——
+      // 它会与首顶点重合，之后 Enter 只会报「边不能相交」误导用户；按「顶点不足」拒绝，等第三个点。
+      const first = session.points[0];
+      if (first && session.points.length < MIN_POLYGON_POINTS && first[0] === point[0] && first[1] === point[1]) {
+        reject(DRAW_REJECTIONS.tooFew);
         return false;
       }
       if (!isSimplePolyline(session.points, point)) {

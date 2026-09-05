@@ -4,7 +4,7 @@ import { createBuiltinTemplate } from "../fixtures.js";
 import { SURFACE_KINDS, SURFACE_Y } from "../geometry.js";
 import { interactionStore, resetInteraction } from "../interaction/interactionStore.js";
 import { DRAG_MOVE_THRESHOLD_PX, armPointerMissedGuard } from "../interaction/useDragTool.js";
-import { DRAW_COLORS, drawPreviewColor, drawPreviewGeometry } from "./DrawPreview.jsx";
+import { DRAW_COLORS, drawPreviewColor, drawPreviewFillOpacity, drawPreviewGeometry, drawPreviewStroke } from "./DrawPreview.jsx";
 import { isSoftwareRenderer, isSoftwareRendererName } from "./markers.jsx";
 import { polygonHandleLayout } from "./PolygonHandles.jsx";
 import { SURFACE_COLORS, SURFACE_TILE_METRES, resetSurfaceMaterials, surfaceColor, surfaceMaterialFor } from "./surfaceMaterials.js";
@@ -159,6 +159,22 @@ describe("绘制预览几何", () => {
     expect(drawPreviewColor({ areaKind: "exclusion" })).toBe(DRAW_COLORS.exclusion);
     expect(drawPreviewColor({ areaKind: "surface", surface: "deck" })).toBe(SURFACE_COLORS.deck);
     expect(drawPreviewColor(undefined)).toBe(DRAW_COLORS.area);
+  });
+
+  test("描边色与填充色分开：草坪描边压暗到离草坪地面（#91aa68）足够远，床 / 禁植区描边与填充同色；草坪 / 砾石填充更实", () => {
+    const rgb = (hex) => [1, 3, 5].map((offset) => parseInt(hex.slice(offset, offset + 2), 16));
+    const distance = (a, b) => Math.hypot(...rgb(a).map((channel, index) => channel - rgb(b)[index]));
+    const lawn = { areaKind: "surface", surface: "lawn" };
+    expect(drawPreviewColor(lawn)).toBe(SURFACE_COLORS.lawn);
+    expect(distance(drawPreviewColor(lawn), "#91aa68")).toBeLessThan(25);
+    expect(drawPreviewStroke(lawn)).not.toBe(drawPreviewColor(lawn));
+    expect(distance(drawPreviewStroke(lawn), "#91aa68")).toBeGreaterThan(60);
+    expect(drawPreviewStroke({ areaKind: "area" })).toBe(DRAW_COLORS.area);
+    expect(drawPreviewStroke({ areaKind: "exclusion" })).toBe(DRAW_COLORS.exclusion);
+    expect(drawPreviewStroke(undefined)).toBe(DRAW_COLORS.area);
+    expect(drawPreviewFillOpacity(lawn)).toBeGreaterThan(drawPreviewFillOpacity({ areaKind: "surface", surface: "path" }));
+    expect(drawPreviewFillOpacity({ areaKind: "surface", surface: "gravel" })).toBe(drawPreviewFillOpacity(lawn));
+    expect(drawPreviewFillOpacity({ areaKind: "area" })).toBe(drawPreviewFillOpacity({ areaKind: "surface", surface: "deck" }));
   });
 });
 

@@ -60,6 +60,13 @@
   max-height: 150px;
 }
 
+/* 卡停靠时建造面板只剩约 2/3 高：收起说明段（未保存提示保留）与各组标题里的说明注释，
+   结构库 / 种植区域 / 表面三组按钮不用滚动就能看到 */
+.studio-left:has(> .selection-card) .layout-panel > .summary-text:not(.warning-text),
+.studio-left:has(> .selection-card) .layout-panel .subtitle-note {
+  display: none;
+}
+
 /* —— 视角工具条一行：左侧相机操作提示（不可点）+ 右侧按钮 —— */
 .scene-view-dock {
   align-items: center;

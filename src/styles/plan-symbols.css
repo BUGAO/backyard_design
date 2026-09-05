@@ -55,10 +55,8 @@
   color: var(--muted, #6b7a63);
 }
 
-/* 圆形禁植区标签锚在圆心，与同一点的结构标签（成年李子树 ⟷ 李子树根系保护区）会完全重叠：往下错开一行 */
-.plan-label-exclusion[data-anchor="center"] {
-  transform: translateY(22px);
-}
+/* 相撞的标签（同心的圆形禁植区与乔木、栅栏与其前的灌木行…）由 planSymbols.stackLabels 算出错行级数，
+   PlanLabel 以内联 transform 向下平移 stack × 22px，这里不再按种类写死。 */
 
 .plan-label.is-selected {
   border-color: #f3c64e;

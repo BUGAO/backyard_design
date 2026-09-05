@@ -339,6 +339,47 @@ describe("editorStore", () => {
     expect(surfaces().map((surface) => surface.id)).toEqual([second.id]);
   });
 
+  test("旧自定义模板里禁植区与表面共用 stair-path：renameArea 按种类改对对象，resetTerrain 只留表面里的一份", () => {
+    const builtin = createBuiltinTemplate();
+    const legacy = {
+      ...createBuiltinTemplate(),
+      id: "tpl_legacy",
+      name: "旧布局",
+      builtin: false,
+      exclusionAreas: [
+        ...builtin.exclusionAreas,
+        { id: "stair-path", name: "中央台阶与平台", shape: "rectangle", x: 0, z: 0.5, width: 1.9, depth: 2.3 }
+      ]
+    };
+    const { store } = setup({
+      catalog: { templates: [builtin, legacy], plants: PLANTS },
+      state: withNormalizedState(legacy, { ...createDefaultState(), templateId: "tpl_legacy" })
+    });
+    const { renameArea, resetTerrain } = store.getState();
+    const surface = () => selectTemplate(store.getState()).surfaces.find((item) => item.id === "stair-path");
+    const exclusion = () => selectTemplate(store.getState()).exclusionAreas.find((item) => item.id === "stair-path");
+
+    expect(renameArea("stair-path", "中央小径", { kind: "surface" })).toBe(true);
+    expect(surface().name).toBe("中央小径");
+    expect(exclusion().name).toBe("中央台阶与平台");
+    expect(selectUndoLabel(store.getState())).toBe("重命名中央台阶与平台");
+    expect(renameArea("stair-path", "旧台阶禁区", { kind: "exclusion", coalesce: false })).toBe(true);
+    expect(exclusion().name).toBe("旧台阶禁区");
+    expect(surface().name).toBe("中央小径");
+    expect(selectUndoLabel(store.getState())).toBe("重命名中央台阶与平台");
+    // 不带种类：沿用床位 → 禁植区 → 表面的兜底顺序
+    expect(renameArea("stair-path", "兜底", { coalesce: false })).toBe(true);
+    expect(exclusion().name).toBe("兜底");
+    expect(surface().name).toBe("中央小径");
+
+    expect(resetTerrain()).toBe(true);
+    const template = selectTemplate(store.getState());
+    expect(template.surfaces.map((item) => item.id)).toEqual(["stair-path"]);
+    expect(template.surfaces[0]).toMatchObject({ shape: "polygon", surface: "path", name: "中央台阶与平台" });
+    expect(template.exclusionAreas.map((item) => item.id)).toEqual(["plum-root-zone"]);
+    expect(selectUndoLabel(store.getState())).toBe("恢复默认地形");
+  });
+
   test("无变化的编辑不入历史、不置脏：同值模板项 / 布局元数据、移到同一坐标的模板项与植株", () => {
     const { store } = setup();
     const { updateTemplateItem, moveTemplateItem, setTemplateMeta, movePlant, updateZone } = store.getState();

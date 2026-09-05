@@ -5,7 +5,7 @@ import { groundHitFromClient, rayFromClient } from "./cameraRay.js";
 import { clearCursor, setCursor } from "./cursor.js";
 import { applyGrabOffset, computeGrabOffset, dragTargetBaseY, dragTargetCenter, roundTo } from "./dragMath.js";
 import { cancelFrame, requestFrame } from "./frame.js";
-import { beginHandleDrag, findHandleTarget, handleTopY, rayPlaneY, resizeCursorFor, resizeFromPointer } from "./handleMath.js";
+import { HANDLE_KINDS, beginHandleDrag, findHandleTarget, handleTopY, rayPlaneY, resizeCursorFor, resizeFromPointer } from "./handleMath.js";
 import { interactionStore } from "./interactionStore.js";
 import { groundHitAlongRay } from "./pointerToGround.js";
 
@@ -28,8 +28,8 @@ import { groundHitAlongRay } from "./pointerToGround.js";
 //        抓取偏移，每帧 snapper.move → onMoveVertex(areaKind, id, index, x, z)；insert 时批次已开后先 onInsertVertex
 //        （插入 + 拖动合成一条历史）。
 //
-// 绘制守卫：多边形绘制进行中（interactionStore.draw 非空）beginDrag 一律返回 false（点击是落顶点，OrbitControls 照常），
-// shouldIgnorePointerMissed() 为真（画布点空不清选中）。
+// 绘制守卫：多边形绘制进行中（interactionStore.draw 非空）beginDrag / beginAttach 一律返回 false（点击是落顶点，
+// OrbitControls 照常；库按钮的门面会先取消绘制再 attach），shouldIgnorePointerMissed() 为真（画布点空不清选中）。
 //
 // 修饰键：session.modifiers = { alt, shift, meta } 随指针 / 键盘事件更新；变化时用最近一次指针位置重新求解，
 // 所以按住 Alt 临时反转吸附不用挪动指针就生效。
@@ -153,7 +153,7 @@ export function useDragTool(options) {
       const didSnap = Boolean(snapped) && snapped !== next && Number.isFinite(snapped.x) && Number.isFinite(snapped.z);
       const point = didSnap ? { x: snapped.x, z: snapped.z, y: next.y } : next;
       if (target.kind === "vertex") {
-        // 顶点：吸附后的点原样交给命令（命令自己吸 0.1m 网格、夹紧并归心锚点）
+        // 顶点：吸附后的点原样交给命令（吸附器已做过边优先 / 网格 / Alt 反转，门面以 snap:false 调命令；命令只夹紧并归心锚点）
         opts().onMoveVertex?.(target.areaKind, target.id, target.index, point.x, point.z);
         return;
       }
@@ -370,6 +370,7 @@ export function useDragTool(options) {
     // 手柄按下：项已选中（手柄只为选中项渲染），不调 onSelect；按下点取射线与手柄水平面的交点
     //（与后续每帧同一路径，第一帧不会跳），缺省用 r3f 的 event.point。
     function beginHandle(event, target) {
+      if (!HANDLE_KINDS.includes(target.handle)) return false;
       const template = opts().templateRef?.current;
       const item = findHandleTarget(template, target.itemKind, target.id);
       if (!item) return false;
@@ -428,7 +429,15 @@ export function useDragTool(options) {
         lastClient: clientPointOf(event)
       });
       // start() 已经过 onDragStart 开了批次：插入与随后的拖动合成一条历史
-      if (target.insert) opts().onInsertVertex?.(target.areaKind, target.id, target.index, { x: center.x, z: center.z });
+      if (target.insert) {
+        opts().onInsertVertex?.(target.areaKind, target.id, target.index, { x: center.x, z: center.z });
+        // 插入之后 store 里的目标只剩顶点本身（不带 insert / at）：尺寸标注等订阅者按活的顶点坐标显示，
+        // 不再钉在边中点上；session.target 保持原样（onDragEnd / snapper 仍拿到插入目标）。
+        const drag = interactionStore.getState().drag;
+        if (drag) {
+          interactionStore.setState({ drag: { ...drag, target: { kind: "vertex", areaKind: target.areaKind, id: target.id, index: target.index } } });
+        }
+      }
       return true;
     }
 
@@ -486,6 +495,8 @@ export function useDragTool(options) {
     // 点击库按钮添加后调用：对象吸附在指针上跟随（offset = 0），画布内点击落下。
     function beginAttach(target) {
       if (!target) return false;
+      // 多边形绘制中不能叠一个 attach 会话（两套 window 监听会同时吃同一次点击）：门面先 cancelDraw 再来
+      if (interactionStore.getState().draw) return false;
       if (sessionRef.current) finish({ cancelled: false });
       setControlsEnabled(false);
       start({

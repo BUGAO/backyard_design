@@ -64,6 +64,16 @@ describe("formatDims", () => {
     expect(formatAngle(359.96)).toBe("360°");
   });
 
+  test("吸到别的项的边后的尺寸 / 坐标带候选边精度：两位放不下时显示三 / 四位小数（与选中卡一致），网格上仍两位", () => {
+    expect(formatMeters(4.475)).toBe("4.475 m");
+    expect(formatMeters(2.25)).toBe("2.25 m");
+    expect(formatMeters(1 / 3)).toBe("0.33 m");
+    expect(formatCoord(-3.3625)).toBe("−3.3625");
+    expect(formatCoord(-1.125)).toBe("−1.125");
+    expect(formatCoord(-0.001)).toBe("0.00");
+    expect(formatDims("area", { x: -3.3625, z: -0.55, width: 4.475, depth: 1.9 })).toEqual({ main: "4.475 m × 1.90 m", sub: "(−3.3625, −0.55)" });
+  });
+
   test("labelY：结构在顶面之上，台地按标高，床位加板厚，其余地面 + 0.15", () => {
     const landing = template.structures.find((structure) => structure.id === "stair-landing");
     expect(labelY(template, "structure", landing)).toBeCloseTo(0.06 + 0.15, 6);

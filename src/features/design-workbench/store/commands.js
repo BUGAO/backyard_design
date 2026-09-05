@@ -255,10 +255,15 @@ export function updateTemplateItemCommand(doc, ctx, kind, id, patch) {
   });
 }
 
-// 一次提交同时改床位名与其 zone 名（禁植区 / 表面只有自身名字）。
-export function renameAreaCommand(doc, ctx, id, name) {
+// 一次提交同时改床位名与其 zone 名（禁植区 / 表面只有自身名字）。kind 给定时先按种类找（旧自定义模板里
+// 禁植区与表面可能共用 "stair-path" 这个 id），找不到再按床位 → 禁植区 → 表面兜底。
+export function renameAreaCommand(doc, ctx, id, name, kind) {
   return editTemplateCommand(doc, ctx, (next) => {
-    const area = findTemplateItem(next, "area", id) || findTemplateItem(next, "exclusion", id) || findTemplateItem(next, "surface", id);
+    const area =
+      (kind ? findTemplateItem(next, kind, id) : null) ||
+      findTemplateItem(next, "area", id) ||
+      findTemplateItem(next, "exclusion", id) ||
+      findTemplateItem(next, "surface", id);
     if (!area) return;
     area.name = name;
     const zone = (next.zones || []).find((candidate) => candidate.id === (area.zoneId || area.id));
@@ -307,7 +312,7 @@ export function addExclusionCommand(doc, ctx, id, shape, at) {
   const drop = templateDropPoint(ctx.template, "exclusion", size, at);
   return editTemplateCommand(doc, ctx, (next) => {
     next.exclusionAreas = next.exclusionAreas || [];
-    next.exclusionAreas.push({ id, name: shape === "circle" ? "禁植圆区（如树根）" : "禁植区（如小径）", shape, x: drop.x, z: drop.z, ...size });
+    next.exclusionAreas.push({ id, name: shape === "circle" ? "禁植圆区（如树根）" : "禁植区（如管线 / 设备）", shape, x: drop.x, z: drop.z, ...size });
   });
 }
 
@@ -411,13 +416,15 @@ export function updateAreaPointsCommand(doc, ctx, areaKind, id, absPoints) {
   return writePolygonPoints(doc, ctx, areaKind, id, absPoints);
 }
 
-// 移动一个顶点到 (x, z)：吸 0.1m 网格 + 夹紧后与原位置相同 → 原 doc（不入历史）；否则归心后写回。
-export function moveVertexCommand(doc, ctx, areaKind, id, index, x, z) {
+// 移动一个顶点到 (x, z)：默认先吸 0.1m 网格（键盘微调 / 无吸附器的调用方）；拖拽工具与卡片输入已经拿到
+// 最终值（吸附器做过边优先 / 网格 / Alt 反转，输入框按 0.01），传 { snap: false } 只夹紧（0.01 取整）不再吸网格。
+// 与原位置相同 → 原 doc（不入历史）；否则归心后写回。
+export function moveVertexCommand(doc, ctx, areaKind, id, index, x, z, { snap = true } = {}) {
   const area = findTemplateItem(ctx.template, areaKind, id);
   if (!isPolygon(area) || !Number.isInteger(index) || index < 0 || index >= area.points.length) return doc;
   if (!Number.isFinite(x) || !Number.isFinite(z)) return doc;
   const abs = areaPoints(area);
-  const [target] = clampPolygonPoints(ctx.template, [snapPoint(x, z)]);
+  const [target] = clampPolygonPoints(ctx.template, [snap ? snapPoint(x, z) : [x, z]]);
   const current = abs[index];
   if (Math.abs(current[0] - target[0]) < 1e-9 && Math.abs(current[1] - target[1]) < 1e-9) return doc;
   abs[index] = target;
@@ -460,7 +467,9 @@ export function convertAreaToPolygonCommand(doc, ctx, areaKind, id) {
   return writePolygonPoints(doc, ctx, areaKind, id, local.map(([dx, dz]) => [(area.x || 0) + dx, (area.z || 0) + dz]));
 }
 
-// 把内置后院的地形与硬景观拷回当前布局草稿（挡土墙/台阶/栅栏/台地/中央小径一键找回）
+// 把内置后院的地形与硬景观拷回当前布局草稿（挡土墙/台阶/栅栏/台地/中央小径一键找回）。
+// 表面（surfaces）出现之前保存的自定义模板把中央台阶存成 id "stair-path" 的矩形禁植区：拷回内置表面后
+// 把与表面同 id 的禁植区去掉，否则同一处会报两条「通行净空」、重命名也会改到禁植区。
 export function resetTerrainCommand(doc, ctx) {
   const { builtin } = ctx;
   if (!builtin) return doc;
@@ -468,6 +477,8 @@ export function resetTerrainCommand(doc, ctx) {
     next.terraces = cloneTemplate(builtin.terraces || []);
     next.structures = cloneTemplate(builtin.structures || []);
     next.surfaces = cloneTemplate(builtin.surfaces || []);
+    const surfaceIds = new Set(next.surfaces.map((surface) => surface.id));
+    next.exclusionAreas = (next.exclusionAreas || []).filter((area) => !surfaceIds.has(area.id));
     next.widthM = builtin.widthM;
     next.depthM = builtin.depthM;
   });

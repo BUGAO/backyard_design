@@ -4,8 +4,7 @@ import { useShallow } from "zustand/react/shallow";
 
 import { createDefaultState } from "../fixtures.js";
 import { MIN_POLYGON_POINTS, defaultPolygonPoints, findTemplateItem, isPolygon, polygonProblem, withNormalizedState } from "../geometry.js";
-import { DRAW_HINT } from "../interaction/usePolygonDraw.js";
-import { STRUCTURE_KIND_LABELS, SURFACE_KIND_LABELS, surfaceKindLabel } from "../labels.js";
+import { DRAW_HINT, STRUCTURE_KIND_LABELS, SURFACE_KIND_LABELS, surfaceKindLabel } from "../labels.js";
 import { cloneTemplate, templateItemName } from "./commands.js";
 import { createEditorStore } from "./editorStore.js";
 import {
@@ -37,6 +36,9 @@ const selectHistoryView = (s) => ({
 //   - 多边形绘制：drawPolygonArea(spec) 有场景 API / 相机桥时 beginDraw 进入逐点绘制（闭合经 onCommitPolygon →
 //     commitPolygon → addPolygonArea，一条「添加X」历史；取消 / 拒绝只写状态栏）；没有画布（测试桩）时床位 / 禁植区
 //     直接放一块默认多边形，表面放一块默认矩形（与拖入画布相同）。
+//   - 绘制会话只能有一个活的工具：库按钮（attach）、拖入画布、切换种植 / 建造都先 cancelDraw（经 sceneApi），
+//     否则绘制的 window 监听会继续吃画布点击。
+//   - 顶点拖拽：dragVertex 以 snap:false 调 moveVertex——吸附器已做过边优先 / 网格 / Alt 反转，命令不再吸网格。
 export function useDesignEditor(api) {
   const [store] = useState(() => createEditorStore());
   const sceneApiRef = useRef(null);
@@ -167,11 +169,21 @@ export function useDesignEditor(api) {
     return { kind: selection.kind, id: selection.id };
   }
 
+  // 进行中的多边形绘制会话（若有）取消：状态栏经 onCancelPolygon 提示。返回是否取消了一段绘制。
+  function abandonDraw() {
+    const scene = sceneApiRef.current;
+    if (!scene?.isDrawing?.()) return false;
+    scene.cancelDraw?.();
+    return true;
+  }
+
   // —— 库按钮点击：添加 → 吸附到指针（attach 模式） ——
   // 没有场景 API / 相机桥（测试桩、场景未就绪）时只添加；显式给了落点（attach=false）也只添加。
   function addAndAttach(add, attach = true) {
     const scene = sceneApiRef.current;
     if (!attach || !scene?.beginAttach || !bridgeRef.current) return add();
+    // 正在画多边形：先取消绘制（两套 window 监听不能同时吃一次点击；beginAttach 在绘制中也会拒绝）
+    abandonDraw();
     // 上一个 attach 还没落下（键盘触发按钮时不会经过画布外的 pointerdown）：先原地落下并结算它的批次。
     if (scene.isActive?.()) scene.endDrag?.();
     actions.beginBatch();
@@ -273,10 +285,13 @@ export function useDesignEditor(api) {
   // —— 从库拖入画布：payload 来自 paletteDrag（已校验），x/z 是指针处的地面命中；无相机桥时为 undefined，
   // 命令退回 nextDropPoint / nextTemplateDropPoint。落点的边界夹紧与取整在命令里做。 ——
   function placeFromPalette(payload, x, z) {
+    if (!payload?.kind) return false;
     const at = Number.isFinite(x) && Number.isFinite(z) ? { x, z } : undefined;
     const snapshot = store.getState();
+    // 拖入画布时若还在画多边形：落下的对象会被选中，绘制会话没有意义了，先取消
+    abandonDraw();
     let changed = false;
-    switch (payload?.kind) {
+    switch (payload.kind) {
       case "plant": {
         const profile = snapshot.catalog.plants.find((candidate) => candidate.id === payload.plantId);
         if (!profile) return false;
@@ -315,6 +330,17 @@ export function useDesignEditor(api) {
 
   function resetTerrain() {
     if (actions.resetTerrain()) setStatus("已恢复默认后院地形（记得保存布局）");
+  }
+
+  // 种植 / 建造切换：进行中的多边形绘制先取消（绘制只在建造模式有意义；否则它的监听会继续在种植模式里落顶点）。
+  function switchEditTarget(target) {
+    abandonDraw();
+    actions.setEditTarget(target);
+  }
+
+  // 顶点拖拽（GardenScene 的 onMoveVertex）：吸附器已给出最终点，命令不再吸 0.1m 网格（否则边吸附 / Alt 都被覆盖）。
+  function dragVertex(areaKind, id, index, x, z) {
+    return actions.moveVertex(areaKind, id, index, x, z, { snap: false });
   }
 
   function undo() {
@@ -526,12 +552,13 @@ export function useDesignEditor(api) {
     rejectPolygon,
     updateAreaPoints: actions.updateAreaPoints,
     moveVertex: actions.moveVertex,
+    dragVertex,
     insertVertex: actions.insertVertex,
     removeVertex: actions.removeVertex,
     convertAreaToPolygon: actions.convertAreaToPolygon,
     placeFromPalette,
     resetTerrain,
-    switchEditTarget: actions.setEditTarget,
+    switchEditTarget,
     saveLayout,
     saveDesign,
     saveVersion,

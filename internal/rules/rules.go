@@ -62,7 +62,10 @@ func Evaluate(state domain.DesignState, plants []domain.PlantProfile, template d
 				code, text := exclusionMessage(template, location.FeatureID, plant.CommonName)
 				result.HardWarnings = append(result.HardWarnings, message(code, "hard", text, selection.PlantID, specimen.ID, location.FeatureID))
 			}
-			if location.SurfaceID != "" {
+			// A custom template saved before surfaces existed may still carry the
+			// builtin stairs as an exclusion with the same id as the path surface:
+			// the exclusion branch already reported it, do not warn twice.
+			if location.SurfaceID != "" && location.SurfaceID != location.FeatureID {
 				if area, kind, ok := surfaceFor(template, location.SurfaceID); ok && kind.BlocksPlanting {
 					code, text := surfaceMessage(area, kind, plant.CommonName)
 					result.HardWarnings = append(result.HardWarnings, message(code, "hard", text, selection.PlantID, specimen.ID, area.ID))

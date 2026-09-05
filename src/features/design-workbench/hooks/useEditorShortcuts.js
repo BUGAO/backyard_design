@@ -1,5 +1,7 @@
 import { useEffect, useRef } from "react";
 
+import { isTypingTarget } from "../interaction/dom.js";
+
 // 编辑器快捷键（window 级 keydown）。挂在 Workbench 而不是 GardenScene：指针悬停在面板上
 // 时也应生效，而且 <canvas> 不获焦点。
 //
@@ -8,11 +10,8 @@ import { useEffect, useRef } from "react";
 // 守卫：enabled=false、输入法合成中、拖拽进行中（Esc 交给拖拽工具）、多边形绘制中（Enter / Esc / ⌫ 交给绘制工具）、
 // 焦点在输入控件时全部放行。
 
-export function isTypingTarget(target) {
-  if (typeof HTMLElement === "undefined" || !(target instanceof HTMLElement)) return false;
-  if (target.isContentEditable) return true;
-  return ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName);
-}
+// isTypingTarget 住在 interaction/dom.js（绘制工具也用，且不依赖本模块）；这里保留导出给测试与调用方。
+export { isTypingTarget };
 
 const NUDGE_DIRECTIONS = {
   ArrowUp: [0, -1],

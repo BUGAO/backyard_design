@@ -1,11 +1,11 @@
 import { Line } from "@react-three/drei";
 import { useFrame, useThree } from "@react-three/fiber";
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import * as THREE from "three";
 
 import { selectPlanStyle, useInteraction } from "../interaction/interactionStore.js";
 import { PlanLabel } from "./PlanLabel.jsx";
-import { SELECTED_COLOR, crownSymbols, itemLabels, itemOutlines, plantGroupLabels, shouldShowLabel } from "./planSymbols.js";
+import { SELECTED_COLOR, budgetLabels, crownSymbols, itemLabels, itemOutlines, plantGroupLabels, shouldShowLabel, stackLabels } from "./planSymbols.js";
 
 // 平面符号：plan（正交俯视）模式下的冠幅圆、植物组标签、模板项描边与名称标签。
 // GardenWorld 只在 view === "top" 时挂载它，传入 state / template / plantsById / selection；数据全部由 planSymbols.js 的纯函数算出。
@@ -14,7 +14,10 @@ import { SELECTED_COLOR, crownSymbols, itemLabels, itemOutlines, plantGroupLabel
 //     depthTest:false + renderOrder 高于造型体 → 画在叶片之上、叶片透出来；无 handler，r3f 不对它做射线求交。
 //   - 描边：drei Line（像素线宽），禁植区虚线，选中项金色更粗并最后画；同样 depthTest:false。
 //   - 标签：PlanLabel（drei Html，pointer-events:none），按缩放阈值过滤：植物标签 ≥ 40 px/m，模板项标签 ≥ 24 px/m；
-//     阈值跨越在 useFrame 里检测，只在跨越时 setState，不每帧重渲染。
+//     阈值跨越在 useFrame 里检测，只在跨越时 setState，不每帧重渲染。模板项标签与植物组标签一起经 budgetLabels
+//    （≤ 30 条）与 stackLabels（相撞的往下错行）处理。
+//   - 拖拽每帧提交的模板都是新克隆：描边 / 标签叶子按值记忆化（OutlineLine 按点集键、PlanLabel 按原始 props），
+//     只有被拖的那一项重建 Line 几何 / 重渲染 Html。
 //   - planStyle（interactionStore，工具条「平面符号」开关）："overlay" 叶片保留、符号淡淡叠在上面；
 //     "symbols" 叶片隐藏（GardenWorld 传 Planting foliageVisible=false），圆本身就是植株，填充更实。
 //   - 悬停 / 选中不在符号上做：沿用 SpecimenHitProxy 白环与 SelectionFootprint，这里只换颜色。
@@ -105,25 +108,36 @@ function CrownInstances({ crowns, style }) {
   );
 }
 
-function OutlineLine({ outline }) {
-  // 顶点不重复首点，这里闭合
-  const points = useMemo(() => [...outline.points, outline.points[0]], [outline.points]);
-  return (
-    <Line
-      points={points}
-      color={outline.color}
-      lineWidth={outline.selected ? 2 : 1.25}
-      dashed={outline.dashed}
-      dashSize={0.25}
-      gapSize={0.15}
-      transparent
-      opacity={outline.selected ? 1 : 0.85}
-      depthTest={false}
-      depthWrite={false}
-      renderOrder={OUTLINE_RENDER_ORDER}
-    />
-  );
+// 描边的值键：模板每次编辑都是新克隆，按值比较才能只重建被拖那一项的 Line 几何。
+export function outlineKey(outline) {
+  return `${outline.kind}:${outline.id}:${outline.color}:${outline.dashed}:${outline.selected}:${outline.points.map((point) => point.join("/")).join(";")}`;
 }
+
+const OutlineLine = memo(
+  function OutlineLine({ outline }) {
+    // 顶点不重复首点，这里闭合
+    const points = useMemo(() => [...outline.points, outline.points[0]], [outline.points]);
+    return (
+      <Line
+        points={points}
+        color={outline.color}
+        lineWidth={outline.selected ? 2 : 1.25}
+        dashed={outline.dashed}
+        dashSize={0.25}
+        gapSize={0.15}
+        transparent
+        opacity={outline.selected ? 1 : 0.85}
+        depthTest={false}
+        depthWrite={false}
+        renderOrder={OUTLINE_RENDER_ORDER}
+      />
+    );
+  },
+  (previous, next) => outlineKey(previous.outline) === outlineKey(next.outline)
+);
+
+// PlanLabel 的 props 全是原始值：默认浅比较就按值记忆化。
+const MemoPlanLabel = memo(PlanLabel);
 
 function bandFor(zoom) {
   return { plant: shouldShowLabel("plant", zoom), item: shouldShowLabel("item", zoom) };
@@ -153,7 +167,11 @@ export function PlanSymbols({ state, template, plantsById, selection }) {
     // 选中项最后画：同一 renderOrder 下按场景顺序绘制，金色描边盖在相邻描边之上
     return [...all.filter((outline) => !outline.selected), ...all.filter((outline) => outline.selected)];
   }, [template, selection]);
-  const labels = useMemo(() => itemLabels(template, selection), [template, selection]);
+  // 模板项标签在前、植物组标签在后（植物标签压在项标签之上）：预算与去重叠按这个顺序一起做，再按种类拆回两组
+  const labels = useMemo(() => {
+    const stacked = stackLabels(budgetLabels([...itemLabels(template, selection), ...groupLabels]));
+    return { item: stacked.filter((label) => label.kind !== "plant"), plant: stacked.filter((label) => label.kind === "plant") };
+  }, [template, selection, groupLabels]);
 
   return (
     <group name="plan-symbols">
@@ -161,8 +179,8 @@ export function PlanSymbols({ state, template, plantsById, selection }) {
       {outlines.map((outline) => (
         <OutlineLine key={`${outline.kind}:${outline.id}`} outline={outline} />
       ))}
-      {band.item ? labels.map((label) => <PlanLabel key={`${label.kind}:${label.id}`} {...label} />) : null}
-      {band.plant ? groupLabels.map((label) => <PlanLabel key={`plant:${label.id}`} {...label} />) : null}
+      {band.item ? labels.item.map((label) => <MemoPlanLabel key={`${label.kind}:${label.id}`} {...label} />) : null}
+      {band.plant ? labels.plant.map((label) => <MemoPlanLabel key={`plant:${label.id}`} {...label} />) : null}
     </group>
   );
 }

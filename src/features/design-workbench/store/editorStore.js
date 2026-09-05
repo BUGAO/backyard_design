@@ -118,7 +118,7 @@ export function createEditorStore({ catalog = {}, limit = 100, now = Date.now, s
       return selectPlantsById(get())[plantId]?.commonName || plantId;
     }
 
-    // 区域重命名以 "area" 调用：床位 / 禁植区 / 表面共用一个入口，依次兜底查找。
+    // 区域重命名缺省以 "area" 调用：床位 / 禁植区 / 表面共用一个入口，依次兜底查找（给了 kind 则先按种类找）。
     function itemName(kind, id) {
       const template = selectTemplate(get());
       const item =
@@ -267,8 +267,12 @@ export function createEditorStore({ catalog = {}, limit = 100, now = Date.now, s
           { coalesceKey: coalesceKeyFor(opts, `${kind}:${id}:${keys.join(",")}`) }
         );
       },
+      // opts.kind（"area" | "exclusion" | "surface"）：选中卡传入选中项的种类，同 id 的禁植区 / 表面不会改错对象。
       renameArea(id, name, opts) {
-        return commit(`重命名${itemName("area", id)}`, (doc, ctx) => renameAreaCommand(doc, ctx, id, name), { coalesceKey: coalesceKeyFor(opts, `area:${id}:name`) });
+        const kind = opts?.kind || "area";
+        return commit(`重命名${itemName(kind, id)}`, (doc, ctx) => renameAreaCommand(doc, ctx, id, name, opts?.kind), {
+          coalesceKey: coalesceKeyFor(opts, `${kind}:${id}:name`)
+        });
       },
       removeTemplateItem(kind, id) {
         const changed = commit(`删除${itemName(kind, id)}`, (doc, ctx) => removeTemplateItemCommand(doc, ctx, kind, id));
@@ -332,10 +336,13 @@ export function createEditorStore({ catalog = {}, limit = 100, now = Date.now, s
           coalesceKey: coalesceKeyFor(opts, null)
         });
       },
+      // opts.snap === false：调用方已拿到最终坐标（拖拽吸附器 / 卡片 0.01 输入），命令不再吸 0.1m 网格。
       moveVertex(areaKind, id, index, x, z, opts) {
-        return commit(`移动${itemName(areaKind, id)}顶点`, (doc, ctx) => moveVertexCommand(doc, ctx, areaKind, id, index, x, z), {
-          coalesceKey: coalesceKeyFor(opts, null)
-        });
+        return commit(
+          `移动${itemName(areaKind, id)}顶点`,
+          (doc, ctx) => moveVertexCommand(doc, ctx, areaKind, id, index, x, z, { snap: opts?.snap !== false }),
+          { coalesceKey: coalesceKeyFor(opts, null) }
+        );
       },
       // 新顶点成为第 index 个并被选中（拖拽工具的插入手柄：批次已开，插入 + 拖动合成一条历史）。
       insertVertex(areaKind, id, index, at) {

@@ -121,6 +121,25 @@ describe("editorStore：顶点编辑", () => {
     expect(isSimplePolygon(areaPoints(path))).toBe(true);
   });
 
+  test("moveVertex({ snap: false })：拖拽吸附器 / 卡片输入给出的最终值不再吸 0.1 网格，只按 0.01 夹紧；缺省仍吸网格", () => {
+    const store = setup();
+    const { moveVertex } = store.getState();
+    // 首顶点 (−0.95, −0.5) → (−0.95, 0.34)：两个坐标都不在 0.1 网格上，原样存下
+    expect(moveVertex("surface", "stair-path", 0, -0.95, 0.34, { snap: false })).toBe(true);
+    let path = templateOf(store).surfaces.find((surface) => surface.id === "stair-path");
+    expect(round2(areaPoints(path))[0]).toEqual([-0.95, 0.34]);
+    expect(selectUndoLabel(store.getState())).toBe("移动中央台阶与平台顶点");
+    // 0.01 以内的差别仍算同一位置：不入历史
+    const doc = store.getState().doc;
+    expect(moveVertex("surface", "stair-path", 0, -0.951, 0.344, { snap: false })).toBe(false);
+    expect(store.getState().doc).toBe(doc);
+    // 缺省（键盘微调 / 旧调用方）照旧吸 0.1 网格
+    expect(moveVertex("surface", "stair-path", 0, -1.24, 0.27)).toBe(true);
+    path = templateOf(store).surfaces.find((surface) => surface.id === "stair-path");
+    expect(round2(areaPoints(path))[0]).toEqual([-1.2, 0.3]);
+    expect(past(store)).toHaveLength(2);
+  });
+
   test("insertVertex + moveVertex 在一个批次里 = 一条历史，新顶点被选中；64 点封顶", () => {
     const store = setup();
     const { beginBatch, endBatch, insertVertex, moveVertex, undo } = store.getState();

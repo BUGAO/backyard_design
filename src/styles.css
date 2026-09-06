@@ -6,6 +6,7 @@
 @import "./styles/handles.css";
 @import "./styles/snapping.css";
 @import "./styles/polygon.css";
+@import "./styles/multiselect.css";
 
 /* —— 设计令牌 —— */
 :root {

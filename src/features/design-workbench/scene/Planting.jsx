@@ -3,7 +3,8 @@ import { memo, useMemo } from "react";
 import { plantCenter, resolveSpecimenPositions, specimenFootprint, surfaceYAt } from "../geometry.js";
 import { SpecimenHitProxy } from "../interaction/HitProxy.jsx";
 import { plantGroupId } from "../plantGroups.js";
-import { ConflictMarker, isSelected } from "./markers.jsx";
+import { selectionSetOf } from "../store/selectionSet.js";
+import { ConflictMarker } from "./markers.jsx";
 import { PlantBodies } from "./plants/PlantBodies.jsx";
 
 // —— 种植渲染 ——
@@ -15,8 +16,21 @@ import { PlantBodies } from "./plants/PlantBodies.jsx";
 // foliageVisible=false（平面模式「平面符号」开关）只隐藏造型体：命中代理、选中环、冲突标记照常，
 // 植株仍可点选拖拽（three 的 Raycaster 与 r3f 事件都不过滤 visible，且代理在隐藏 group 之外）。
 // plan：正交平面模式（GardenWorld 传 view === "top"），造型体不投阴影、足迹卡照常。
+// selectionSet（多选，F4）：选择集 [selection, ...extra]；缺省由 selection 单项构成。每组只收到一个字符串 selectionKey
+//（"g" = 整组在集合里，数字 = 该株在集合里，逗号分隔，主选中在前；不在集合里为 null），选择变化只重渲染涉及的组。
 
-export function Planting({ state, template, plantsById, interactive, selection, conflictSpecimenIds, beginDrag, foliageVisible = true, plan = false }) {
+// 组在选择集里的键：null 不在集合里；否则如 "g"、"0,2"、"g,1"（主选中在前）。
+export function plantSelectionKey(set, groupId) {
+  const parts = [];
+  for (const item of set || []) {
+    if (item?.kind !== "plant" || item.id !== groupId) continue;
+    parts.push(Number.isInteger(item.index) ? String(item.index) : "g");
+  }
+  return parts.length > 0 ? parts.join(",") : null;
+}
+
+export function Planting({ state, template, plantsById, interactive, selection, selectionSet, conflictSpecimenIds, beginDrag, foliageVisible = true, plan = false }) {
+  const set = selectionSet || selectionSetOf(selection, []);
   return (
     <group>
       {state.plants.map((plantSelection) => (
@@ -26,8 +40,7 @@ export function Planting({ state, template, plantsById, interactive, selection, 
           template={template}
           profile={plantsById[plantSelection.plantId]}
           interactive={interactive}
-          selected={isSelected(selection, "plant", plantGroupId(plantSelection))}
-          selectedSpecimenIndex={isSelected(selection, "plant", plantGroupId(plantSelection)) ? selection.index : null}
+          selectionKey={plantSelectionKey(set, plantGroupId(plantSelection))}
           conflictSpecimenIds={conflictSpecimenIds}
           beginDrag={beginDrag}
           foliageVisible={foliageVisible}
@@ -44,8 +57,7 @@ const PlantCluster = memo(function PlantCluster({
   template,
   profile,
   interactive,
-  selected,
-  selectedSpecimenIndex,
+  selectionKey,
   conflictSpecimenIds,
   beginDrag,
   foliageVisible = true,
@@ -69,7 +81,12 @@ const PlantCluster = memo(function PlantCluster({
   if (!enabled) return null;
   const [centerX, centerZ] = plantCenter(selection);
   const { radius: proxyRadius, height: proxyHeight } = specimenFootprint(profile);
-  const wholeGroupSelected = selected && selectedSpecimenIndex == null;
+  // selectionKey → 是否选中 / 整组是否在集合里 / 选中的单株序号（主选中的单株在前，PlantBodies 高亮第一株）
+  const selected = selectionKey !== null && selectionKey !== undefined;
+  const keyParts = selected ? selectionKey.split(",") : [];
+  const wholeGroupSelected = keyParts.includes("g");
+  const selectedIndexes = keyParts.filter((part) => part !== "g").map(Number);
+  const selectedSpecimenIndex = selectedIndexes.length > 0 ? selectedIndexes[0] : null;
 
   return (
     <group>
@@ -92,7 +109,7 @@ const PlantCluster = memo(function PlantCluster({
       {placed.map((specimen, index) => {
         const conflict = conflictSpecimenIds?.has?.(specimen.id);
         const y = specimen.y;
-        const specimenSelected = selected && selectedSpecimenIndex === index;
+        const specimenSelected = selectedIndexes.includes(index);
         return (
           <group key={specimen.id}>
             {specimenSelected ? (

@@ -185,3 +185,50 @@ describe("useEditorShortcuts 守卫", () => {
     addSpy.mockRestore();
   });
 });
+
+describe("多选快捷键（F4）", () => {
+  test("⌘D / ⌃D 复制所选、⌘A / ⌃A 全选：总是拦截；M 切换框选模式（按住重复忽略、无处理器不拦截）", () => {
+    const handlers = createHandlers({ duplicateSelection: vi.fn(() => false), selectAll: vi.fn(() => true), toggleMarquee: vi.fn(() => true) });
+    expect(dispatchShortcut({ key: "d", metaKey: true }, handlers)).toBe(true);
+    expect(dispatchShortcut({ key: "D", ctrlKey: true }, handlers)).toBe(true);
+    expect(handlers.duplicateSelection).toHaveBeenCalledTimes(2);
+    expect(dispatchShortcut({ key: "a", metaKey: true }, handlers)).toBe(true);
+    expect(dispatchShortcut({ key: "A", ctrlKey: true }, handlers)).toBe(true);
+    expect(handlers.selectAll).toHaveBeenCalledTimes(2);
+    expect(handlers.undo).not.toHaveBeenCalled();
+
+    expect(dispatchShortcut({ key: "m" }, handlers)).toBe(true);
+    expect(dispatchShortcut({ key: "M" }, handlers)).toBe(true);
+    expect(handlers.toggleMarquee).toHaveBeenCalledTimes(2);
+    expect(dispatchShortcut({ key: "m", repeat: true }, handlers)).toBe(false);
+    expect(dispatchShortcut({ key: "m", metaKey: true }, handlers)).toBe(false);
+    expect(dispatchShortcut({ key: "m" }, createHandlers())).toBe(false);
+    // 没接 ⌘D / ⌘A 处理器时也拦截（浏览器的书签 / 全选页面在编辑器里没有意义）
+    expect(dispatchShortcut({ key: "d", metaKey: true }, createHandlers())).toBe(true);
+  });
+
+  test("Esc 顺序：取消放置 → 关闭说明 → 取消加选 → 取消选中", () => {
+    const withExtra = createHandlers({ clearExtra: vi.fn(() => true) });
+    expect(dispatchShortcut({ key: "Escape" }, withExtra)).toBe(true);
+    expect(withExtra.clearExtra).toHaveBeenCalledTimes(1);
+    expect(withExtra.clearSelection).not.toHaveBeenCalled();
+
+    const legendFirst = createHandlers({ closeLegend: vi.fn(() => true), clearExtra: vi.fn(() => true) });
+    dispatchShortcut({ key: "Escape" }, legendFirst);
+    expect(legendFirst.clearExtra).not.toHaveBeenCalled();
+
+    const noExtra = createHandlers({ clearExtra: vi.fn(() => false) });
+    dispatchShortcut({ key: "Escape" }, noExtra);
+    expect(noExtra.clearExtra).toHaveBeenCalledTimes(1);
+    expect(noExtra.clearSelection).toHaveBeenCalledTimes(1);
+  });
+
+  test("window 级 ⌘D 触发 duplicateSelection 并 preventDefault", () => {
+    const handlers = createHandlers({ duplicateSelection: vi.fn(() => true) });
+    const { unmount } = renderHook(() => useEditorShortcuts(handlers));
+    const event = press("d", { metaKey: true });
+    expect(handlers.duplicateSelection).toHaveBeenCalledTimes(1);
+    expect(event.defaultPrevented).toBe(true);
+    unmount();
+  });
+});

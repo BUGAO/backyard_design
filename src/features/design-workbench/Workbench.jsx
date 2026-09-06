@@ -4,7 +4,7 @@ import { useRef, useState } from "react";
 import { SelectionCard } from "./cards/SelectionCard.jsx";
 import { GardenScene } from "./GardenScene.jsx";
 import { useEditorShortcuts } from "./hooks/useEditorShortcuts.js";
-import { isDragging, isDrawing } from "./interaction/interactionStore.js";
+import { isDragging, isDrawing, toggleMarqueeMode } from "./interaction/interactionStore.js";
 import { useOverlayInsets } from "./layout/useOverlayInsets.js";
 import { BuildPanel } from "./panels/BuildPanel.jsx";
 import { DesignBar } from "./panels/DesignBar.jsx";
@@ -36,6 +36,10 @@ import { VersionReview } from "./VersionReview.jsx";
 //                             onCommitPolygon / onCancelPolygon / onRejectPolygon ↔ editor.commitPolygon / cancelPolygon / rejectPolygon，
 //                             onMoveVertex / onInsertVertex ↔ editor.dragVertex（吸附后的点不再吸网格）/ insertVertex；
 //                             绘制中快捷键放行（isDrawing）；种植 / 建造切换（switchEditTarget）先取消绘制
+// 阶段 2B 接线（多选，F4）：
+//   SEAM:multi-select         GardenScene 的 extra / onToggleSelect / onSelectMany / onMoveItems ↔ editor 的 extra / toggleSelect /
+//                             selectMany / moveItems；植物列表行 ⌘ / Ctrl + 点击加选；快捷键 ⌘D 复制、⌘A 全选、M 框选模式、
+//                             Esc 先取消加选（clearExtra）；SelectionCard 在 extra 非空时显示多选卡
 export function Workbench({ api }) {
   const editor = useDesignEditor(api);
   // SEAM:shortcuts
@@ -52,6 +56,14 @@ export function Workbench({ api }) {
     nudgeSelection: editor.nudgeSelection,
     rotateSelection: editor.rotateSelection,
     cancelPlacement: editor.cancelPlacement,
+    // SEAM:multi-select
+    duplicateSelection: editor.duplicateSelection,
+    selectAll: editor.selectAll,
+    clearExtra: editor.clearExtra,
+    toggleMarquee: () => {
+      toggleMarqueeMode();
+      return true;
+    },
     toggleLegend: () => setLegendOpen((current) => !current),
     closeLegend: () => {
       if (!legendOpen) return false;
@@ -72,6 +84,7 @@ export function Workbench({ api }) {
     selectedVersion,
     versionNotes,
     selection,
+    extra,
     editTarget,
     comparisonVersionId,
     status,
@@ -79,6 +92,9 @@ export function Workbench({ api }) {
     plantsById,
     conflictSpecimenIds,
     setSelection,
+    toggleSelect,
+    selectMany,
+    moveItems,
     setSelectedVersion,
     setVersionNotes,
     setComparisonVersionId,
@@ -166,6 +182,10 @@ export function Workbench({ api }) {
       updateTemplateItem={updateTemplateItem}
       removeTemplateItem={removeTemplateItem}
       updateZone={updateZone}
+      onAlignSelection={editor.alignSelection}
+      onDistributeSelection={editor.distributeSelection}
+      onDuplicateSelection={editor.duplicateSelection}
+      onDeleteSelection={editor.deleteSelection}
     />
   );
 
@@ -179,7 +199,11 @@ export function Workbench({ api }) {
             plantsById={plantsById}
             editTarget={editTarget}
             selection={selection}
+            extra={extra}
             onSelect={setSelection}
+            onToggleSelect={toggleSelect}
+            onSelectMany={selectMany}
+            onMoveItems={moveItems}
             conflictSpecimenIds={conflictSpecimenIds}
             onMovePlant={movePlant}
             onMoveTemplateItem={moveTemplateItem}
@@ -282,7 +306,11 @@ export function Workbench({ api }) {
               plants={plants}
               plantsById={plantsById}
               selection={selection}
-              onSelectPlant={(groupId) => setSelection({ kind: "plant", id: groupId, index: null })}
+              onSelectPlant={(groupId, event) => {
+                const item = { kind: "plant", id: groupId, index: null };
+                if (event?.metaKey || event?.ctrlKey) toggleSelect(item); // SEAM:multi-select
+                else setSelection(item);
+              }}
               updatePlant={updatePlant}
               removePlant={removePlant}
               addPlant={addPlant}

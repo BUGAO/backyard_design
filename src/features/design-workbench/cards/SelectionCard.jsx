@@ -17,6 +17,7 @@ import {
 } from "../labels.js";
 import { findPlantGroup, plantGroupId, plantGroupName } from "../plantGroups.js";
 import { useEditorStore } from "../store/EditorStoreProvider.jsx";
+import { MultiSelectionCard } from "./MultiSelectionCard.jsx";
 
 // —— 选中对象的上下文卡：画布左下角浮动，选什么显示什么 ——
 // 撤销层的两个辅助动作（失焦封口 sealHistory、区域重命名 renameArea）直接从 store 上下文取，
@@ -24,6 +25,8 @@ import { useEditorStore } from "../store/EditorStoreProvider.jsx";
 // 床位 / 禁植区 / 表面共用 AreaCard：表面多一个「表面类型」下拉；矩形 / 圆形有「转为多边形」；多边形不给宽深输入，
 // 显示顶点数与面积 + 顶点选择行（选中顶点后给 X / Z 输入、「删除顶点」「取消选择顶点」；顶点也可在画布里拖）。
 // 多边形动作（moveVertex / removeVertex / convertAreaToPolygon）与 sealHistory / renameArea 一样直接从 store 上下文取。
+// 多选（F4）：store 的 extra 非空时改显示 MultiSelectionCard（对齐 / 等距 / 复制 / 删除）；动作优先用 Workbench 传入的门面包装
+//（onAlignSelection / onDistributeSelection / onDuplicateSelection / onDeleteSelection，带状态栏提示），缺省退回 store 上下文。
 
 export function SelectionCard({
   selection,
@@ -36,14 +39,37 @@ export function SelectionCard({
   removePlant,
   updateTemplateItem,
   removeTemplateItem,
-  updateZone
+  updateZone,
+  onAlignSelection,
+  onDistributeSelection,
+  onDuplicateSelection,
+  onDeleteSelection
 }) {
   const sealHistory = useEditorStore((s) => s.sealHistory);
   const renameArea = useEditorStore((s) => s.renameArea);
   const moveVertex = useEditorStore((s) => s.moveVertex);
   const removeVertex = useEditorStore((s) => s.removeVertex);
   const convertAreaToPolygon = useEditorStore((s) => s.convertAreaToPolygon);
+  const extra = useEditorStore((s) => s.extra);
+  const alignSelection = useEditorStore((s) => s.alignSelection);
+  const distributeSelection = useEditorStore((s) => s.distributeSelection);
+  const duplicateSelection = useEditorStore((s) => s.duplicateSelection);
+  const deleteSelection = useEditorStore((s) => s.deleteSelection);
+  const clearExtra = useEditorStore((s) => s.clearExtra);
   if (!selection) return null;
+  if (extra.length > 0) {
+    return (
+      <MultiSelectionCard
+        count={extra.length + 1}
+        onAlign={onAlignSelection || alignSelection}
+        onDistribute={onDistributeSelection || distributeSelection}
+        onDuplicate={onDuplicateSelection || duplicateSelection}
+        onDelete={onDeleteSelection || deleteSelection}
+        onClearExtra={clearExtra}
+        onClose={() => onSelect(null)}
+      />
+    );
+  }
   if (selection.kind === "plant") {
     // selection.id 是组 id（迁移后的首组 = plantId）；同物种第二组起显示名带「 #2」
     const plant = findPlantGroup(state, selection.id);

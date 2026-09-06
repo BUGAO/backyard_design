@@ -3,11 +3,16 @@ import { useThree } from "@react-three/fiber";
 import { useEffect, useMemo } from "react";
 import * as THREE from "three";
 
+import { isInSelectionSet } from "../store/selectionSet.js";
+
 // 场景标记：选中判断、选中足迹描边、多边形描线、规则冲突标记。
 
 export function isSelected(selection, kind, id) {
   return selection && selection.kind === kind && selection.id === id;
 }
+
+// 多选（F4）：选择集 [selection, ...extra] 里是否含该 kind / id（index 省略 = 整组或任一单株；给定 index 精确匹配）。
+export { isInSelectionSet };
 
 // 选中态：对象足迹四周的金色描边框（悬停态复用同一形状，换成白色）。
 export function SelectionFootprint({ x, z, width, depth, y, color = "#f3c64e", opacity = 0.9 }) {

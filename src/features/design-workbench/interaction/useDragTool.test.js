@@ -39,6 +39,8 @@ function setup({ bridgeControls, snapper } = {}) {
   });
   vi.stubGlobal("cancelAnimationFrame", vi.fn());
   const tick = () => frames.splice(0).forEach((callback) => callback());
+  // 多选接缝（F4）：selected.items 是测试可改的选择集
+  const selected = { items: [] };
   const callbacks = {
     onMovePlant: vi.fn(),
     onMoveTemplateItem: vi.fn(),
@@ -46,6 +48,9 @@ function setup({ bridgeControls, snapper } = {}) {
     onMoveVertex: vi.fn(),
     onInsertVertex: vi.fn(),
     onSelect: vi.fn(),
+    onToggleSelect: vi.fn(),
+    onMoveItems: vi.fn(),
+    getSelectedItems: () => selected.items,
     onDragStart: vi.fn(),
     onDragEnd: vi.fn(),
     setDragging: vi.fn()
@@ -71,7 +76,7 @@ function setup({ bridgeControls, snapper } = {}) {
     stopPropagation: vi.fn(),
     ...extra
   });
-  return { tool: hook.result.current, unmount: hook.unmount, camera, canvas, controlsRef, tick, callbacks, at, downEvent };
+  return { tool: hook.result.current, unmount: hook.unmount, camera, canvas, controlsRef, tick, callbacks, selected, at, downEvent };
 }
 
 afterEach(async () => {
@@ -757,5 +762,88 @@ describe("useDragTool：多边形顶点与绘制守卫", () => {
     expect(tool.beginAttach(target)).toBe(true);
     expect(tool.isActive()).toBe(true);
     act(() => tool.cancelDrag());
+  });
+});
+
+describe("useDragTool 多选（F4）", () => {
+  test("⌘ / Ctrl + 按下：onToggleSelect(选择项)，不开拖拽、不选中、controls 不动，事件仍被吞掉", () => {
+    const { tool, controlsRef, callbacks, downEvent } = setup();
+    const { onToggleSelect } = callbacks;
+    const start = [specimen0.x, terrace.elevation, specimen0.z];
+    const event = downEvent(start, { metaKey: true });
+    let began;
+    act(() => {
+      began = tool.beginDrag(event, { kind: "plant", id: "hydrangea", index: 0, scope: "single" });
+    });
+    expect(began).toBe(false);
+    expect(event.stopPropagation).toHaveBeenCalled();
+    expect(onToggleSelect).toHaveBeenCalledWith({ kind: "plant", id: "hydrangea", index: 0 });
+    expect(callbacks.onSelect).not.toHaveBeenCalled();
+    expect(callbacks.onDragStart).not.toHaveBeenCalled();
+    expect(interactionStore.getState().drag).toBeNull();
+    expect(controlsRef.current.enabled).toBe(true);
+    expect(tool.isActive()).toBe(false);
+
+    // Ctrl 同义；整组拖的目标给整组项；结构给 { kind, id }
+    act(() => {
+      tool.beginDrag(downEvent(start, { ctrlKey: true }), { kind: "plant", id: "hydrangea", index: 0, scope: "cluster" });
+      tool.beginDrag(downEvent(start, { ctrlKey: true }), { kind: "structure", id: "stair-landing" });
+    });
+    expect(onToggleSelect).toHaveBeenLastCalledWith({ kind: "structure", id: "stair-landing" });
+    expect(onToggleSelect.mock.calls[1][0]).toEqual({ kind: "plant", id: "hydrangea", index: null });
+  });
+
+  test("群移：按下的目标在选择集里（集合 > 1）→ 不 onSelect，每帧 onMoveItems(group, dx, dz)，onDragEnd 带 group", () => {
+    const { tool, tick, callbacks, selected, at, downEvent } = setup();
+    selected.items = [
+      { kind: "plant", id: "hydrangea", index: null },
+      { kind: "structure", id: "stair-landing" }
+    ];
+    const { onMoveItems } = callbacks;
+    const start = [specimen0.x, terrace.elevation, specimen0.z];
+    // 整组在集合里：按在单株上也算抓到了整组
+    const target = { kind: "plant", id: "hydrangea", index: 0, scope: "single" };
+    act(() => {
+      expect(tool.beginDrag(downEvent(start), target)).toBe(true);
+    });
+    expect(callbacks.onSelect).not.toHaveBeenCalled();
+    expect(callbacks.onDragStart).toHaveBeenCalledWith(target, { mode: "pointer" });
+
+    act(() => {
+      window.dispatchEvent(pointerEvent("pointermove", at([2, 0, 3])));
+      tick();
+    });
+    expect(callbacks.onMovePlant).not.toHaveBeenCalled();
+    expect(onMoveItems).toHaveBeenCalledTimes(1);
+    const [group, dx, dz] = onMoveItems.mock.calls[0];
+    expect(group).toEqual([
+      { kind: "plant", id: "hydrangea", index: null, startX: hydrangea.x, startZ: hydrangea.z },
+      { kind: "structure", id: "stair-landing", startX: 0, startZ: 2 }
+    ]);
+    // 被抓单株从 specimen0 拖到 (2, 3)：整组位移 = 指针位移
+    expect(dx).toBeCloseTo(2 - specimen0.x, 2);
+    expect(dz).toBeCloseTo(3 - specimen0.z, 2);
+
+    act(() => {
+      window.dispatchEvent(pointerEvent("pointerup", at([2, 0, 3])));
+    });
+    expect(callbacks.onDragEnd).toHaveBeenCalledWith(target, { cancelled: false, mode: "pointer", group });
+    expect(interactionStore.getState().drag).toBeNull();
+  });
+
+  test("目标不在选择集里（或集合只有 1 项）→ 普通单项拖拽并 onSelect", () => {
+    const { tool, tick, callbacks, selected, at, downEvent } = setup();
+    selected.items = [{ kind: "structure", id: "stair-landing" }, { kind: "structure", id: "rear-fence" }];
+    const start = [specimen0.x, terrace.elevation, specimen0.z];
+    act(() => {
+      tool.beginDrag(downEvent(start), { kind: "plant", id: "hydrangea", index: 0, scope: "single" });
+      window.dispatchEvent(pointerEvent("pointermove", at([2, 0, 3])));
+      tick();
+      window.dispatchEvent(pointerEvent("pointerup", at([2, 0, 3])));
+    });
+    expect(callbacks.onSelect).toHaveBeenCalledWith({ kind: "plant", id: "hydrangea", index: 0 });
+    expect(callbacks.onMoveItems).not.toHaveBeenCalled();
+    expect(callbacks.onMovePlant).toHaveBeenCalledTimes(1);
+    expect(callbacks.onDragEnd).toHaveBeenCalledWith({ kind: "plant", id: "hydrangea", index: 0, scope: "single" }, { cancelled: false, mode: "pointer" });
   });
 });

@@ -1,6 +1,14 @@
-import { LayoutGrid, Magnet, Maximize2, RotateCcw, ScanEye, Shapes, ZoomIn } from "lucide-react";
+import { BoxSelect, LayoutGrid, Magnet, Maximize2, RotateCcw, ScanEye, Shapes, ZoomIn } from "lucide-react";
 
-import { selectPlanStyle, selectSnapEnabled, setSnapEnabled, togglePlanStyle, useInteraction } from "../interaction/interactionStore.js";
+import {
+  selectMarqueeMode,
+  selectPlanStyle,
+  selectSnapEnabled,
+  setMarqueeMode,
+  setSnapEnabled,
+  togglePlanStyle,
+  useInteraction
+} from "../interaction/interactionStore.js";
 import { DRAW_HINT } from "../labels.js";
 
 // 相机操作提示：按视角给出一行文案（工具条同一行左侧，不可点）。
@@ -17,6 +25,9 @@ export { DRAW_HINT };
 export const SNAP_TITLE = "网格 / 边缘吸附（按住 Alt 临时反转）";
 // 「平面符号」开关的悬停提示（仅平面视角）。
 export const PLAN_STYLE_TITLE = "平面符号：隐藏叶片，只留冠幅圆与名称标签";
+// 「框选模式」开关（M）：开启后左键拖空白框选（任何视角）；平面视角按住 Shift 拖动不用开启也能框选。
+export const MARQUEE_TITLE = "框选模式（M）：左键拖空白框选对象；平面视角按住 Shift 拖动也可框选";
+export const MARQUEE_HINT = "拖动框选对象 · ⌘ / Ctrl 点击加选 · M 退出框选模式";
 
 // 视角工具条：aria-label（3D 视角控制 / 环绕视角 / 正面视角 / 俯视视角 / 重置视角）被测试与脚本使用，必须保留。
 //   - 俯视视角 = 正交平面模式，显示文案改为「平面」，aria-label 不变；
@@ -26,15 +37,18 @@ export const PLAN_STYLE_TITLE = "平面符号：隐藏叶片，只留冠幅圆�
 //     它是 dock 里视角组之外的独立胶囊，「3D 视角控制」组内的按钮数不变（测试与 verify-scene 计数）。
 //   - 「平面符号」开关（aria-label 平面符号，aria-pressed）只在平面视角出现，切换 interactionStore.planStyle
 //     （symbols = 隐藏叶片只留冠幅圆）；同样是视角组之外的胶囊，与「吸附」并排。
-//   - 提示行：attach 模式 → ATTACH_HINT；多边形绘制中 → DRAW_HINT（加 is-drawing 高亮）；否则按视角。
+//   - 「框选模式」开关（aria-label 框选模式，aria-pressed，M 键）：切换 interactionStore.marqueeMode；任何视角都显示，
+//     同样是视角组之外的胶囊。
+//   - 提示行：attach 模式 → ATTACH_HINT；多边形绘制中 → DRAW_HINT（加 is-drawing 高亮）；框选模式 → MARQUEE_HINT；否则按视角。
 export function SceneToolbar({ view, onView, onFit, onReset }) {
   const plan = view === "top";
   const attaching = useInteraction((state) => state.drag?.mode === "attach");
   const drawing = useInteraction((state) => Boolean(state.draw));
   const snapEnabled = useInteraction(selectSnapEnabled);
   const planStyle = useInteraction(selectPlanStyle);
+  const marqueeMode = useInteraction(selectMarqueeMode);
   const symbols = planStyle === "symbols";
-  const hint = attaching ? ATTACH_HINT : drawing ? DRAW_HINT : VIEW_HINTS[view] || VIEW_HINTS.orbit;
+  const hint = attaching ? ATTACH_HINT : drawing ? DRAW_HINT : marqueeMode ? MARQUEE_HINT : VIEW_HINTS[view] || VIEW_HINTS.orbit;
   return (
     <div className="scene-view-dock">
       <p className={`scene-view-hint${drawing && !attaching ? " is-drawing" : ""}`}>{hint}</p>
@@ -78,6 +92,16 @@ export function SceneToolbar({ view, onView, onFit, onReset }) {
         title={SNAP_TITLE}
       >
         <Magnet size={15} /> 吸附
+      </button>
+      <button
+        type="button"
+        className={`scene-dock-toggle scene-marquee-toggle${marqueeMode ? " active" : ""}`}
+        onClick={() => setMarqueeMode(!marqueeMode)}
+        aria-label="框选模式"
+        aria-pressed={marqueeMode}
+        title={MARQUEE_TITLE}
+      >
+        <BoxSelect size={15} /> 框选
       </button>
     </div>
   );

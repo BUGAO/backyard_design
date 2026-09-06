@@ -17,7 +17,8 @@ import {
 import { HoverFootprint, useHoverable } from "../interaction/HitProxy.jsx";
 import { DRAG_MOVE_THRESHOLD_PX, shouldIgnorePointerMissed } from "../interaction/useDragTool.js";
 import { DrawPreview } from "./DrawPreview.jsx";
-import { PolygonOutline, SelectionFootprint, isSelected } from "./markers.jsx";
+import { selectionSetOf } from "../store/selectionSet.js";
+import { PolygonOutline, SelectionFootprint, isInSelectionSet } from "./markers.jsx";
 import { PolygonHandles } from "./PolygonHandles.jsx";
 import { getGroundMaterial } from "./ground.js";
 import { surfaceMaterialFor } from "./surfaceMaterials.js";
@@ -82,8 +83,11 @@ export function selectedPolygonArea(template, selection) {
   return isPolygon(area) ? { kind: selection.kind, area } : null;
 }
 
-export function Terrain({ template, interactive, selection, beginDrag, onSelect }) {
+// selection：单选（多边形顶点手柄只为单选渲染，GardenWorld 在多选时传 null）；selectionSet（多选，F4）：选择集
+// [selection, ...extra]，集合里的每个台地 / 表面 / 床位 / 禁植区都画金色足迹 / 描边；缺省由 selection 单项构成。
+export function Terrain({ template, interactive, selection, selectionSet, beginDrag, onSelect }) {
   const { widthM, depthM } = templateSize(template);
+  const set = selectionSet || selectionSetOf(selection, []);
   const polygon = selectedPolygonArea(template, selection);
   return (
     <group>
@@ -104,7 +108,7 @@ export function Terrain({ template, interactive, selection, beginDrag, onSelect 
           key={terrace.id}
           terrace={terrace}
           interactive={interactive}
-          selected={isSelected(selection, "terrace", terrace.id)}
+          selected={isInSelectionSet(set, "terrace", terrace.id)}
           beginDrag={beginDrag}
         />
       ))}
@@ -114,7 +118,7 @@ export function Terrain({ template, interactive, selection, beginDrag, onSelect 
           template={template}
           area={area}
           interactive={interactive}
-          selected={isSelected(selection, "surface", area.id)}
+          selected={isInSelectionSet(set, "surface", area.id)}
           beginDrag={beginDrag}
         />
       ))}
@@ -124,7 +128,7 @@ export function Terrain({ template, interactive, selection, beginDrag, onSelect 
           template={template}
           area={area}
           interactive={interactive}
-          selected={isSelected(selection, "area", area.id)}
+          selected={isInSelectionSet(set, "area", area.id)}
           beginDrag={beginDrag}
         />
       ))}
@@ -134,7 +138,7 @@ export function Terrain({ template, interactive, selection, beginDrag, onSelect 
           template={template}
           area={area}
           interactive={interactive}
-          selected={isSelected(selection, "exclusion", area.id)}
+          selected={isInSelectionSet(set, "exclusion", area.id)}
           beginDrag={beginDrag}
         />
       ))}

@@ -19,6 +19,7 @@ import {
 // 植物库按钮：点击 → 添加后吸附到指针（attach 模式，Workbench 负责）；按钮内的 <span> 可直接拖到画布。
 // 同一物种可以加多组：植物库始终列出全部物种；列表按组 id 分行，首组名字不带后缀（aria-label 与以前一致），
 // 第二组起「灌木月季 #2」（选择 / 数量 / 颜色 / 移除的 aria-label 都带后缀）。
+// 「选择X」按钮把点击事件一并交给 onSelectPlant(groupId, event)：⌘ / Ctrl + 点击加选（多选，F4）。
 
 export function PlantEditor({ state, plants, plantsById, selection, onSelectPlant, updatePlant, removePlant, addPlant, addCustomPlant }) {
   const [search, setSearch] = useState("");
@@ -52,7 +53,7 @@ export function PlantEditor({ state, plants, plantsById, selection, onSelectPlan
                   onChange={(event) => updatePlant(groupId, { enabled: event.target.checked })}
                 />
               </label>
-              <button type="button" className="plant-select" onClick={() => onSelectPlant(groupId)} aria-label={`选择${name}`}>
+              <button type="button" className="plant-select" onClick={(event) => onSelectPlant(groupId, event)} aria-label={`选择${name}`}>
                 <i className="swatch" style={{ background: plantSelection.color }} />
                 <span>{name}{profile?.custom ? <em className="custom-mark">自定义</em> : null}</span>
                 <small>× {plantSelection.count}</small>

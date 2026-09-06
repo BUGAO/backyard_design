@@ -48,8 +48,13 @@ export const LABEL_STACK_PX = 22;
 export const LABEL_BUDGET = 30;
 const MAX_LABEL_STACK = 8;
 
+// selection 参数可以是单选项，也可以是选择集数组 [selection, ...extra]（多选，F4）。
+function selectionItems(selection) {
+  return Array.isArray(selection) ? selection : selection ? [selection] : [];
+}
+
 function isSelectedItem(selection, kind, id) {
-  return Boolean(selection && selection.kind === kind && selection.id === id);
+  return selectionItems(selection).some((item) => item && item.kind === kind && item.id === id);
 }
 
 // 与 Planting.PlantCluster 同一条件：禁用组 / 数量为 0 的组不画。
@@ -122,11 +127,14 @@ export function crownSymbols(state, template, plantsById, selection = null) {
     const groupId = plantGroupId(group);
     const radius = crownRadius(profile);
     const color = group.color || DEFAULT_PLANT_COLOR;
-    const groupSelected = isSelectedItem(selection, "plant", groupId);
-    const selectedIndex = groupSelected && Number.isInteger(selection.index) ? selection.index : null;
+    // 整组项在集合里 → 每株 "group"；否则集合里的单株 "specimen"、其余 null
+    const groupItems = selectionItems(selection).filter((item) => item?.kind === "plant" && item.id === groupId);
+    const wholeGroup = groupItems.some((item) => !Number.isInteger(item.index));
+    const selectedIndexes = new Set(groupItems.filter((item) => Number.isInteger(item.index)).map((item) => item.index));
     resolveSpecimenPositions(template, group, profile?.spacingM).forEach((specimen, index) => {
       let selected = null;
-      if (groupSelected) selected = selectedIndex === null ? "group" : selectedIndex === index ? "specimen" : null;
+      if (wholeGroup) selected = "group";
+      else if (selectedIndexes.has(index)) selected = "specimen";
       symbols.push({
         id: specimen.id,
         groupId,

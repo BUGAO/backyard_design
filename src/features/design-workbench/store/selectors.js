@@ -57,3 +57,13 @@ export const selectRedoLabel = (s) => redoLabel(s.history);
 
 // { [plantId]: [group, …] }：同物种的全部组（按创建顺序）。非缓存：给一次性读取（清单 / 面板计数）用，别直接喂 useStore。
 export const selectGroupsByPlantId = (s) => groupsByPlantId(s.doc.state);
+
+// 选择集 [selection, ...extra]（多选，F4）。单槽缓存：selection / extra 引用不变就返回同一数组（useStore 需要稳定引用）。
+const EMPTY_SELECTION_ITEMS = [];
+let selectedItemsCache = { selection: undefined, extra: undefined, value: EMPTY_SELECTION_ITEMS };
+export function selectSelectedItems(s) {
+  if (selectedItemsCache.selection === s.selection && selectedItemsCache.extra === s.extra) return selectedItemsCache.value;
+  const value = s.selection ? [s.selection, ...(s.extra || [])] : EMPTY_SELECTION_ITEMS;
+  selectedItemsCache = { selection: s.selection, extra: s.extra, value };
+  return value;
+}

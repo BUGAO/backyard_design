@@ -3,6 +3,7 @@ import {
   POLYGON_DEFAULT_SIZES,
   SURFACE_DEFAULT_SIZES,
   SURFACE_KINDS,
+  areaFootprint,
   areaPoints,
   circlePolygonPoints,
   clampPlantPosition,
@@ -16,15 +17,19 @@ import {
   normalizePlantSpecimens,
   normalizePolygonArea,
   plantCenter,
+  polygonBounds,
   polygonProblem,
   rectPolygonPoints,
   removePolygonPoint,
   resolveSpecimenPositions,
+  rotatedRectCorners,
   roundTo,
-  snapPoint
+  snapPoint,
+  specimenFootprint
 } from "../geometry.js";
 import { structureKindLabel, surfaceKindLabel } from "../labels.js";
 import { findPlantGroup, nextPlantGroupId, plantGroupId } from "../plantGroups.js";
+import { dedupeSelectionItems, sameSelectionItem } from "./selectionSet.js";
 
 // 文档变更命令：每个命令签名 (doc, ctx, ...args) => doc'，纯函数、不改入参。
 //   doc = { state, templateDraft, layoutDirty }
@@ -536,4 +541,279 @@ export function selectionPosition(selection, doc, ctx) {
     return point ? { x: point[0], z: point[1] } : null;
   }
   return { x: item.x, z: item.z };
+}
+
+// 撤销/删除/装载后校正整个选择集（单选 + extra）：每项各自经 reconcileSelection，消失的项剔除、去重；
+// 主选中消失而 extra 还有项时，第一项升为主选中。返回 { selection, extra }。
+export function reconcileSelectionSet({ selection, extra } = {}, doc, savedTemplate) {
+  const primary = reconcileSelection(selection, doc, savedTemplate);
+  const rest = dedupeSelectionItems((extra || []).map((item) => reconcileSelection(item, doc, savedTemplate)).filter(Boolean)).filter(
+    (item) => !sameSelectionItem(item, primary)
+  );
+  if (!primary && rest.length > 0) return { selection: rest[0], extra: rest.slice(1) };
+  return { selection: primary, extra: rest };
+}
+
+// —— 多选：群移 / 复制 / 对齐 / 等距 / 批量删除（F4） ——
+// items 是选择项（{ kind, id, index? }，见 selectionSet.js）。模板项的改动合成一次 editTemplateCommand，
+// 植物走既有的植物命令逐个串联；全部无变化时返回原 doc。
+
+// 各种模板项所在的列表（床位 / 禁植区 / 表面沿用 AREA_LISTS）。
+export const TEMPLATE_LISTS = { terrace: "terraces", structure: "structures", area: "plantableAreas", exclusion: "exclusionAreas", surface: "surfaces" };
+
+// 组内下一个单株 id：`${groupId}-${max 序号 + 1}`（刷子 / 复制单株共用）。
+export function nextSpecimenId(groupId, specimens) {
+  let max = 0;
+  for (const specimen of specimens || []) {
+    const id = String(specimen?.id || "");
+    if (!id.startsWith(`${groupId}-`)) continue;
+    const ordinal = Number(id.slice(groupId.length + 1));
+    if (Number.isInteger(ordinal) && ordinal > max) max = ordinal;
+  }
+  return `${groupId}-${Math.max(max, (specimens || []).length) + 1}`;
+}
+
+function boundsOfPoints(points) {
+  const { minX, minZ, maxX, maxZ } = polygonBounds(points);
+  return { minX, minZ, maxX, maxZ, cx: (minX + maxX) / 2, cz: (minZ + maxZ) / 2 };
+}
+
+// 选择项的水平轴对齐包围盒（AABB）：结构按旋转后的四角，床位 / 禁植区 / 表面按 areaFootprint（多边形 = 顶点包围盒），
+// 台地按矩形，植物组 = 各株冠幅圆的并集，单株 = 该株冠幅圆。找不到返回 null。
+export function selectionItemBounds(item, doc, ctx) {
+  if (!item) return null;
+  if (item.kind === "plant") {
+    const plant = findPlantGroup(doc.state, item.id);
+    if (!plant) return null;
+    const profile = ctx.plantsById?.[plant.plantId];
+    const radius = specimenFootprint(profile).radius;
+    const specimens = resolveSpecimenPositions(ctx.template, plant, profile?.spacingM);
+    let centers;
+    if (Number.isInteger(item.index)) {
+      const specimen = specimens[item.index];
+      if (!specimen) return null;
+      centers = [specimen];
+    } else {
+      centers = specimens.length > 0 ? specimens : [{ x: plantCenter(plant)[0], z: plantCenter(plant)[1] }];
+    }
+    const points = centers.flatMap((center) => [
+      [center.x - radius, center.z - radius],
+      [center.x + radius, center.z + radius]
+    ]);
+    return boundsOfPoints(points);
+  }
+  const target = findTemplateItem(ctx.template, item.kind, item.id);
+  if (!target) return null;
+  if (item.kind === "structure") return boundsOfPoints(rotatedRectCorners(target.x, target.z, target.width, target.depth, target.rotationDeg));
+  if (item.kind === "terrace") return boundsOfPoints(rotatedRectCorners(target.x, target.z, target.width, target.depth, 0));
+  const footprint = areaFootprint(target);
+  return boundsOfPoints(rotatedRectCorners(footprint.x, footprint.z, footprint.width, footprint.depth, 0));
+}
+
+// 把每一项平移到绝对目标位置：moves = [{ item, x, z }]。逐项夹紧（植物按花园边界、模板项 ±0.2m）。
+function translateItems(doc, ctx, moves) {
+  let next = doc;
+  const templateMoves = [];
+  for (const move of moves) {
+    const { item } = move;
+    if (!item || !Number.isFinite(move.x) || !Number.isFinite(move.z)) continue;
+    if (item.kind === "plant") {
+      const options = Number.isInteger(item.index) ? { specimenIndex: item.index } : { moveSpecimens: true };
+      next = movePlantCommand(next, ctx, item.id, move.x, move.z, options);
+    } else {
+      templateMoves.push(move);
+    }
+  }
+  if (templateMoves.length > 0) {
+    next = editTemplateCommand(next, ctx, (draft) => {
+      for (const move of templateMoves) {
+        const target = findTemplateItem(draft, move.item.kind, move.item.id);
+        if (!target) continue;
+        const clamped = clampTemplateItemPosition(draft, move.x, move.z);
+        target.x = roundTo(clamped.x, 0.01);
+        target.z = roundTo(clamped.z, 0.01);
+      }
+    });
+  }
+  return next;
+}
+
+// 群移：items 带 startX / startZ（按下时的中心；缺省取当前中心），全部平移 (dx, dz)，逐项夹紧。
+export function moveItemsCommand(doc, ctx, items, dx, dz) {
+  if (!Number.isFinite(dx) || !Number.isFinite(dz)) return doc;
+  const moves = [];
+  for (const raw of items || []) {
+    const item = raw?.item || raw;
+    const start = Number.isFinite(raw?.startX) && Number.isFinite(raw?.startZ) ? { x: raw.startX, z: raw.startZ } : selectionPosition(item, doc, ctx);
+    if (!start) continue;
+    moves.push({ item, x: start.x + dx, z: start.z + dz });
+  }
+  return translateItems(doc, ctx, moves);
+}
+
+// 对齐：mode = left | right | top | bottom | centerX | centerZ（上 = 北 = z−）。以选择集的总包围盒为基准；少于 2 项不动。
+export function alignItemsCommand(doc, ctx, items, mode) {
+  const entries = dedupeSelectionItems(items)
+    .map((item) => ({ item, bounds: selectionItemBounds(item, doc, ctx), position: selectionPosition(item, doc, ctx) }))
+    .filter((entry) => entry.bounds && entry.position);
+  if (entries.length < 2) return doc;
+  const union = {
+    minX: Math.min(...entries.map((entry) => entry.bounds.minX)),
+    maxX: Math.max(...entries.map((entry) => entry.bounds.maxX)),
+    minZ: Math.min(...entries.map((entry) => entry.bounds.minZ)),
+    maxZ: Math.max(...entries.map((entry) => entry.bounds.maxZ))
+  };
+  const unionCx = (union.minX + union.maxX) / 2;
+  const unionCz = (union.minZ + union.maxZ) / 2;
+  const moves = entries.map(({ item, bounds, position }) => {
+    let dx = 0;
+    let dz = 0;
+    if (mode === "left") dx = union.minX - bounds.minX;
+    else if (mode === "right") dx = union.maxX - bounds.maxX;
+    else if (mode === "top") dz = union.minZ - bounds.minZ;
+    else if (mode === "bottom") dz = union.maxZ - bounds.maxZ;
+    else if (mode === "centerX") dx = unionCx - bounds.cx;
+    else if (mode === "centerZ") dz = unionCz - bounds.cz;
+    else return null;
+    return { item, x: position.x + dx, z: position.z + dz };
+  });
+  if (moves.some((move) => move === null)) return doc;
+  return translateItems(doc, ctx, moves);
+}
+
+// 等距分布：axis = "x" | "z"。按包围盒中心排序，两端不动，中间各项按相等间隙排布（间隙为负 —— 盒子本就重叠 —— 时退回中心等距）。
+// 少于 3 项不动。
+export function distributeItemsCommand(doc, ctx, items, axis) {
+  if (axis !== "x" && axis !== "z") return doc;
+  const min = axis === "x" ? "minX" : "minZ";
+  const max = axis === "x" ? "maxX" : "maxZ";
+  const center = axis === "x" ? "cx" : "cz";
+  const entries = dedupeSelectionItems(items)
+    .map((item) => ({ item, bounds: selectionItemBounds(item, doc, ctx), position: selectionPosition(item, doc, ctx) }))
+    .filter((entry) => entry.bounds && entry.position)
+    .sort((a, b) => a.bounds[center] - b.bounds[center]);
+  if (entries.length < 3) return doc;
+  const first = entries[0];
+  const last = entries[entries.length - 1];
+  const widths = entries.map((entry) => entry.bounds[max] - entry.bounds[min]);
+  const span = last.bounds[max] - first.bounds[min];
+  const gap = (span - widths.reduce((sum, width) => sum + width, 0)) / (entries.length - 1);
+  const moves = [];
+  if (gap >= 0) {
+    let cursor = first.bounds[max] + gap;
+    for (let index = 1; index < entries.length - 1; index += 1) {
+      const entry = entries[index];
+      const delta = cursor - entry.bounds[min];
+      moves.push({ item: entry.item, x: entry.position.x + (axis === "x" ? delta : 0), z: entry.position.z + (axis === "z" ? delta : 0) });
+      cursor += widths[index] + gap;
+    }
+  } else {
+    const step = (last.bounds[center] - first.bounds[center]) / (entries.length - 1);
+    for (let index = 1; index < entries.length - 1; index += 1) {
+      const entry = entries[index];
+      const delta = first.bounds[center] + step * index - entry.bounds[center];
+      moves.push({ item: entry.item, x: entry.position.x + (axis === "x" ? delta : 0), z: entry.position.z + (axis === "z" ? delta : 0) });
+    }
+  }
+  return translateItems(doc, ctx, moves);
+}
+
+// 复制：plan = [{ item, newId }]，副本整体偏移 offset（默认东南 0.5m）。
+//   模板项：JSON 克隆、id = newId、名字加「副本」；床位连 zone（id = newId）一起克隆。
+//   单株：追加到本组末尾（id = nextSpecimenId）；整组：同物种的新组（id = newId，缺省 nextPlantGroupId），单株 id `${newId}-${n}`。
+export function duplicateItemsCommand(doc, ctx, plan, offset = { dx: 0.5, dz: 0.5 }) {
+  const dx = Number.isFinite(offset?.dx) ? offset.dx : 0.5;
+  const dz = Number.isFinite(offset?.dz) ? offset.dz : 0.5;
+  const entries = (plan || []).filter((entry) => entry?.item?.kind && entry.item.id != null);
+  if (entries.length === 0) return doc;
+  let next = doc;
+  const current = doc.state;
+  let plants = current.plants;
+  let plantsChanged = false;
+  for (const { item, newId } of entries) {
+    if (item.kind !== "plant") continue;
+    const plant = plants.find((candidate) => plantGroupId(candidate) === item.id);
+    if (!plant) continue;
+    const profile = ctx.plantsById?.[plant.plantId];
+    const specimens = resolveSpecimenPositions(ctx.template, plant, profile?.spacingM);
+    if (Number.isInteger(item.index)) {
+      const source = specimens[item.index];
+      if (!source) continue;
+      const moved = clampPlantPosition(ctx.template, source.x + dx, source.z + dz);
+      const appended = [...specimens, { id: nextSpecimenId(item.id, specimens), x: moved.x, z: moved.z }];
+      plants = plants.map((candidate) => (candidate === plant ? { ...plant, count: appended.length, specimens: appended } : candidate));
+    } else {
+      const groupId = newId || nextPlantGroupId({ plants }, plant.plantId);
+      const [centerX, centerZ] = plantCenter(plant);
+      const center = clampPlantPosition(ctx.template, centerX + dx, centerZ + dz);
+      const copies = specimens.map((specimen, index) => {
+        const moved = clampPlantPosition(ctx.template, specimen.x + dx, specimen.z + dz);
+        return { id: `${groupId}-${index + 1}`, x: moved.x, z: moved.z };
+      });
+      plants = [...plants, { ...plant, id: groupId, x: center.x, z: center.z, count: copies.length, specimens: copies }];
+    }
+    plantsChanged = true;
+  }
+  if (plantsChanged) next = withState(next, { ...current, plants });
+  const templateEntries = entries.filter((entry) => entry.item.kind !== "plant" && TEMPLATE_LISTS[entry.item.kind] && entry.newId);
+  if (templateEntries.length > 0) {
+    next = editTemplateCommand(next, ctx, (draft) => {
+      for (const { item, newId } of templateEntries) {
+        const list = TEMPLATE_LISTS[item.kind];
+        const source = findTemplateItem(draft, item.kind, item.id);
+        if (!source) continue;
+        const copy = JSON.parse(JSON.stringify(source));
+        copy.id = newId;
+        const clamped = clampTemplateItemPosition(draft, (source.x || 0) + dx, (source.z || 0) + dz);
+        copy.x = roundTo(clamped.x, 0.01);
+        copy.z = roundTo(clamped.z, 0.01);
+        copy.name = `${source.name || templateItemName(item.kind, source)}副本`;
+        if (item.kind === "area") {
+          copy.zoneId = newId;
+          draft.zones = draft.zones || [];
+          const zone = draft.zones.find((candidate) => candidate.id === (source.zoneId || source.id));
+          draft.zones.push(
+            zone
+              ? { ...JSON.parse(JSON.stringify(zone)), id: newId, name: copy.name }
+              : { id: newId, name: copy.name, light: "full-sun", water: "medium", ph: "neutral", constraints: [] }
+          );
+        }
+        draft[list] = draft[list] || [];
+        draft[list].push(copy);
+      }
+    });
+  }
+  return next;
+}
+
+// 批量删除：单株先删（同组按序号从大到小，属于被删整组的单株跳过），再删整组，模板项合成一次模板编辑（床位级联 zone）。
+export function removeItemsCommand(doc, ctx, items) {
+  const set = dedupeSelectionItems(items);
+  if (set.length === 0) return doc;
+  let next = doc;
+  const removedGroups = new Set(set.filter((item) => item.kind === "plant" && item.index === null).map((item) => item.id));
+  const specimensByGroup = new Map();
+  for (const item of set) {
+    if (item.kind !== "plant" || item.index === null || removedGroups.has(item.id)) continue;
+    if (!specimensByGroup.has(item.id)) specimensByGroup.set(item.id, []);
+    specimensByGroup.get(item.id).push(item.index);
+  }
+  for (const [groupId, indexes] of specimensByGroup) {
+    for (const index of [...indexes].sort((a, b) => b - a)) next = removeSpecimenCommand(next, ctx, groupId, index);
+  }
+  for (const groupId of removedGroups) next = removePlantCommand(next, ctx, groupId);
+  const templateItems = set.filter((item) => item.kind !== "plant" && TEMPLATE_LISTS[item.kind]);
+  if (templateItems.length > 0) {
+    next = editTemplateCommand(next, ctx, (draft) => {
+      for (const item of templateItems) {
+        const list = TEMPLATE_LISTS[item.kind];
+        draft[list] = (draft[list] || []).filter((candidate) => candidate.id !== item.id);
+      }
+      const removedBeds = new Set(templateItems.filter((item) => item.kind === "area").map((item) => item.id));
+      if (removedBeds.size > 0) {
+        draft.zones = (draft.zones || []).filter((zone) => !removedBeds.has(zone.id) || (draft.plantableAreas || []).some((area) => area.zoneId === zone.id));
+      }
+    });
+  }
+  return next;
 }

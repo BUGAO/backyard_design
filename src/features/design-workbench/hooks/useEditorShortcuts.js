@@ -5,7 +5,8 @@ import { isTypingTarget } from "../interaction/dom.js";
 // 编辑器快捷键（window 级 keydown）。挂在 Workbench 而不是 GardenScene：指针悬停在面板上
 // 时也应生效，而且 <canvas> 不获焦点。
 //
-// 键位：⌘Z/⌃Z 撤销；⇧⌘Z/⌃Y/⌃⇧Z 重做；Delete/Backspace 删除选中；Esc 取消放置 → 关说明 → 取消选中；
+// 键位：⌘Z/⌃Z 撤销；⇧⌘Z/⌃Y/⌃⇧Z 重做；⌘D/⌃D 复制所选；⌘A/⌃A 全选；M 切换框选模式；
+// Delete/Backspace 删除选中；Esc 取消放置 → 关说明 → 取消加选（extra）→ 取消选中；
 // 方向键微调 0.1m（Shift 0.5m，↑=北=z−，→=东=x+）；R/⇧R 结构 ±15°；? 切换快捷键说明。
 // 守卫：enabled=false、输入法合成中、拖拽进行中（Esc 交给拖拽工具）、多边形绘制中（Enter / Esc / ⌫ 交给绘制工具）、
 // 焦点在输入控件时全部放行。
@@ -36,12 +37,22 @@ export function dispatchShortcut(event, handlers) {
     handlers.redo?.();
     return true;
   }
+  // ⌘D / ⌘A 总是拦截（浏览器的「加书签」/「全选页面」在编辑器里没有意义）
+  if (modifier && lower === "d") {
+    handlers.duplicateSelection?.();
+    return true;
+  }
+  if (modifier && lower === "a") {
+    handlers.selectAll?.();
+    return true;
+  }
   if (modifier || event.altKey) return false;
 
   if (key === "Delete" || key === "Backspace") return !!handlers.deleteSelection?.();
   if (key === "Escape") {
     if (handlers.cancelPlacement?.()) return true;
     if (handlers.closeLegend?.()) return true;
+    if (handlers.clearExtra?.()) return true;
     handlers.clearSelection?.();
     return true;
   }
@@ -53,6 +64,10 @@ export function dispatchShortcut(event, handlers) {
   if (lower === "r") {
     if (event.repeat) return false;
     return !!handlers.rotateSelection?.(event.shiftKey ? -15 : 15);
+  }
+  if (lower === "m") {
+    if (event.repeat) return false;
+    return !!handlers.toggleMarquee?.();
   }
   if (key === "?") {
     handlers.toggleLegend?.();

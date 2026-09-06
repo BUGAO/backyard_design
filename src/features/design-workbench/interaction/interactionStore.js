@@ -32,6 +32,8 @@ import { createStore } from "zustand/vanilla";
 //     cursor: { x, z } | null,         // 指针处的地面点（橡皮筋终点）
 //     closable: boolean                // 指针已靠近首顶点：再点一下即闭合
 //   }
+//   marquee: null | undefined | { left, top, width, height }   // 框选矩形（F4，useMarqueeTool 写入；画布像素，相对画布左上角；MarqueeOverlay 订阅）
+//   marqueeMode: boolean | undefined                          // 工具条「框选模式」（M）：开启后任何视角左键拖空白都是框选（OrbitControls 期间禁用）
 //
 // snap / guides / draw 初始为 undefined 而不是默认值：初始形状测试断言 toEqual({ drag, hover, ghost, planStyle })（toEqual 忽略
 // 值为 undefined 的键）。所有读取都经 selectSnap / selectGuides / selectDraw 拿到默认值，写入走 setSnapEnabled / setGuides / setDraw；
@@ -42,7 +44,17 @@ export const SNAP_STORAGE_KEY = "garden.snap";
 const DEFAULT_SNAP = Object.freeze({ enabled: true });
 const EMPTY_GUIDES = Object.freeze([]);
 
-const initialState = { drag: null, hover: null, ghost: null, planStyle: "overlay", snap: undefined, guides: undefined, draw: undefined };
+const initialState = {
+  drag: null,
+  hover: null,
+  ghost: null,
+  planStyle: "overlay",
+  snap: undefined,
+  guides: undefined,
+  draw: undefined,
+  marquee: undefined,
+  marqueeMode: undefined
+};
 
 export const interactionStore = createStore(() => ({ ...initialState }));
 
@@ -101,6 +113,26 @@ export function setDraw(draw) {
   interactionStore.setState({ draw: draw || null });
 }
 
+// 框选矩形写入口（useMarqueeTool）：null 结束。
+export function setMarquee(rect) {
+  interactionStore.setState({ marquee: rect || null });
+}
+
+// 工具条「框选模式」开关（M）。
+export function setMarqueeMode(enabled) {
+  const next = Boolean(enabled);
+  if (Boolean(interactionStore.getState().marqueeMode) === next) return;
+  interactionStore.setState({ marqueeMode: next });
+}
+
+export function toggleMarqueeMode() {
+  setMarqueeMode(!interactionStore.getState().marqueeMode);
+}
+
+export function isMarqueeMode() {
+  return Boolean(interactionStore.getState().marqueeMode);
+}
+
 // 平面画法开关：非法值忽略，同值不通知订阅者。
 export function setPlanStyle(style) {
   if (!PLAN_STYLES.includes(style)) return;
@@ -117,6 +149,8 @@ export const selectHover = (state) => state.hover;
 export const selectGhost = (state) => state.ghost;
 export const selectPlanStyle = (state) => state.planStyle;
 export const selectDraw = (state) => state.draw ?? null;
+export const selectMarquee = (state) => state.marquee ?? null;
+export const selectMarqueeMode = (state) => Boolean(state.marqueeMode);
 export const selectSnap = (state) => {
   if (state.snap) return state.snap;
   if (!cachedSnapPrefs) cachedSnapPrefs = readSnapPrefs();

@@ -3,6 +3,7 @@ import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "rea
 import * as THREE from "three";
 
 import { plantCenter, resolveSpecimenPositions } from "./geometry.js";
+import { MarqueeOverlay } from "./interaction/MarqueeOverlay.jsx";
 import { useCanvasDropZone } from "./interaction/paletteDrag.js";
 import { shouldIgnorePointerMissed, useLatestRef } from "./interaction/useDragTool.js";
 import { cameraPresetsFor } from "./scene/cameras.jsx";
@@ -25,13 +26,19 @@ import { SceneToolbar } from "./scene/SceneToolbar.jsx";
 // 不传时场景内部自备 ref。data-view / data-dragging 走 React，data-camera 由 CameraRig 直写 DOM。
 // 阶段 1 接缝：SEAM:drop-zone（section 上的 dragenter/dragover/dragleave/drop + .is-drop-target）、
 // SEAM:scene-api（Canvas onCreated 里暴露给外部的场景 API）。
+// 阶段 2B（多选，F4）：extra（追加选中项）与 selection 一起构成选择集；onToggleSelect(item)（⌘ / Ctrl 点击）、
+// onSelectMany(items)（框选）、onMoveItems(group, dx, dz)（群移每帧）透传给 GardenWorld；MarqueeOverlay（.marquee-rect）挂在 section 里。
 export function GardenScene({
   state,
   template,
   plantsById = {},
   editTarget = "plants",
   selection,
+  extra,
   onSelect = () => {},
+  onToggleSelect,
+  onSelectMany,
+  onMoveItems,
   conflictSpecimenIds,
   onMovePlant,
   onMoveTemplateItem,
@@ -151,7 +158,11 @@ export function GardenScene({
               onCameraChange={handleCameraChange}
               cameraPresets={cameraPresets}
               selection={selection}
+              extra={extra}
               onSelect={onSelect}
+              onToggleSelect={onToggleSelect}
+              onSelectMany={onSelectMany}
+              onMoveItems={onMoveItems}
               conflictSpecimenIds={conflictSpecimenIds}
               dragging={dragging}
               setDragging={setDragging}
@@ -173,6 +184,7 @@ export function GardenScene({
           </Suspense>
         </Canvas>
       )}
+      <MarqueeOverlay />
       <SceneToolbar view={view} onView={setView} onFit={fitGarden} onReset={resetView} />
     </section>
   );

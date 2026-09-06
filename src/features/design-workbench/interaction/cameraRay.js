@@ -8,6 +8,7 @@ import { clientToNdc, groundHitAlongRay } from "./pointerToGround.js";
 
 const raycaster = new THREE.Raycaster();
 const ndcVector = new THREE.Vector2();
+const projectVector = new THREE.Vector3();
 
 export function rayFromCamera(camera, ndc) {
   if (!camera) return null;
@@ -34,4 +35,23 @@ export function groundHitFromClient(bridge, template, clientX, clientY, options)
   const ray = rayFromClient(bridge, clientX, clientY);
   if (!ray) return null;
   return groundHitAlongRay(template, ray.origin, ray.direction, options);
+}
+
+// 世界点 → 客户端像素（框选候选投影）：point 为 [x, y, z] 或 { x, y, z }；相机 / 画布缺席或点在相机后方返回 null。
+export function projectToClient(bridge, point) {
+  const api = bridge?.get?.();
+  const camera = api?.camera;
+  const element = api?.gl?.domElement;
+  if (!camera || !element?.getBoundingClientRect || !point) return null;
+  const rect = element.getBoundingClientRect();
+  if (!(rect.width > 0) || !(rect.height > 0)) return null;
+  const [x, y, z] = Array.isArray(point) ? point : [point.x, point.y ?? 0, point.z];
+  if (![x, y, z].every(Number.isFinite)) return null;
+  camera.updateMatrixWorld();
+  projectVector.set(x, y, z).project(camera);
+  if (!Number.isFinite(projectVector.x) || !Number.isFinite(projectVector.y) || projectVector.z > 1) return null;
+  return {
+    clientX: rect.left + ((projectVector.x + 1) / 2) * rect.width,
+    clientY: rect.top + ((1 - projectVector.y) / 2) * rect.height
+  };
 }

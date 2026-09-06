@@ -1,0 +1,37 @@
+/* 多选 / 框选（阶段 2B F4）样式：框选矩形（DOM 浮层）、多选上下文卡、工具条「框选模式」。
+   场景内的多选反馈（足迹 / 光环 / 描边）在 Canvas 里渲染；十字光标由 cursor.js 的 "tool" 层内联写入。
+   由 src/styles.css 顶部 @import。 */
+
+/* 框选矩形：挂在 .scene-panel 里，绝对定位到画布像素；不拦截指针 */
+.marquee-rect {
+  background: rgba(243, 198, 78, 0.14);
+  border: 1.5px dashed #d9a92a;
+  border-radius: 3px;
+  box-sizing: border-box;
+  pointer-events: none;
+  position: absolute;
+  z-index: 11;
+}
+
+/* 框选中 / 框选模式下画布上不要选中文字 */
+.studio-shell:has(.marquee-rect),
+.studio-shell:has(.scene-marquee-toggle[aria-pressed="true"]) .scene-panel {
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+/* 多选卡：对齐 / 等距按钮行 */
+.multi-selection-card .align-row,
+.multi-selection-card .distribute-row {
+  gap: 6px;
+}
+
+.multi-selection-card .align-row .icon-button {
+  min-width: 36px;
+  padding: 4px 8px;
+}
+
+.multi-selection-card .distribute-row .icon-button:disabled {
+  cursor: not-allowed;
+  opacity: 0.5;
+}

@@ -889,3 +889,100 @@ describe("同物种多组（阶段 2B F6）", () => {
     expect(screen.getByLabelText("灌木月季 #2数量")).toHaveValue(5);
   });
 });
+
+describe("多选 / 复制（阶段 2B F4）", () => {
+  const signature = (scene) => scene.getAttribute("data-scene-signature");
+
+  test("Ctrl + 点击植物列表两行 → 「已选中 2 个对象」→ 删除所选一次删两组 → ⌘Z 全部找回", async () => {
+    render(<Workbench api={createApi()} />);
+    const scene = await screen.findByLabelText("交互式 3D 花园场景");
+    await userEvent.click(screen.getByRole("button", { name: "选择灌木月季" }));
+    expect(screen.getByLabelText("已选中灌木月季")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "选择绣球" }), { ctrlKey: true });
+    expect(await screen.findByLabelText("已选中 2 个对象")).toBeInTheDocument();
+    expect(screen.queryByLabelText("已选中灌木月季")).not.toBeInTheDocument();
+    // 再 Ctrl + 点击已在集合里的行 → 取消加选，回到单选卡
+    fireEvent.click(screen.getByRole("button", { name: "选择绣球" }), { metaKey: true });
+    expect(screen.getByLabelText("已选中灌木月季")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "选择绣球" }), { ctrlKey: true });
+    expect(await screen.findByLabelText("已选中 2 个对象")).toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole("button", { name: "删除所选" }));
+    expect(screen.queryByLabelText("灌木月季数量")).not.toBeInTheDocument();
+    expect(screen.queryByLabelText("绣球数量")).not.toBeInTheDocument();
+    expect(signature(scene)).not.toContain("rose:");
+    expect(screen.queryByLabelText("已选中 2 个对象")).not.toBeInTheDocument();
+    expect(screen.getByText("已删除 2 个对象")).toBeInTheDocument();
+
+    await userEvent.keyboard("{Meta>}z{/Meta}");
+    expect(screen.getByLabelText("灌木月季数量")).toBeInTheDocument();
+    expect(screen.getByLabelText("绣球数量")).toBeInTheDocument();
+    expect(signature(scene)).toContain("rose:-4.28:-0.7");
+    expect(screen.getByText("已撤销：删除 2 个对象")).toBeInTheDocument();
+  });
+
+  test("Esc 先取消加选再取消选中；Delete 在多选时一次删除", async () => {
+    render(<Workbench api={createApi()} />);
+    await screen.findByLabelText("交互式 3D 花园场景");
+    await userEvent.click(screen.getByRole("button", { name: "选择灌木月季" }));
+    fireEvent.click(screen.getByRole("button", { name: "选择绣球" }), { ctrlKey: true });
+    expect(await screen.findByLabelText("已选中 2 个对象")).toBeInTheDocument();
+    await userEvent.keyboard("{Escape}");
+    expect(screen.getByLabelText("已选中灌木月季")).toBeInTheDocument();
+    await userEvent.keyboard("{Escape}");
+    expect(screen.queryByLabelText(/已选中/)).not.toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole("button", { name: "选择灌木月季" }));
+    fireEvent.click(screen.getByRole("button", { name: "选择绣球" }), { ctrlKey: true });
+    expect(await screen.findByLabelText("已选中 2 个对象")).toBeInTheDocument();
+    await userEvent.keyboard("{Delete}");
+    expect(screen.queryByLabelText("灌木月季数量")).not.toBeInTheDocument();
+    expect(screen.queryByLabelText("绣球数量")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "撤销" })).toHaveAttribute("title", expect.stringContaining("删除 2 个对象"));
+  });
+
+  test("建造模式添加平台后 ⌘D：签名里两个 platform- 结构，副本偏移 (0.5, 0.5) 并被选中", async () => {
+    render(<Workbench api={createApi()} />);
+    const scene = await screen.findByLabelText("交互式 3D 花园场景");
+    await userEvent.click(screen.getByRole("button", { name: "建造模式" }));
+    await userEvent.click(screen.getByRole("button", { name: "添加平台" }));
+    expect(await screen.findByLabelText(/已选中平台/)).toBeInTheDocument();
+
+    const platforms = (text) => [...text.matchAll(/(platform-[^:|§]+):platform:([-\d.]+):([-\d.]+)/g)].map((match) => ({ id: match[1], x: Number(match[2]), z: Number(match[3]) }));
+    expect(platforms(signature(scene))).toHaveLength(1);
+    const [original] = platforms(signature(scene));
+
+    await userEvent.keyboard("{Meta>}d{/Meta}");
+    const after = platforms(signature(scene));
+    expect(after).toHaveLength(2);
+    expect(after[0]).toEqual(original);
+    expect(after[1].id).not.toBe(original.id);
+    expect(after[1].x).toBeCloseTo(original.x + 0.5);
+    expect(after[1].z).toBeCloseTo(original.z + 0.5);
+    expect(screen.getByLabelText("已选中平台副本")).toBeInTheDocument();
+    expect(screen.getByText(/已复制 1 个对象/)).toBeInTheDocument();
+
+    await userEvent.keyboard("{Meta>}z{/Meta}");
+    expect(platforms(signature(scene))).toHaveLength(1);
+    expect(screen.getByText("已撤销：复制 1 个对象")).toBeInTheDocument();
+  });
+
+  test("⌘A 全选植物组 → 多选卡显示总数；M 切换工具条「框选模式」", async () => {
+    render(<Workbench api={createApi()} />);
+    await screen.findByLabelText("交互式 3D 花园场景");
+    await userEvent.keyboard("{Meta>}a{/Meta}");
+    const count = document.querySelectorAll(".plant-row").length;
+    expect(count).toBeGreaterThan(2);
+    expect(await screen.findByLabelText(`已选中 ${count} 个对象`)).toBeInTheDocument();
+    expect(screen.getByText(`已全选 ${count} 个对象`)).toBeInTheDocument();
+
+    const toggle = screen.getByRole("button", { name: "框选模式" });
+    expect(toggle).toHaveAttribute("aria-pressed", "false");
+    await userEvent.keyboard("m");
+    expect(toggle).toHaveAttribute("aria-pressed", "true");
+    expect(interactionStore.getState().marqueeMode).toBe(true);
+    await userEvent.click(toggle);
+    expect(toggle).toHaveAttribute("aria-pressed", "false");
+    resetInteraction();
+  });
+});

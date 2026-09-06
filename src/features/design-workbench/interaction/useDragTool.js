@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef } from "react";
 
 import { findTemplateItem, isPolygon } from "../geometry.js";
+import { dragTargetOfItem, findInSelectionSet, selectionItemOfTarget } from "../store/selectionSet.js";
 import { groundHitFromClient, rayFromClient } from "./cameraRay.js";
 import { clearCursor, setCursor } from "./cursor.js";
 import { applyGrabOffset, computeGrabOffset, dragTargetBaseY, dragTargetCenter, roundTo } from "./dragMath.js";
@@ -37,8 +38,14 @@ import { groundHitAlongRay } from "./pointerToGround.js";
 //   edge(target, axis, value, modifiers) → value, size(value, modifiers) → value, angle(deg, modifiers) → deg, end() }；
 //   没有 snapper 时行为与之前逐字一致。
 //
+// 多选（F4）：
+//   - beginDrag 时 ⌘ / Ctrl 按下 → opts().onToggleSelect(item) 加选 / 取消加选，不开拖拽（仍 stopPropagation）；
+//   - 按下的目标在 opts().getSelectedItems() 里且集合 > 1 项 → 群移：session.group = 各项 + 按下时中心（startX / startZ），
+//     不再 onSelect（集合保持），每帧 snapper 只作用于被抓的项，其余按同一位移跟随 → opts().onMoveItems(group, dx, dz)；
+//     onDragEnd 的第二个参数多一个 group（调用方据此给批次起「移动 N 个对象」标签）。
+//
 // 回调：onDragStart(target, { mode })（仅 pointer 模式；attach 的批次由调用方在 beginAttach 前开启）、
-//      onDragEnd(target, { cancelled, mode })（两种模式都会调用）。
+//      onDragEnd(target, { cancelled, mode, group? })（两种模式都会调用）。
 
 export const DRAG_MOVE_THRESHOLD_PX = 3;
 const CURSOR_OWNER = "drag-tool";
@@ -157,6 +164,11 @@ export function useDragTool(options) {
         opts().onMoveVertex?.(target.areaKind, target.id, target.index, point.x, point.z);
         return;
       }
+      if (session.group) {
+        // 群移：被抓的项的（吸附后）中心相对按下时中心的位移，整组一起走
+        opts().onMoveItems?.(session.group, point.x - session.groupOrigin.x, point.z - session.groupOrigin.z);
+        return;
+      }
       if (target.kind === "plant") {
         const moveOptions = target.scope === "cluster" ? { moveSpecimens: true } : { specimenIndex: target.index };
         opts().onMovePlant?.(target.id, point.x, point.z, moveOptions);
@@ -251,7 +263,7 @@ export function useDragTool(options) {
         window.addEventListener("pointerup", armOnUp);
         setTimeout(() => window.removeEventListener("pointerup", armOnUp), 1500);
       }
-      opts().onDragEnd?.(session.target, { cancelled, mode: session.mode });
+      opts().onDragEnd?.(session.target, { cancelled, mode: session.mode, ...(session.group ? { group: session.group } : {}) });
     }
 
     function start(config) {
@@ -455,12 +467,19 @@ export function useDragTool(options) {
       event?.stopPropagation?.();
       if (target.kind === "handle") return beginHandle(event, target);
       if (target.kind === "vertex") return beginVertex(event, target);
+      // ⌘ / Ctrl + 按下：加选 / 取消加选，不开拖拽
+      if (modifiersOf(event).meta) {
+        opts().onToggleSelect?.(selectionItemOfTarget(target));
+        return false;
+      }
       setControlsEnabled(false);
 
       const template = opts().templateRef?.current;
       const state = opts().stateRef?.current;
       const excludeTerraceId = target.kind === "terrace" ? target.id : undefined;
       const center = dragTargetCenter(state, template, target, opts().plantsById);
+      // 群移：按下的目标在选择集里（单株按下时整组在集合里也算）且集合不止一项
+      const group = groupOf(target, center, state, template);
       const baseY = dragTargetBaseY(template, target, center);
       const pointY = event?.point?.y;
       const grabHeight = Number.isFinite(pointY) ? Math.max(pointY - baseY, 0) : 0;
@@ -470,11 +489,13 @@ export function useDragTool(options) {
       if (!hit0 && event?.point) hit0 = { x: event.point.x, z: event.point.z, y: event.point.y };
       const offset = center && hit0 ? computeGrabOffset(center, hit0) : { dx: 0, dz: 0 };
 
-      const selection =
-        target.kind === "plant"
-          ? { kind: "plant", id: target.id, index: target.scope === "cluster" ? null : target.index }
-          : { kind: target.kind, id: target.id };
-      opts().onSelect?.(selection);
+      if (!group) {
+        const selection =
+          target.kind === "plant"
+            ? { kind: "plant", id: target.id, index: target.scope === "cluster" ? null : target.index }
+            : { kind: target.kind, id: target.id };
+        opts().onSelect?.(selection);
+      }
 
       start({
         target,
@@ -487,9 +508,29 @@ export function useDragTool(options) {
         startX: event?.clientX ?? 0,
         startY: event?.clientY ?? 0,
         modifiers: modifiersOf(event),
-        lastClient: clientPointOf(event)
+        lastClient: clientPointOf(event),
+        ...(group ? { group: group.items, groupOrigin: group.origin } : {})
       });
       return true;
+    }
+
+    // 选择集里与按下目标对应的项：精确匹配；单株按下时整组在集合里也算（抓整组）。集合 ≤ 1 项或目标不在其中 → null。
+    // 返回 { items: [{ ...item, startX, startZ }], origin: 被抓项按下时的中心 }。
+    function groupOf(target, center, state, template) {
+      const set = opts().getSelectedItems?.();
+      if (!Array.isArray(set) || set.length < 2 || !center) return null;
+      const item = selectionItemOfTarget(target);
+      let grabbed = findInSelectionSet(set, item);
+      if (!grabbed && item?.kind === "plant") grabbed = findInSelectionSet(set, { kind: "plant", id: item.id, index: null });
+      if (!grabbed) return null;
+      const items = [];
+      for (const member of set) {
+        const memberCenter = dragTargetCenter(state, template, dragTargetOfItem(member), opts().plantsById);
+        if (!memberCenter) continue;
+        items.push({ ...member, startX: memberCenter.x, startZ: memberCenter.z });
+      }
+      // 位移基准 = 按下目标自身的中心（每帧 point 就是它的新中心）：整组的位移 = 指针位移
+      return { items, origin: center };
     }
 
     // 点击库按钮添加后调用：对象吸附在指针上跟随（offset = 0），画布内点击落下。

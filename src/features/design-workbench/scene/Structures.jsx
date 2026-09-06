@@ -3,7 +3,8 @@ import { useMemo } from "react";
 import { shadeColor as shade } from "../foliage.js";
 import { structureBaseY } from "../geometry.js";
 import { HoverFootprint, useHoverable } from "../interaction/HitProxy.jsx";
-import { SelectionFootprint, isSelected } from "./markers.jsx";
+import { selectionSetOf } from "../store/selectionSet.js";
+import { SelectionFootprint, isInSelectionSet } from "./markers.jsx";
 import { PlantBodies } from "./plants/PlantBodies.jsx";
 
 // —— 数据驱动硬景观 ——
@@ -14,8 +15,10 @@ import { PlantBodies } from "./plants/PlantBodies.jsx";
 // 命中体与足迹照常。
 
 // plan（正交平面模式）只透传给现有乔木的 PlantBodies：足迹卡只在平面模式显示。
+// selectionSet（多选，F4）：选择集 [selection, ...extra]，集合里的每个结构都画金色足迹；缺省由 selection 单项构成。
 
-export function Structures({ template, interactive, selection, beginDrag, foliageVisible = true, plan = false }) {
+export function Structures({ template, interactive, selection, selectionSet, beginDrag, foliageVisible = true, plan = false }) {
+  const set = selectionSet || selectionSetOf(selection, []);
   return (
     <group>
       {(template?.structures || []).map((structure) => (
@@ -24,7 +27,7 @@ export function Structures({ template, interactive, selection, beginDrag, foliag
           structure={structure}
           baseY={structureBaseY(template, structure)}
           interactive={interactive}
-          selected={isSelected(selection, "structure", structure.id)}
+          selected={isInSelectionSet(set, "structure", structure.id)}
           beginDrag={beginDrag}
           foliageVisible={foliageVisible}
           plan={plan}

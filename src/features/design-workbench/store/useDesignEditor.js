@@ -14,6 +14,7 @@ import {
   selectPlantsById,
   selectRedoLabel,
   selectSavedTemplate,
+  selectSelectedItems,
   selectTemplate,
   selectUndoLabel
 } from "./selectors.js";
@@ -57,6 +58,7 @@ export function useDesignEditor(api) {
   const { templates, plants } = useStore(store, (s) => s.catalog);
   const { state, layoutDirty } = useStore(store, (s) => s.doc);
   const selection = useStore(store, (s) => s.selection);
+  const extra = useStore(store, (s) => s.extra);
   const editTarget = useStore(store, (s) => s.editTarget);
   const placement = useStore(store, (s) => s.placement);
   const template = useStore(store, selectTemplate);
@@ -162,7 +164,8 @@ export function useDesignEditor(api) {
     return `拖动${name}`;
   }
 
-  function batchLabel(target, mode) {
+  function batchLabel(target, mode, group) {
+    if (mode !== "attach" && Array.isArray(group) && group.length > 1) return `移动 ${group.length} 个对象`;
     return mode === "attach" ? `添加并放置${targetName(target)}` : dragLabel(target);
   }
 
@@ -274,8 +277,15 @@ export function useDesignEditor(api) {
   }
 
   // Delete / ⌫：选中的是多边形顶点且只剩 3 个时拒绝并提示（返回 true：按键已处理，不交给浏览器）。
+  // 多选（extra 非空）时整个选择集一次删除（store 一条「删除 N 个对象」历史）。
   function deleteSelection() {
-    const { selection } = store.getState();
+    const { selection, extra: extraItems } = store.getState();
+    if (extraItems.length > 0) {
+      const count = extraItems.length + 1;
+      const changed = actions.deleteSelection();
+      if (changed) setStatus(`已删除 ${count} 个对象`);
+      return changed;
+    }
     if (selection && Number.isInteger(selection.vertexIndex)) {
       const item = findTemplateItem(selectTemplate(store.getState()), selection.kind, selection.id);
       if (isPolygon(item) && item.points.length <= MIN_POLYGON_POINTS) {
@@ -344,6 +354,50 @@ export function useDesignEditor(api) {
     return actions.moveVertex(areaKind, id, index, x, z, { snap: false });
   }
 
+  // —— 多选（F4）的带状态栏包装 ——
+  function getSelectedItems() {
+    return selectSelectedItems(store.getState());
+  }
+
+  // 框选松手：items 为空 → 清空选中；否则整批选中并提示数量。
+  function selectMany(items) {
+    actions.selectMany(items);
+    const count = getSelectedItems().length;
+    if (count > 1) setStatus(`已框选 ${count} 个对象`);
+  }
+
+  function duplicateSelection() {
+    const count = getSelectedItems().length;
+    if (count === 0) return false;
+    const changed = actions.duplicateSelection();
+    if (changed) setStatus(`已复制 ${count} 个对象（副本已选中，向东南偏移 0.5 m）`);
+    return changed;
+  }
+
+  function selectAll() {
+    const any = actions.selectAll();
+    const count = getSelectedItems().length;
+    if (any) setStatus(`已全选 ${count} 个对象`);
+    return any;
+  }
+
+  function alignSelection(mode) {
+    const changed = actions.alignSelection(mode);
+    if (changed) setStatus(`已对齐 ${getSelectedItems().length} 个对象`);
+    return changed;
+  }
+
+  function distributeSelection(axis) {
+    const count = getSelectedItems().length;
+    if (count < 3) {
+      setStatus("等距分布至少需要 3 个对象");
+      return false;
+    }
+    const changed = actions.distributeSelection(axis);
+    if (changed) setStatus(`已等距分布 ${count} 个对象`);
+    return changed;
+  }
+
   function undo() {
     const label = actions.undo();
     if (label) setStatus(`已撤销：${label}`);
@@ -364,7 +418,7 @@ export function useDesignEditor(api) {
     actions.beginBatch();
   }
 
-  function onDragEnd(target, { cancelled = false, mode = "pointer" } = {}) {
+  function onDragEnd(target, { cancelled = false, mode = "pointer", group } = {}) {
     // 名字要在回滚前取：Esc 取消 attach 后自定义植物已不在文档里
     const name = targetName(target);
     if (cancelled) {
@@ -372,7 +426,7 @@ export function useDesignEditor(api) {
       if (mode === "attach") setStatus(`已取消添加${name}`);
       return;
     }
-    actions.endBatch(batchLabel(target, mode));
+    actions.endBatch(batchLabel(target, mode, group));
     if (mode === "attach") setStatus(`已添加并放置${name}`);
   }
 
@@ -512,6 +566,7 @@ export function useDesignEditor(api) {
     selectedVersion,
     versionNotes,
     selection,
+    extra,
     editTarget,
     placement,
     comparisonVersionId,
@@ -526,6 +581,16 @@ export function useDesignEditor(api) {
     // 直接暴露给面板的 setter
     setSelection: actions.select,
     select: actions.select,
+    // 多选（F4）
+    toggleSelect: actions.toggleSelect,
+    selectMany,
+    selectAll,
+    clearExtra: actions.clearExtra,
+    getSelectedItems,
+    moveItems: actions.moveItems,
+    duplicateSelection,
+    alignSelection,
+    distributeSelection,
     setEditTarget: actions.setEditTarget,
     setSelectedVersion,
     setVersionNotes,

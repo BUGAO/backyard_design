@@ -2,7 +2,7 @@ import { afterEach, describe, expect, test, vi } from "vitest";
 
 import { createBuiltinTemplate, createDefaultState } from "../fixtures.js";
 import { resolveSpecimenPositions, templateBounds, withNormalizedState } from "../geometry.js";
-import { MAX_SPECIMENS_PER_GROUP, appendSpecimenCommand, selectionItemBounds } from "./commands.js";
+import { MAX_SPECIMENS_PER_GROUP, appendSpecimenCommand, duplicateItemsCommand, selectionItemBounds } from "./commands.js";
 import { createEditorStore } from "./editorStore.js";
 import { selectCanRedo, selectCanUndo, selectPlantsById, selectSelectedItems, selectTemplate, selectUndoLabel } from "./selectors.js";
 
@@ -282,8 +282,12 @@ describe("editorStore", () => {
     expect(selectUndoLabel(store.getState())).toBe("重命名西侧向阳花床");
 
     addStructure("platform");
+    // 多选中恢复地形：整个选择集清空（extra 不能留下已被换掉的对象）
+    store.getState().toggleSelect({ kind: "area", id: "sunny-west-bed" });
+    expect(store.getState().extra).toHaveLength(1);
     expect(resetTerrain()).toBe(true);
     expect(store.getState().selection).toBeNull();
+    expect(store.getState().extra).toEqual([]);
     expect(selectTemplate(store.getState()).structures.some((structure) => structure.kind === "platform" && structure.id !== "stair-landing")).toBe(false);
     undo();
     expect(selectTemplate(store.getState()).structures.some((structure) => structure.id.startsWith("platform-"))).toBe(true);
@@ -731,6 +735,84 @@ describe("多选（F4）", () => {
     undo();
     redo();
     expect(store.getState().extra).toEqual([item("plant", "hydrangea")]);
+  });
+  test("添加对象后清空 extra：多选中再添加植物 / 床位 / 结构 / 台地，只有新对象被选中", () => {
+    const { store } = setup();
+    const { selectMany, addPlant, addBed, addStructure, addTerrace } = store.getState();
+    selectMany([item("plant", "rose"), item("plant", "hydrangea")]);
+    expect(addPlant({ id: "camellia", commonName: "山茶", spacingM: 1.2 })).toBe(true);
+    expect(store.getState()).toMatchObject({ selection: item("plant", "camellia"), extra: [] });
+    expect(selectSelectedItems(store.getState())).toHaveLength(1);
+
+    selectMany([item("plant", "rose"), item("plant", "hydrangea")]);
+    expect(addBed()).toBe(true);
+    expect(store.getState().selection.kind).toBe("area");
+    expect(store.getState().extra).toEqual([]);
+
+    selectMany([item("plant", "rose"), item("structure", "stair-landing")]);
+    expect(addStructure("platform")).toBe(true);
+    expect(store.getState()).toMatchObject({ selection: { kind: "structure" }, extra: [] });
+
+    selectMany([item("plant", "rose"), item("structure", "stair-landing")]);
+    expect(addTerrace()).toBe(true);
+    expect(store.getState()).toMatchObject({ selection: { kind: "terrace" }, extra: [] });
+    expect(selectSelectedItems(store.getState())).toHaveLength(1);
+  });
+
+  test("整组与其单株同在集合时只移动一次（nudge / moveItems / align 共用的归一），复制也只复制整组", () => {
+    const { store } = setup();
+    const { select, toggleSelect, nudgeSelection, alignSelection, duplicateSelection, undo } = store.getState();
+    const roseXs = () => resolveSpecimenPositions(selectTemplate(store.getState()), rose(store), 1).map((specimen) => specimen.x);
+    const before = roseXs();
+    // 画布上选中第 1 株，再 ⌘ 点列表行加选整组（index 0 与 null 是两个不同的项），再加选绣球
+    select(item("plant", "rose", 0));
+    toggleSelect(item("plant", "rose"));
+    toggleSelect(item("plant", "hydrangea"));
+    expect(selectSelectedItems(store.getState())).toHaveLength(3);
+    expect(nudgeSelection(0.1, 0)).toBe(true);
+    roseXs().forEach((x, index) => expect(x - before[index]).toBeCloseTo(0.1));
+    undo();
+    roseXs().forEach((x, index) => expect(x).toBeCloseTo(before[index]));
+
+    // 对齐：整组按包围盒移一次，第 1 株不再单独被拉
+    const hydrangeaBefore = plantById(store, "hydrangea").x;
+    expect(alignSelection("left")).toBe(true);
+    const shifted = roseXs();
+    const delta = shifted[0] - before[0];
+    shifted.forEach((x, index) => expect(x - before[index]).toBeCloseTo(delta));
+    expect(plantById(store, "hydrangea").x).not.toBe(hydrangeaBefore);
+    undo();
+
+    expect(duplicateSelection()).toBe(true);
+    expect(selectUndoLabel(store.getState())).toBe("复制 2 个对象");
+    expect(rose(store).count).toBe(4);
+    expect(store.getState().doc.state.plants.filter((plant) => plant.plantId === "rose")).toHaveLength(2);
+  });
+
+  test("满 48 株的组复制单株被拒绝：不追加第 49 株，也不给它排副本选中项", () => {
+    const { store } = setup();
+    const { updatePlant, selectMany, duplicateSelection } = store.getState();
+    updatePlant("rose", { count: MAX_SPECIMENS_PER_GROUP });
+    expect(rose(store).count).toBe(MAX_SPECIMENS_PER_GROUP);
+
+    // 命令层：满组的单株直接返回原 doc
+    const s = store.getState();
+    const ctx = { template: selectTemplate(s), plantsById: selectPlantsById(s) };
+    expect(duplicateItemsCommand(s.doc, ctx, [{ item: item("plant", "rose", 0) }])).toBe(s.doc);
+
+    selectMany([item("plant", "rose", 0), item("plant", "hydrangea")]);
+    expect(duplicateSelection()).toBe(true);
+    expect(selectUndoLabel(store.getState())).toBe("复制 1 个对象");
+    expect(rose(store).count).toBe(MAX_SPECIMENS_PER_GROUP);
+    expect(resolveSpecimenPositions(selectTemplate(store.getState()), rose(store), 1)).toHaveLength(MAX_SPECIMENS_PER_GROUP);
+    const hydrangeas = store.getState().doc.state.plants.filter((plant) => plant.plantId === "hydrangea");
+    expect(hydrangeas).toHaveLength(2);
+    expect(store.getState()).toMatchObject({ selection: item("plant", hydrangeas[1].id), extra: [] });
+
+    // 只剩满组的单株：没有可复制的项，不入历史
+    selectMany([item("plant", "rose", 0), item("plant", "rose", 1)]);
+    expect(duplicateSelection()).toBe(false);
+    expect(past(store)).toHaveLength(2);
   });
 });
 

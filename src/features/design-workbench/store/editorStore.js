@@ -5,6 +5,7 @@ import { findTemplateItem } from "../geometry.js";
 import { structureKindLabel, surfaceKindLabel } from "../labels.js";
 import { findPlantGroup, nextPlantGroupId, plantGroupId, plantGroupNameById } from "../plantGroups.js";
 import {
+  MAX_SPECIMENS_PER_GROUP,
   POLYGON_ID_PREFIX,
   TEMPLATE_LISTS,
   addBedCommand,
@@ -14,6 +15,7 @@ import {
   addPolygonAreaCommand,
   addStructureCommand,
   addSurfaceCommand,
+  absorbGroupSpecimens,
   addTerraceCommand,
   alignItemsCommand,
   appendSpecimenCommand,
@@ -317,16 +319,17 @@ export function createEditorStore({ catalog = {}, limit = 100, now = Date.now, s
         });
       },
       // 同一物种可以反复添加：每次一个新组（id 在这里生成：首组 = plantId，之后带时间戳；redo 恢复同一 id），并选中新组。
+      // 所有「添加X」都把新对象设为唯一选中（extra 一并清空）：多选中再添加不能留下旧集合，否则出现多选卡 / 群移。
       addPlant(profile, at) {
         const groupId = nextPlantGroupId(get().doc.state, profile.id);
         const changed = commit(`添加${profile.commonName || profile.id}`, (doc, ctx) => addPlantCommand(doc, ctx, profile, at, groupId));
-        set({ selection: { kind: "plant", id: groupId, index: null } });
+        set({ selection: { kind: "plant", id: groupId, index: null }, extra: [] });
         return changed;
       },
       addCustomPlant(custom, at) {
         const groupId = nextPlantGroupId(get().doc.state, custom.id);
         const changed = commit(`添加自定义植物${custom.name}`, (doc, ctx) => addCustomPlantCommand(doc, ctx, custom, at, groupId));
-        set({ selection: { kind: "plant", id: groupId, index: null } });
+        set({ selection: { kind: "plant", id: groupId, index: null }, extra: [] });
         return changed;
       },
 
@@ -374,36 +377,36 @@ export function createEditorStore({ catalog = {}, limit = 100, now = Date.now, s
       addBed(at) {
         const id = `bed-${Date.now()}`;
         const changed = commit("添加种植床", (doc, ctx) => addBedCommand(doc, ctx, id, at));
-        if (changed) set({ selection: { kind: "area", id } });
+        if (changed) set({ selection: { kind: "area", id }, extra: [] });
         return changed;
       },
       addExclusion(shape, at) {
         const id = `exclusion-${Date.now()}`;
         const changed = commit(shape === "circle" ? "添加圆形禁植区" : "添加矩形禁植区", (doc, ctx) => addExclusionCommand(doc, ctx, id, shape, at));
-        if (changed) set({ selection: { kind: "exclusion", id } });
+        if (changed) set({ selection: { kind: "exclusion", id }, extra: [] });
         return changed;
       },
       addTerrace(at) {
         const id = `terrace-${Date.now()}`;
         const changed = commit("添加台地", (doc, ctx) => addTerraceCommand(doc, ctx, id, at));
-        if (changed) set({ selection: { kind: "terrace", id } });
+        if (changed) set({ selection: { kind: "terrace", id }, extra: [] });
         return changed;
       },
       addSurface(surface, at) {
         const id = `surface-${Date.now()}`;
         const changed = commit(`添加${surfaceKindLabel(surface)}`, (doc, ctx) => addSurfaceCommand(doc, ctx, id, surface, at));
-        if (changed) set({ selection: { kind: "surface", id } });
+        if (changed) set({ selection: { kind: "surface", id }, extra: [] });
         return changed;
       },
       addStructure(kind, at) {
         const id = `${kind}-${Date.now()}`;
         const changed = commit(`添加${structureKindLabel(kind)}`, (doc, ctx) => addStructureCommand(doc, ctx, id, kind, at));
-        if (changed) set({ selection: { kind: "structure", id } });
+        if (changed) set({ selection: { kind: "structure", id }, extra: [] });
         return changed;
       },
       resetTerrain() {
         const changed = commit("恢复默认地形", (doc, ctx) => resetTerrainCommand(doc, ctx));
-        if (changed) set({ selection: null });
+        if (changed) set({ selection: null, extra: [] });
         return changed;
       },
 
@@ -416,7 +419,7 @@ export function createEditorStore({ catalog = {}, limit = 100, now = Date.now, s
         const id = `${prefix}-${Date.now()}`;
         const label = areaKind === "area" ? "添加多边形种植床" : areaKind === "exclusion" ? "添加多边形禁植区" : `添加${surfaceKindLabel(spec.surface)}`;
         const changed = commit(label, (doc, ctx) => addPolygonAreaCommand(doc, ctx, id, spec, absPoints));
-        if (changed) set({ selection: { kind: areaKind, id } });
+        if (changed) set({ selection: { kind: areaKind, id }, extra: [] });
         return changed;
       },
       updateAreaPoints(areaKind, id, absPoints, opts) {
@@ -435,14 +438,14 @@ export function createEditorStore({ catalog = {}, limit = 100, now = Date.now, s
       // 新顶点成为第 index 个并被选中（拖拽工具的插入手柄：批次已开，插入 + 拖动合成一条历史）。
       insertVertex(areaKind, id, index, at) {
         const changed = commit(`插入${itemName(areaKind, id)}顶点`, (doc, ctx) => insertVertexCommand(doc, ctx, areaKind, id, index, at));
-        if (changed) set({ selection: { kind: areaKind, id, vertexIndex: index } });
+        if (changed) set({ selection: { kind: areaKind, id, vertexIndex: index }, extra: [] });
         return changed;
       },
       // 三角形不能再删（命令返回原 doc → false）；删后选中退回整个区域。
       removeVertex(areaKind, id, index) {
         const changed = commit(`删除${itemName(areaKind, id)}顶点`, (doc, ctx) => removeVertexCommand(doc, ctx, areaKind, id, index));
         if (changed) {
-          set((s) => (s.selection?.kind === areaKind && s.selection.id === id ? { selection: { kind: areaKind, id } } : {}));
+          set((s) => (s.selection?.kind === areaKind && s.selection.id === id ? { selection: { kind: areaKind, id }, extra: [] } : {}));
         }
         return changed;
       },
@@ -502,7 +505,8 @@ export function createEditorStore({ catalog = {}, limit = 100, now = Date.now, s
       // ⌘D：复制选择集（副本偏移东南 0.5m），一条「复制 N 个对象」历史，随后选中副本。
       duplicateSelection() {
         const s = get();
-        const items = selectedItems();
+        // 整组与其单株同在集合里时只复制整组（单株随组一起复制）
+        const items = absorbGroupSpecimens(selectedItems());
         if (items.length === 0) return false;
         const template = selectTemplate(s);
         const taken = takenTemplateIds(template);
@@ -516,6 +520,8 @@ export function createEditorStore({ catalog = {}, limit = 100, now = Date.now, s
             if (!plant) continue;
             if (Number.isInteger(item.index)) {
               const base = specimenCounts.get(item.id) ?? Math.max(plant.count || 0, (plant.specimens || []).length);
+              // 组已满 48 株：该单株不复制（命令层同样拒绝），也不给它排副本选中项
+              if (base >= MAX_SPECIMENS_PER_GROUP) continue;
               specimenCounts.set(item.id, base + 1);
               plan.push({ item });
               copies.push({ kind: "plant", id: item.id, index: base });

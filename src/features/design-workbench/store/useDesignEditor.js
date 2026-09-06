@@ -7,7 +7,7 @@ import { MIN_POLYGON_POINTS, defaultPolygonPoints, findTemplateItem, isPolygon, 
 import { interactionStore, selectBrush, setBrush } from "../interaction/interactionStore.js";
 import { DRAW_HINT, STRUCTURE_KIND_LABELS, SURFACE_KIND_LABELS, surfaceKindLabel } from "../labels.js";
 import { findPlantGroup, plantGroupId, plantGroupNameById } from "../plantGroups.js";
-import { cloneTemplate, templateItemName } from "./commands.js";
+import { BRUSH_MIN_GAP_RATIO, MAX_SPECIMENS_PER_GROUP, cloneTemplate, templateItemName } from "./commands.js";
 import { createEditorStore } from "./editorStore.js";
 import {
   selectCanRedo,
@@ -429,15 +429,19 @@ export function useDesignEditor(api) {
   // 装上植物刷：种植模式且选中了植物组 / 单株。sticky=false（按住 B）；已是粘性刷时按 B 不降级。返回是否装上。
   function armBrush({ sticky = false } = {}) {
     const s = store.getState();
-    if (s.editTarget !== "plants" || s.selection?.kind !== "plant") return false;
-    const group = findPlantGroup(s.doc.state, s.selection.id);
-    if (!group) return false;
+    const group = s.editTarget === "plants" && s.selection?.kind === "plant" ? findPlantGroup(s.doc.state, s.selection.id) : null;
+    if (!group) {
+      // 种植模式下按 B 却没有可刷的组：给出提示（建造模式 B 无意义，不提示）
+      if (s.editTarget === "plants") setStatus("植物刷：先选中一个植物组（或点列表行的「刷种」）");
+      return false;
+    }
     const current = selectBrush(interactionStore.getState());
     if (current?.groupId === group.id && (current.sticky || !sticky)) return true;
     const profile = selectPlantsById(s)[group.plantId];
     const spacingM = Number.isFinite(profile?.spacingM) && profile.spacingM > 0 ? profile.spacingM : 0.5;
     setBrush({ groupId: plantGroupId(group), plantId: group.plantId, spacingM, sticky });
-    setStatus(`植物刷：沿种植床拖动为「${targetName({ kind: "plant", id: plantGroupId(group) })}」落株（株距 ${spacingM} m）${sticky ? "，再点一次或 Esc 退出" : "，松开 B 结束"}`);
+    // 状态胶囊只有 360px：文案要短（完整操作说明在工具条 BRUSH_HINT）
+    setStatus(`植物刷「${targetName({ kind: "plant", id: plantGroupId(group) })}」：沿床拖动落株 · 株距 ${spacingM} m${sticky ? " · Esc 退出" : " · 松开 B 结束"}`);
     return true;
   }
 
@@ -509,7 +513,7 @@ export function useDesignEditor(api) {
     if (target?.kind === "brush") {
       const added = brushStrokeCount();
       brushStrokeRef.current = null;
-      setStatus(added > 0 ? `已刷种${name} ${added} 株（共 ${groupCount(target.id)} 株）` : `这一笔没有落株：只在种植床内、与同组株距 ≥ 0.9 倍且不超过 48 株时落株`);
+      setStatus(added > 0 ? `已刷种${name} ${added} 株（共 ${groupCount(target.id)} 株）` : `没有落株：只在床内、株距 ≥ ${BRUSH_MIN_GAP_RATIO} 且 ≤ ${MAX_SPECIMENS_PER_GROUP} 株`);
     }
   }
 
@@ -619,12 +623,16 @@ export function useDesignEditor(api) {
   }
 
   // 点击规则条目选中相关植物组：先按单株 id 找到所在组（同物种多组时不会选错组），再退回该物种的第一组。
+  // 前缀兜底（count=0 的组没有单株、规则给的是 `${groupId}-cluster`）取最长的组 id：`rose-k2xyz-cluster` 属于 `rose-k2xyz` 而不是 `rose`。
   function selectRule(rule) {
     const { plants } = store.getState().doc.state;
     const specimenId = rule?.relatedSpecimenIds?.[0];
+    const byPrefix = () =>
+      plants
+        .filter((plant) => specimenId.startsWith(`${plantGroupId(plant)}-`))
+        .sort((a, b) => plantGroupId(b).length - plantGroupId(a).length)[0] || null;
     const bySpecimen = specimenId
-      ? plants.find((plant) => (plant.specimens || []).some((specimen) => specimen.id === specimenId))
-        || plants.find((plant) => specimenId.startsWith(`${plantGroupId(plant)}-`))
+      ? plants.find((plant) => (plant.specimens || []).some((specimen) => specimen.id === specimenId)) || byPrefix()
       : null;
     const plantId = rule?.relatedPlantIds?.[0];
     const group = bySpecimen || (plantId ? plants.find((plant) => plant.plantId === plantId) : null);

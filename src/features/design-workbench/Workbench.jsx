@@ -297,7 +297,7 @@ export function Workbench({ api }) {
             >
               评分 {evaluation?.overallScore ?? "--"}
             </button>
-            <span className="status-pill">{status}</span>
+            <span className="status-pill" title={status}>{status}</span>
           </div>
         </header>
 
@@ -315,6 +315,7 @@ export function Workbench({ api }) {
               plants={plants}
               plantsById={plantsById}
               selection={selection}
+              extra={extra} // SEAM:multi-select（加选的行也要高亮）
               onSelectPlant={(groupId, event) => {
                 const item = { kind: "plant", id: groupId, index: null };
                 if (event?.metaKey || event?.ctrlKey) toggleSelect(item); // SEAM:multi-select

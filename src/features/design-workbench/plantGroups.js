@@ -27,15 +27,6 @@ export function findPlantGroup(state, groupId) {
   return (state?.plants || []).find((plant) => plantGroupId(plant) === groupId) || null;
 }
 
-// { [plantId]: [group, group, …] }，组按数组（创建）顺序。
-export function groupsByPlantId(state) {
-  const groups = {};
-  for (const plant of state?.plants || []) {
-    (groups[plant.plantId] ||= []).push(plant);
-  }
-  return groups;
-}
-
 // 同物种里的序号（0 起）；不在列表里的组按 0。
 export function plantGroupOrdinal(state, group) {
   const groupId = plantGroupId(group);

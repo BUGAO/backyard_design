@@ -37,21 +37,37 @@ export function groundHitFromClient(bridge, template, clientX, clientY, options)
   return groundHitAlongRay(template, ray.origin, ray.direction, options);
 }
 
-// 世界点 → 客户端像素（框选候选投影）：point 为 [x, y, z] 或 { x, y, z }；相机 / 画布缺席或点在相机后方返回 null。
-export function projectToClient(bridge, point) {
+function projectionFrame(bridge) {
   const api = bridge?.get?.();
   const camera = api?.camera;
   const element = api?.gl?.domElement;
-  if (!camera || !element?.getBoundingClientRect || !point) return null;
+  if (!camera || !element?.getBoundingClientRect) return null;
   const rect = element.getBoundingClientRect();
   if (!(rect.width > 0) || !(rect.height > 0)) return null;
+  camera.updateMatrixWorld();
+  return { camera, rect };
+}
+
+function projectPoint({ camera, rect }, point) {
+  if (!point) return null;
   const [x, y, z] = Array.isArray(point) ? point : [point.x, point.y ?? 0, point.z];
   if (![x, y, z].every(Number.isFinite)) return null;
-  camera.updateMatrixWorld();
   projectVector.set(x, y, z).project(camera);
   if (!Number.isFinite(projectVector.x) || !Number.isFinite(projectVector.y) || projectVector.z > 1) return null;
   return {
     clientX: rect.left + ((projectVector.x + 1) / 2) * rect.width,
     clientY: rect.top + ((1 - projectVector.y) / 2) * rect.height
   };
+}
+
+// 世界点 → 客户端像素（框选候选投影）：point 为 [x, y, z] 或 { x, y, z }；相机 / 画布缺席或点在相机后方返回 null。
+export function projectToClient(bridge, point) {
+  const frame = projectionFrame(bridge);
+  return frame ? projectPoint(frame, point) : null;
+}
+
+// 一批世界点 → 客户端像素：rect / 相机矩阵只读一次（框选松手时投影全部候选）。相机 / 画布缺席时每项都是 null。
+export function projectPointsToClient(bridge, points) {
+  const frame = projectionFrame(bridge);
+  return (points || []).map((point) => (frame ? projectPoint(frame, point) : null));
 }

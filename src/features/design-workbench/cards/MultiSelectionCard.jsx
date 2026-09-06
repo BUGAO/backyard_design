@@ -13,14 +13,15 @@ import {
 
 // 多选上下文卡（F4）：extra 非空时 SelectionCard 改显示它。aria-label「已选中 N 个对象」被测试与脚本使用。
 // 对齐 6 键（左 / 右 / 上 / 下 / 水平居中 / 垂直居中；上 = 北 = z−）、等距 2 键（≥ 3 项才可用）、复制所选（⌘D）、删除所选（Delete）。
+// 对齐键只有图标：aria-label 冻结（测试与脚本用），title 带方位（上 = 北）；行前有可见的「对齐」标签。
 
 export const ALIGN_ACTIONS = [
-  ["left", "左对齐", AlignStartVertical],
-  ["centerX", "水平居中", AlignCenterVertical],
-  ["right", "右对齐", AlignEndVertical],
-  ["top", "上对齐", AlignStartHorizontal],
-  ["centerZ", "垂直居中", AlignCenterHorizontal],
-  ["bottom", "下对齐", AlignEndHorizontal]
+  ["left", "左对齐", AlignStartVertical, "左对齐（西）"],
+  ["centerX", "水平居中", AlignCenterVertical, "水平居中"],
+  ["right", "右对齐", AlignEndVertical, "右对齐（东）"],
+  ["top", "上对齐", AlignStartHorizontal, "上对齐（北）"],
+  ["centerZ", "垂直居中", AlignCenterHorizontal, "垂直居中"],
+  ["bottom", "下对齐", AlignEndHorizontal, "下对齐（南）"]
 ];
 
 export const DISTRIBUTE_ACTIONS = [
@@ -38,8 +39,9 @@ export function MultiSelectionCard({ count, onAlign, onDistribute, onDuplicate, 
       </div>
       <p className="card-hint">拖动其中任一对象整组移动；⌘ / Ctrl + 点击加选或取消加选；Esc 先取消加选。</p>
       <div className="card-row align-row" aria-label="对齐">
-        {ALIGN_ACTIONS.map(([mode, label, Icon]) => (
-          <button type="button" key={mode} className="icon-button" onClick={() => onAlign(mode)} aria-label={label} title={label}>
+        <span className="card-label">对齐</span>
+        {ALIGN_ACTIONS.map(([mode, label, Icon, title]) => (
+          <button type="button" key={mode} className="icon-button" onClick={() => onAlign(mode)} aria-label={label} title={title || label}>
             <Icon size={15} />
           </button>
         ))}

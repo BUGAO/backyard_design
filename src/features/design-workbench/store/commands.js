@@ -639,11 +639,23 @@ export function selectionItemBounds(item, doc, ctx) {
   return boundsOfPoints(rotatedRectCorners(footprint.x, footprint.z, footprint.width, footprint.depth, 0));
 }
 
+// 集合归一：整组项（plant, index=null）已在集合里时，同组的单株项被它吸收（整组移动 / 复制已经带上了每一株，
+// 再按单株处理一次会移两次 / 复制两次）。removeItemsCommand 内部按 removedGroups 做同样的事。
+export function absorbGroupSpecimens(items) {
+  const set = dedupeSelectionItems(items);
+  const groups = new Set(set.filter((item) => item.kind === "plant" && item.index === null).map((item) => item.id));
+  if (groups.size === 0) return set;
+  return set.filter((item) => !(item.kind === "plant" && Number.isInteger(item.index) && groups.has(item.id)));
+}
+
 // 把每一项平移到绝对目标位置：moves = [{ item, x, z }]。逐项夹紧（植物按花园边界、模板项 ±0.2m）。
+// 先按 absorbGroupSpecimens 归一：整组与其单株同在集合时只移整组一次。
 function translateItems(doc, ctx, moves) {
   let next = doc;
   const templateMoves = [];
-  for (const move of moves) {
+  const kept = absorbGroupSpecimens(moves.map((move) => move?.item));
+  const normalized = moves.filter((move) => kept.some((item) => sameSelectionItem(item, move?.item)));
+  for (const move of normalized) {
     const { item } = move;
     if (!item || !Number.isFinite(move.x) || !Number.isFinite(move.z)) continue;
     if (item.kind === "plant") {
@@ -768,6 +780,8 @@ export function duplicateItemsCommand(doc, ctx, plan, offset = { dx: 0.5, dz: 0.
     if (Number.isInteger(item.index)) {
       const source = specimens[item.index];
       if (!source) continue;
+      // 组满 48 株：不再追加副本（与 appendSpecimenCommand 同一上限）
+      if (specimens.length >= MAX_SPECIMENS_PER_GROUP) continue;
       const moved = clampPlantPosition(ctx.template, source.x + dx, source.z + dz);
       const appended = [...specimens, { id: nextSpecimenId(item.id, specimens), x: moved.x, z: moved.z }];
       plants = plants.map((candidate) => (candidate === plant ? { ...plant, count: appended.length, specimens: appended } : candidate));

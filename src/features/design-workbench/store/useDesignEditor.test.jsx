@@ -667,3 +667,59 @@ describe("useDesignEditor：植物刷（F5）", () => {
     expect(result.current.armBrush()).toBe(false);
   });
 });
+
+describe("useDesignEditor：2B 审阅修正", () => {
+  test("未选中植物组时按 B 给出提示；建造模式下不提示", async () => {
+    const { result } = await setup({ scene: false });
+    let armed;
+    act(() => {
+      armed = result.current.armBrush();
+    });
+    expect(armed).toBe(false);
+    expect(interactionStore.getState().brush ?? null).toBeNull();
+    expect(result.current.status).toContain("先选中一个植物组");
+
+    act(() => result.current.setSelection({ kind: "structure", id: "stair-landing" }));
+    act(() => result.current.switchEditTarget("build"));
+    const before = result.current.status;
+    act(() => {
+      armed = result.current.armBrush();
+    });
+    expect(armed).toBe(false);
+    expect(result.current.status).toBe(before);
+  });
+
+  test("装刷 / 空笔的状态栏文案足够短（≤ 40 字），并保留「植物刷」「没有落株」关键字", async () => {
+    const { result } = await setup({ scene: false });
+    act(() => result.current.setSelection({ kind: "plant", id: "rose", index: null }));
+    act(() => {
+      result.current.armBrush();
+    });
+    expect(result.current.status).toContain("植物刷");
+    expect(result.current.status.length).toBeLessThanOrEqual(40);
+    const target = { kind: "brush", id: "rose" };
+    act(() => result.current.onDragStart(target, { mode: "pointer" }));
+    act(() => result.current.onDragEnd(target, { cancelled: false, mode: "pointer" }));
+    expect(result.current.status).toContain("没有落株");
+    expect(result.current.status.length).toBeLessThanOrEqual(40);
+  });
+
+  test("规则条目的单株 id 前缀匹配选中最长的组 id", async () => {
+    const { result } = await setup();
+    act(() => {
+      result.current.placeFromPalette({ kind: "plant", plantId: "rose" }, 1, 1);
+    });
+    const second = result.current.state.plants.filter((plant) => plant.plantId === "rose")[1];
+    expect(second.id).toMatch(/^rose-/);
+    // `${groupId}-cluster` 不是任何单株 id（规则端对无单株的组的兜底）：只按前缀找组
+    act(() => {
+      result.current.selectRule({ relatedPlantIds: ["rose"], relatedSpecimenIds: ["rose-cluster"] });
+    });
+    expect(result.current.selection).toEqual({ kind: "plant", id: "rose", index: null });
+    // 第二组的前缀同时满足 `rose-`：要选最长的组 id，而不是数组里排前面的首组
+    act(() => {
+      result.current.selectRule({ relatedPlantIds: ["rose"], relatedSpecimenIds: [`${second.id}-cluster`] });
+    });
+    expect(result.current.selection).toEqual({ kind: "plant", id: second.id, index: null });
+  });
+});

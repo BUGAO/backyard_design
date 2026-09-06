@@ -790,6 +790,11 @@ input[type="file"] {
   box-shadow: var(--ring);
 }
 
+/* 在选择集里但不是主选中（⌘ / Ctrl 加选的行）：只描边、不加光环 */
+.plant-row.in-set {
+  border-color: var(--primary);
+}
+
 .plant-row label {
   align-items: center;
   display: flex;
@@ -799,6 +804,7 @@ input[type="file"] {
 .plant-row label span {
   color: var(--muted);
   font-size: 12.5px;
+  white-space: nowrap;
 }
 
 .plant-row input[type="number"] {
@@ -815,6 +821,7 @@ input[type="file"] {
   gap: 8px;
   justify-content: flex-start;
   min-height: 30px;
+  min-width: 0;
   padding: 3px 6px;
   text-align: left;
 }
@@ -839,6 +846,7 @@ input[type="file"] {
 }
 
 .count-inline {
+  flex-shrink: 0;
   grid-column: auto;
 }
 

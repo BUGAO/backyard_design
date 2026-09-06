@@ -36,7 +36,7 @@ import { createStore } from "zustand/vanilla";
 //   marqueeMode: boolean | undefined                          // 工具条「框选模式」（M）：开启后任何视角左键拖空白都是框选（OrbitControls 期间禁用）
 //   brush: null | undefined | { groupId, plantId, spacingM, sticky }   // 植物刷（F5）：按住 B（sticky=false，松开即停）或面板「用X刷种」
 //                                                                     //（sticky=true，再点 / Esc 退出）；GardenWorld 据此挂 BrushCatcher，
-//                                                                     // SceneToolbar 换提示；写入走 setBrush，读取走 selectBrush / isBrushArmed
+//                                                                     // SceneToolbar 换提示；写入走 setBrush，读取走 selectBrush
 //
 // snap / guides / draw 初始为 undefined 而不是默认值：初始形状测试断言 toEqual({ drag, hover, ghost, planStyle })（toEqual 忽略
 // 值为 undefined 的键）。所有读取都经 selectSnap / selectGuides / selectDraw 拿到默认值，写入走 setSnapEnabled / setGuides / setDraw；
@@ -133,10 +133,6 @@ export function toggleMarqueeMode() {
   setMarqueeMode(!interactionStore.getState().marqueeMode);
 }
 
-export function isMarqueeMode() {
-  return Boolean(interactionStore.getState().marqueeMode);
-}
-
 // 植物刷（F5）写入口：null 结束；形状 { groupId, plantId, spacingM, sticky }。同值（同组同粘性）不通知订阅者。
 export function setBrush(brush) {
   const next = brush ? { groupId: brush.groupId, plantId: brush.plantId, spacingM: brush.spacingM, sticky: Boolean(brush.sticky) } : null;
@@ -153,10 +149,6 @@ export function setBrush(brush) {
     return;
   }
   interactionStore.setState({ brush: next });
-}
-
-export function isBrushArmed() {
-  return Boolean(interactionStore.getState().brush);
 }
 
 // 平面画法开关：非法值忽略，同值不通知订阅者。

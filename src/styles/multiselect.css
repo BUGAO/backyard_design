@@ -26,6 +26,13 @@
   gap: 6px;
 }
 
+.multi-selection-card .align-row .card-label {
+  color: var(--muted);
+  font-size: 12.5px;
+  font-weight: 600;
+  margin-right: 2px;
+}
+
 .multi-selection-card .align-row .icon-button {
   min-width: 36px;
   padding: 4px 8px;

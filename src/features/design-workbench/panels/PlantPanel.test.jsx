@@ -65,3 +65,22 @@ describe("PlantEditor：植物刷按钮（F5）", () => {
     expect(first.closest(".plant-row")).not.toHaveClass("brushing");
   });
 });
+
+describe("PlantEditor：多选行高亮（F4）", () => {
+  test("主选中的行 .active；只在 extra（⌘ / Ctrl 加选）里的行 .in-set；其余行无标记", () => {
+    renderPanel({ selection: { kind: "plant", id: "rose", index: null }, extra: [{ kind: "plant", id: "hydrangea", index: null }] });
+    const row = (name) => screen.getByRole("button", { name: `选择${name}` }).closest(".plant-row");
+    expect(row("灌木月季")).toHaveClass("active");
+    expect(row("灌木月季")).not.toHaveClass("in-set");
+    expect(row("绣球")).toHaveClass("in-set");
+    expect(row("绣球")).not.toHaveClass("active");
+    expect(document.querySelectorAll(".plant-row.active")).toHaveLength(1);
+    expect(document.querySelectorAll(".plant-row.in-set")).toHaveLength(1);
+  });
+
+  test("集合里是该组的单株时行也算在集合里；extra 缺省不报错", () => {
+    renderPanel({ selection: { kind: "structure", id: "stair-landing" }, extra: [{ kind: "plant", id: "rose", index: 2 }] });
+    expect(screen.getByRole("button", { name: "选择灌木月季" }).closest(".plant-row")).toHaveClass("in-set");
+    expect(document.querySelectorAll(".plant-row.active")).toHaveLength(0);
+  });
+});

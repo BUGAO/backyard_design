@@ -2,6 +2,7 @@ import { BoxSelect, LayoutGrid, Magnet, Maximize2, RotateCcw, ScanEye, Shapes, Z
 
 import {
   selectBrush,
+  selectMarquee,
   selectMarqueeMode,
   selectPlanStyle,
   selectSnapEnabled,
@@ -14,7 +15,7 @@ import { DRAW_HINT } from "../labels.js";
 
 // 相机操作提示：按视角给出一行文案（工具条同一行左侧，不可点）。
 export const VIEW_HINTS = {
-  top: "左键拖动平移 · 滚轮缩放 · 拖对象即移动",
+  top: "左键拖动平移 · 滚轮缩放 · 拖对象即移动 · Shift 拖框选",
   orbit: "左键拖空白转视角 · 右键 / 双指拖动平移 · 滚轮缩放",
   front: "左键拖空白转视角 · 右键 / 双指拖动平移 · 滚轮缩放"
 };
@@ -43,7 +44,7 @@ export const BRUSH_HINT = "沿种植床拖动落株 · 松开 B / Esc 结束";
 //   - 「框选模式」开关（aria-label 框选模式，aria-pressed，M 键）：切换 interactionStore.marqueeMode；任何视角都显示，
 //     同样是视角组之外的胶囊。
 //   - 提示行：attach 模式 → ATTACH_HINT；多边形绘制中 → DRAW_HINT（加 is-drawing 高亮）；植物刷 → BRUSH_HINT（is-brushing）；
-//     框选模式 → MARQUEE_HINT；否则按视角。
+//     框选模式或正在框选（Shift 拖动的框已出现）→ MARQUEE_HINT；否则按视角。
 export function SceneToolbar({ view, onView, onFit, onReset }) {
   const plan = view === "top";
   const attaching = useInteraction((state) => state.drag?.mode === "attach");
@@ -51,9 +52,18 @@ export function SceneToolbar({ view, onView, onFit, onReset }) {
   const snapEnabled = useInteraction(selectSnapEnabled);
   const planStyle = useInteraction(selectPlanStyle);
   const marqueeMode = useInteraction(selectMarqueeMode);
+  const marqueeActive = useInteraction((state) => Boolean(selectMarquee(state)));
   const brushing = useInteraction((state) => Boolean(selectBrush(state)));
   const symbols = planStyle === "symbols";
-  const hint = attaching ? ATTACH_HINT : drawing ? DRAW_HINT : brushing ? BRUSH_HINT : marqueeMode ? MARQUEE_HINT : VIEW_HINTS[view] || VIEW_HINTS.orbit;
+  const hint = attaching
+    ? ATTACH_HINT
+    : drawing
+      ? DRAW_HINT
+      : brushing
+        ? BRUSH_HINT
+        : marqueeMode || marqueeActive
+          ? MARQUEE_HINT
+          : VIEW_HINTS[view] || VIEW_HINTS.orbit;
   const hintClass = drawing && !attaching ? " is-drawing" : brushing && !attaching ? " is-brushing" : "";
   return (
     <div className="scene-view-dock">

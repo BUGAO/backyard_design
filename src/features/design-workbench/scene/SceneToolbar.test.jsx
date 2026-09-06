@@ -4,7 +4,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, test, vi } from "vite
 
 import { SNAP_STORAGE_KEY, interactionStore, resetInteraction, selectPlanStyle, selectSnapEnabled } from "../interaction/interactionStore.js";
 import { installStorage, memoryStorage } from "../interaction/storage.testkit.js";
-import { ATTACH_HINT, BRUSH_HINT, DRAW_HINT, SNAP_TITLE, SceneToolbar, VIEW_HINTS } from "./SceneToolbar.jsx";
+import { ATTACH_HINT, BRUSH_HINT, DRAW_HINT, MARQUEE_HINT, SNAP_TITLE, SceneToolbar, VIEW_HINTS } from "./SceneToolbar.jsx";
 
 // 这里的 jsdom（opaque origin）没有可用的 localStorage：吸附偏好的持久化用装到窗口上的内存实现验证。
 const storage = memoryStorage();
@@ -166,5 +166,18 @@ describe("SceneToolbar：植物刷提示（F5）", () => {
     act(() => interactionStore.setState({ drag: null, brush: null }));
     expect(hint()).toHaveTextContent(VIEW_HINTS.orbit);
     expect(hint()).not.toHaveClass("is-brushing");
+  });
+});
+
+describe("SceneToolbar：框选提示（2B 审阅修正）", () => {
+  test("平面视角提示提到 Shift 框选；Shift 拖出框（interactionStore.marquee）期间换成框选提示，收框后恢复", () => {
+    render(<SceneToolbar view="top" onView={vi.fn()} onFit={vi.fn()} onReset={vi.fn()} />);
+    const hint = () => document.querySelector(".scene-view-hint");
+    expect(VIEW_HINTS.top).toMatch(/Shift 拖框选/);
+    expect(hint()).toHaveTextContent(VIEW_HINTS.top);
+    act(() => interactionStore.setState({ marquee: { left: 10, top: 10, width: 40, height: 30 } }));
+    expect(hint()).toHaveTextContent(MARQUEE_HINT);
+    act(() => interactionStore.setState({ marquee: null }));
+    expect(hint()).toHaveTextContent(VIEW_HINTS.top);
   });
 });

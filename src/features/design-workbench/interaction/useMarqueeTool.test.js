@@ -3,7 +3,7 @@ import { afterEach, describe, expect, test, vi } from "vitest";
 
 import { createBuiltinTemplate, createDefaultState } from "../fixtures.js";
 import { withNormalizedState } from "../geometry.js";
-import { projectToClient } from "./cameraRay.js";
+import { projectPointsToClient, projectToClient } from "./cameraRay.js";
 import { CANVAS_RECT, clientOf, orbitCamera, orthoTopCamera } from "./cameras.testkit.js";
 import { resetCursorLayers } from "./cursor.js";
 import { interactionStore, resetInteraction, selectMarquee, setMarqueeMode } from "./interactionStore.js";
@@ -77,6 +77,17 @@ describe("useMarqueeTool", () => {
     expect(projected.clientY).toBeCloseTo(at(-4.28, -0.7).clientY, 6);
     expect(projectToClient({ get: () => ({}) }, [0, 0, 0])).toBeNull();
     expect(projectToClient(bridgeRef.current, [Number.NaN, 0, 0])).toBeNull();
+  });
+
+  test("projectPointsToClient：一批点一次投影，与逐点 projectToClient 一致；相机缺席每项 null", () => {
+    const { bridgeRef } = setup();
+    const points = [[-4.28, 0, -0.7], { x: 0, y: 0, z: 2 }, [Number.NaN, 0, 0]];
+    const batch = projectPointsToClient(bridgeRef.current, points);
+    expect(batch).toEqual(points.map((point) => projectToClient(bridgeRef.current, point)));
+    expect(batch[0].clientX).toBeCloseTo(projectToClient(bridgeRef.current, [-4.28, 0, -0.7]).clientX, 6);
+    expect(batch[2]).toBeNull();
+    expect(projectPointsToClient({ get: () => ({}) }, points)).toEqual([null, null, null]);
+    expect(projectPointsToClient(bridgeRef.current, undefined)).toEqual([]);
   });
 
   test("平面视角 Shift+拖空白：矩形写入 interactionStore.marquee，松手把整组 / 单株交给 onSelectMany，并布防点空守卫", () => {

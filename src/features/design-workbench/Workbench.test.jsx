@@ -1024,3 +1024,28 @@ describe("植物刷（阶段 2B F5）", () => {
     resetInteraction();
   });
 });
+
+describe("Workbench：多选行高亮（F4）", () => {
+  test("⌘ + 点击第二行加选：主选中行 .active、加选行 .in-set，卡片「已选中 2 个对象」", async () => {
+    render(<Workbench api={createApi()} />);
+    await screen.findByLabelText("交互式 3D 花园场景");
+    const user = userEvent.setup();
+    const row = (name) => screen.getByRole("button", { name: `选择${name}` }).closest(".plant-row");
+    await user.click(screen.getByRole("button", { name: "选择灌木月季" }));
+    expect(row("灌木月季")).toHaveClass("active");
+    await user.keyboard("{Meta>}");
+    await user.click(screen.getByRole("button", { name: "选择绣球" }));
+    await user.keyboard("{/Meta}");
+    expect(screen.getByLabelText("已选中 2 个对象")).toBeInTheDocument();
+    // 对齐行：可见的「对齐」标签，图标键的 aria-label 冻结、title 带方位（上 = 北）
+    expect(screen.getByLabelText("对齐")).toHaveTextContent("对齐");
+    expect(screen.getByRole("button", { name: "上对齐" })).toHaveAttribute("title", "上对齐（北）");
+    expect(screen.getByRole("button", { name: "左对齐" })).toHaveAttribute("title", "左对齐（西）");
+    expect(row("灌木月季")).toHaveClass("active");
+    expect(row("绣球")).toHaveClass("in-set");
+    expect(row("绣球")).not.toHaveClass("active");
+    // 状态胶囊带 title：过长的状态悬停可读全
+    const pill = document.querySelector(".status-pill");
+    expect(pill).toHaveAttribute("title", pill.textContent);
+  });
+});

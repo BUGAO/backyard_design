@@ -3,7 +3,7 @@ import { useEffect, useMemo, useRef } from "react";
 import { areaTopY, resolveSpecimenPositions, structureBaseY, surfaceYAt } from "../geometry.js";
 import { plantGroupId } from "../plantGroups.js";
 import { TEMPLATE_LISTS } from "../store/commands.js";
-import { projectToClient } from "./cameraRay.js";
+import { projectPointsToClient } from "./cameraRay.js";
 import { clearCursor, setCursor } from "./cursor.js";
 import { interactionStore, setMarquee } from "./interactionStore.js";
 import { armPointerMissedGuard, useLatestRef } from "./useDragTool.js";
@@ -34,22 +34,27 @@ function rectOf(a, b) {
 }
 
 // 框内候选：种植模式按植物组 / 单株，建造模式按模板项中心。纯函数，测试可直接调用。
+// 候选点先收集再一次投影（projectPointsToClient：rect / 相机矩阵只读一次）。
 export function collectMarqueeItems({ bridge, template, state, plantsById, editTarget, rect }) {
-  const inside = (point) => {
-    const client = projectToClient(bridge, point);
-    return Boolean(client) && client.clientX >= rect.x0 && client.clientX <= rect.x1 && client.clientY >= rect.y0 && client.clientY <= rect.y1;
-  };
+  const insideAll = (points) =>
+    projectPointsToClient(bridge, points).map(
+      (client) => Boolean(client) && client.clientX >= rect.x0 && client.clientX <= rect.x1 && client.clientY >= rect.y0 && client.clientY <= rect.y1
+    );
   const items = [];
   if (editTarget === "build") {
+    const candidates = [];
     for (const [kind, list] of Object.entries(TEMPLATE_LISTS)) {
       for (const item of template?.[list] || []) {
         let y = 0;
         if (kind === "terrace") y = item.elevation || 0;
         else if (kind === "structure") y = structureBaseY(template, item);
         else y = areaTopY(template, kind, item);
-        if (inside([item.x || 0, y, item.z || 0])) items.push({ kind, id: item.id });
+        candidates.push({ kind, id: item.id, point: [item.x || 0, y, item.z || 0] });
       }
     }
+    insideAll(candidates.map((candidate) => candidate.point)).forEach((flag, index) => {
+      if (flag) items.push({ kind: candidates[index].kind, id: candidates[index].id });
+    });
     return items;
   }
   for (const plant of state?.plants || []) {
@@ -57,7 +62,7 @@ export function collectMarqueeItems({ bridge, template, state, plantsById, editT
     const groupId = plantGroupId(plant);
     const specimens = resolveSpecimenPositions(template, plant, plantsById?.[plant.plantId]?.spacingM);
     if (specimens.length === 0) continue;
-    const flags = specimens.map((specimen) => inside([specimen.x, surfaceYAt(template, specimen.x, specimen.z), specimen.z]));
+    const flags = insideAll(specimens.map((specimen) => [specimen.x, surfaceYAt(template, specimen.x, specimen.z), specimen.z]));
     if (flags.every(Boolean)) {
       items.push({ kind: "plant", id: groupId, index: null });
     } else {
@@ -102,8 +107,9 @@ export function useMarqueeTool(options) {
       if (fromBridge && fromBridge !== fromRef) fromBridge.enabled = enabled;
     }
 
+    // 画布 rect 在按下时读一次（session.rect）：每次 pointermove 不再 getBoundingClientRect。
     function publish(session) {
-      const rect = canvasRect();
+      const rect = session.rect || (session.rect = canvasRect());
       const box = rectOf(session.origin, session.current);
       setMarquee({ left: box.x0 - rect.left, top: box.y0 - rect.top, width: box.x1 - box.x0, height: box.y1 - box.y0 });
     }
@@ -148,6 +154,7 @@ export function useMarqueeTool(options) {
         pointerId: event.pointerId ?? null,
         origin: { x: event.clientX ?? 0, y: event.clientY ?? 0 },
         current: { x: event.clientX ?? 0, y: event.clientY ?? 0 },
+        rect: canvasRect(),
         active: false,
         cancelled: false,
         controlsDisabled: false

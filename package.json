@@ -13,6 +13,7 @@
     "verify:plan": "node scripts/verify-plan-mode.mjs",
     "verify:plan-edit": "node scripts/verify-plan-editing.mjs",
     "verify:polygon": "node scripts/verify-polygon.mjs",
+    "verify:advanced-edit": "node scripts/verify-advanced-edit.mjs",
     "verify:shots": "node scripts/stage1-shots.mjs",
     "verify:shots-2a": "node scripts/stage2a-shots.mjs",
     "verify:shots-2c": "node scripts/stage2c-shots.mjs",

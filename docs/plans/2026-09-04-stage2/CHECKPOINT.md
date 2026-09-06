@@ -57,3 +57,9 @@ Workflow({
 - 打包体积基线：主 chunk 约 1.58 MB（gzip 457 KB）+ 按需 fern.glb 980 KB；`incoming/fern_02/` 源文件是刻意入库的来源凭证（CREDITS.md）。
 - 未做 / 待观察：V13 草坪偏淡（改 `ground.js` 草坪底色会牵动 verify 脚本的像素采样，留到下一轮连同曝光一起调）。
 
+## 阶段 2 完成（2026-09-05）
+
+Workflow 2B（高级编辑）已跑完：`d381826` 同物种多组 → `b940825` 多选 / 框选 / 群移 / 复制 / 对齐 → `cf71efc` 植物刷 → `f0b67e8` 验收脚本 `verify:advanced-edit` → `e87cf7f` 评审修复 → 文档提交，结果见 [docs/ITERATION-REPORT.md](../../ITERATION-REPORT.md)「阶段 2B —— 高级编辑」（末尾有阶段 2 总结）。至此 `00-plan.md` 的三个 workflow（2A 平面编辑器、2C 精细植物、2B 高级编辑）全部完成并各自通过验证 / 评审 / 修复：`go test` 全绿、`npm test` 59 个文件 / 600 例、全部 Playwright 脚本通过。
+
+**阶段 2 停在分支 `stage2/route-c`，工作树干净、全部已提交，未 push。是否合回 `main` 由用户决定**：确认后 `git checkout main && git merge --ff-only stage2/route-c`（阶段 1 也是这样 fast-forward 合回的）。阶段 1 的五个 2A 功能分支（`stage2/backend-surfaces` 等）与 `.claude/worktrees/` 下的 worktree 早已合并，可按需 `git branch -d` / `git worktree remove` 清理。下一步候选（统一文档 + 自动保存、AI 贴图需要 key、乔木 glTF、阶段 3 想法）记在迭代报告 2B 一节的「阶段 2 总结」。
+

@@ -1,3 +1,104 @@
+# 迭代报告：阶段 2B —— 高级编辑（2026-09-05）
+
+> 日期：2026-09-05。分支 `stage2/route-c`，基线 commit `1782693`（阶段 2C 报告 + 架构更新）。本轮提交（串行，共享 commands / Planting / PlantPanel 所以不并行）：`d381826` F6 同物种多组（组 id、清单按物种合并）→ `b940825` F4 多选 / 框选 / 群移 / 复制 / 对齐 → `cf71efc` F5 植物刷 → `f0b67e8` 验收脚本 `verify:advanced-edit` 与验证修正 → `e87cf7f` 评审修复 → 本文档提交。
+> 本轮迭代目标：落实 [docs/plans/2026-09-04-stage2/00-plan.md](plans/2026-09-04-stage2/00-plan.md) 的 Workflow 2B —— 验收表「2B 高级编辑」三行（同物种多组 / 多选·复制·对齐 / 植物刷子）与技术裁决 11（组 id）、12（单选 + `extra`，平面模式 Shift 框选、环绕模式「框选模式」M）；设计文本见 [编辑器功能设计](plans/2026-09-04-stage2/01-editor-features-design.md) §4–§6 与 §7 步骤 4–5。这是阶段 2 的最后一个 workflow，本节末尾附「阶段 2 总结」。
+> 结论先行：一个 workflow 三段串行功能 → 验证 → 三路只读评审 + 核实 → 修复 → 文档，全部完成。同一物种可以加多组（「灌木月季 #2」，清单按物种合并）；⌘ / Ctrl 加选、平面视角 Shift 框选、任何视角的「框选模式」、群移、⌘D 复制、6 向对齐 / 等距分布、批量删除各一条历史；按住 B 或列表行「刷种」沿床拖动按株距落株，一笔一条历史。`npm test` 从 534 例增至 **600 例**（59 个文件），既有测试零删改（唯一按计划替换的用例：`已在设计中的植物被拒绝` → `同物种再拖入生成第二组`）；`go test`、`build`、新 `verify:advanced-edit` 与全部回归脚本全绿；渲染成本零增长（样例设计的 fidelity 指标与 2C 基线逐字节相同）。
+
+## 目标
+
+计划表「2B 高级编辑」三行 + 全局约束，不加范围：
+
+1. **同物种多组**（裁决 11）：`PlantSelection.id` 组 id（迁移 `id = plantId`），Go `ID omitempty`，`planting.BuildPack` 按 `PlantID` 合并行；显示名首组无后缀（现有 aria-label 全部保留），第二组「灌木月季 #2」。
+2. **多选 / 复制 / 对齐**（裁决 12）：保留单选 `selection` + `extra[]`；⌘ / Ctrl 点击加选；平面模式 Shift 左拖是 OrbitControls 的空闲手势 → 框选；环绕模式用工具条「框选模式」(M)；群移、⌘D 复制、对齐 / 等距、一次删除一条历史。
+3. **植物刷子**：按住 B 沿床拖动按株距落株，只落在床内，一笔一条历史；`useDragTool` 的 `group` / `brush` 目标与 `interactionStore.marquee / brush`。
+
+验收（计划 §「交付物与验收」+ 设计 §7 步骤 4–5）：面板显示「灌木月季 #2」、清单按物种合并；Shift 框选 → 「已选中 N 个对象」、`.marquee-rect` 可见；⌘D 复制；选月季组 B + 拖 3m → `rose-` 单株 +2～3 且在床内，撤销一次全部消失。全局约束：零回归（既有 534 例保留）、aria-label 与命中代理 / 拖拽路径冻结（第一组保留今天的标签，第二组加 ` #2`）、造型体不挂指针事件、场景签名段只追加、不加依赖。
+
+## 本轮改动（按验收项）
+
+| 验收项 | 做了什么 | 关键文件 |
+|---|---|---|
+| **F6 同物种多组** | `state.plants[]` 的每项是种植组：`id` 组 id、`plantId` 物种 id。迁移 `withNormalizedState` 里 `id = plant.id \|\| plant.plantId`；`plantGroups.nextPlantGroupId` 首组 = `plantId`（单株 id `rose-1`、签名前缀、aria-label 与脚本选择器全部不变），之后 `${plantId}-${Date.now().toString(36)}`（同毫秒撞 id 加 `-n`），单株 id `${groupId}-${n}`；`plantGroupName` 按 `state.plants` 顺序给同物种编号（第二组起「 #2」，首组删掉后顺延）。commands / editorStore / useDesignEditor / selectors / dragMath / Planting / planSymbols / PlantPanel / SelectionCard / Workbench 全部按组 id 找组；植物库始终列全部物种，`placeFromPalette` 不再拒绝「已在设计中」；`selectRule` 先按 `relatedSpecimenIds[0]` 找所在组（前缀兜底取最长组 id）；`removePlant` 在别的组还引用自定义档案时保留 `customPlants`。Go：`PlantSelection.ID omitempty`、`rules.effectiveSpecimens` 兜底 id 按组 id、`planting.BuildPack` 按 `PlantID` 合并（数量相加、成本按总数、单株合池算株距、分区取首组） | `plantGroups.js`、`geometry.js`、`store/*`、`scene/Planting.jsx`、`scene/planSymbols.js`、`panels/PlantPanel.jsx`、`cards/SelectionCard.jsx`、`internal/domain/types.go`、`internal/rules/rules.go`、`internal/planting/pack.go` |
+| **F4 多选 / 框选 / 群移 / 复制 / 对齐** | store 保留单选 `selection` 加 `extra[]`：`select()` 清空 extra，`toggleSelect / selectMany / selectAll / clearExtra` 维护，撤销 / 重做 / 取消批次 / 装载 / 删除后 `reconcileSelectionSet` 校正；`selectionSet.js` 纯函数（`isInSelectionSet / selectionItemOfTarget / dragTargetOfItem / dedupe…`）。命令 `moveItems / alignItems（left/right/top/bottom/centerX/centerZ，按 AABB）/ distributeItems（x/z，两端不动等间隙）/ duplicateItems（模板项克隆 + 「副本」+ 床位连 zone；单株追加本组；整组 → 同物种新组）/ removeItems（单株 → 整组 → 模板项，床位级联 zone）`，`selectionItemBounds`、`nextSpecimenId`。`useDragTool`：⌘ / Ctrl 按下 → `onToggleSelect` 不开拖拽；按在选择集里的项 → 群移（`session.group`，snapper 只作用于被抓项，其余跟随）→ `onMoveItems`，`onDragEnd` 带 `group` 起「移动 N 个对象」。`useMarqueeTool` + `MarqueeOverlay`（`interactionStore.marquee / marqueeMode`）：平面视角 Shift 左拖空白或框选模式（任何视角，同步禁用 OrbitControls）→ 3px 起框 → 松手 `projectToClient` 投影候选（整组全在框内 → 整组项，否则单株各一项；建造模式按模板项中心）→ `onSelectMany`。快捷键 ⌘D / ⌘A / M，Esc 顺序 放置 → 说明 → 加选 → 选中。`MultiSelectionCard`「已选中 N 个对象」：6 对齐 + 2 等距（≥ 3 项）+ 复制 / 取消加选 / 删除；`Terrain / Structures / Planting / PlanSymbols` 按选择集画足迹 / 光环 / 描边，手柄与顶点手柄只为单选挂；工具条「框选模式」胶囊 + 提示行 | `store/selectionSet.js`、`store/commands.js`、`store/editorStore.js`、`store/useDesignEditor.js`、`interaction/useDragTool.js`、`interaction/useMarqueeTool.js`、`interaction/MarqueeOverlay.jsx`、`interaction/cameraRay.js`、`interaction/interactionStore.js`、`cards/MultiSelectionCard.jsx`、`scene/GardenWorld.jsx`、`scene/SceneToolbar.jsx`、`hooks/useEditorShortcuts.js`、`panels/ShortcutLegend.jsx`、`styles/multiselect.css` |
+| **F5 植物刷** | `interactionStore.brush = { groupId, plantId, spacingM, sticky }`（`setBrush / selectBrush`）：按住 B（`armBrush`，keyup `disarmBrush`）或列表行「用X刷种」（`toggleStickyBrush`，再点 / Esc 退出）；株距取物种档案。`appendSpecimenCommand`：不在任何种植床内、与本组单株距离 < `spacingM × 0.9`、组满 48 株时返回原 doc；id = `nextSpecimenId`。`useDragTool` `brush` 目标：不 `onSelect`、十字光标、按下先落一株、沿弧长每 `spacingM` 落一株（一帧跨多段逐段插值）→ `onBrushStamp`；一笔经既有 `onDragStart / onDragEnd` 批次收口，标签「刷种X（N 株）」。`GardenWorld` 装刷时挂不可见全园 `BrushCatcher` 平面（`Planting` 不交互）。刷子跟随选中（换选 / 点空 / 离开种植模式 / 组消失即收刷）；`SceneToolbar` 刷种提示、`ShortcutLegend` 行 | `interaction/interactionStore.js`、`store/commands.js`、`store/editorStore.js`、`store/useDesignEditor.js`、`interaction/useDragTool.js`、`scene/GardenWorld.jsx`、`panels/PlantPanel.jsx`、`hooks/useEditorShortcuts.js`、`scene/SceneToolbar.jsx`、`styles/brush.css` |
+| **验证脚本** | `scripts/verify-advanced-edit.mjs`（`npm run verify:advanced-edit`，只改内存状态）：(0) 框选模式开关 → (a) 两次「添加灌木月季」三行 + 签名三段 + 第二组单株 id + 撤销 → (b) ⌘ 点击加选两组 → 删除所选 → 撤销 → (c) 平面视角 Shift 框选芍药组（`.marquee-rect` 与指针矩形 ≤ 4px）→ (d) 建造模式添加平台 → ⌘D（偏移恰 (0.5, 0.5)）→ (e) 选中月季按住 B 沿西侧向阳花床拖 3m 30 步（+3 株在床内、间距 ≥ 0.9、一次撤销全消）→ (f) 撤销到空签名逐字一致 + 重跑 verify-plan-mode 的拟合 / 采样 / 常绿断言；`GARDEN_VERIFY_HEIGHT=900` 兼作 1440×900 截图自审。签名植物段同物种多组时 `plantId` 重复，脚本按组解析成数组（`parsePlantGroups`）而不是按 `plantId` 建键 | `scripts/verify-advanced-edit.mjs`、`package.json` |
+| **评审修复**（`e87cf7f`） | 见下表：添加类提交清空 `extra`、`absorbGroupSpecimens`、单株复制的 48 上限、`resetTerrain` 清 `extra`、刷子文案缩短 + 状态栏 `title`、加选行 `.in-set`、平面提示提到 Shift 框选、B 无选中时提示、对齐行可见标签 + 方位 title、`selectRule` 最长前缀、框选 rect 每笔一次 + 批量投影、删除死导出、列表行文字不换行 | `store/editorStore.js`、`store/commands.js`、`store/useDesignEditor.js`、`panels/PlantPanel.jsx`、`cards/MultiSelectionCard.jsx`、`scene/SceneToolbar.jsx`、`interaction/useMarqueeTool.js`、`interaction/cameraRay.js`、`src/styles.css` |
+
+## 架构决策（实际采用）
+
+1. **首组 id = `plantId`，而不是设计文档写的一律时间戳**：三个既有测试（useDesignEditor attach 期望 selection id `camellia`；Workbench 两处匹配单株 id `rose-1:`）与「不删不弱化测试」的规则要求第一组的 id、单株 id 前缀、签名前缀不变；只有已有同物种时才生成 `${plantId}-${ts36}`。旧设计零迁移（Go `omitempty`、前端装载补 id）。
+2. **多选 = 单选 + `extra[]`**（裁决 12）：不改 `selection` 的形状，所有单选路径（选中卡、手柄、顶点、方向键）零改动；集合在 `selectors.selectSelectedItems` 单槽缓存，`Planting` 每组只收一个 `selectionKey` 字符串，选择变化只重渲染涉及的组。任何改文档的动作后集合经 `reconcileSelectionSet`；**添加类提交总是清空 `extra`**（复审 correctness-2b-1）。
+3. **框选是 window 捕获阶段的"空闲手势"检测**：不给草坪 / 对象加新 handler —— 拖过 3px 时若 `interactionStore.drag` 仍空说明按在了空处；对象上的按下由 r3f handler → `useDragTool` 先接管，框选让路。平面视角 Shift + 左键在 three-stdlib OrbitControls 里直接 return（核实过），环绕视角要开「框选模式」才同步关 controls。候选投影走 `cameraRay.projectPointsToClient`（与正向射线同一文件，rect / 相机矩阵每批只读一次）。
+4. **群移复用单拖会话**：不加 `group` 命中代理 —— 按下的目标在集合里且集合 > 1 项时把整个集合的按下中心记进 `session.group`，每帧还是同一条地形射线 + snapper（只作用于被抓项），其余按同一位移跟随；`onDragEnd` 带 `group` 让门面起「移动 N 个对象」。移动类命令先 `absorbGroupSpecimens`（整组吸收其单株，否则移两次；复审 correctness-2b-2）。
+5. **植物刷的命中面是一块不可见平面**（`BrushCatcher`，约定 8 的显式例外）：装刷时 `Planting` 不交互，按在既有株上也是刷；地面点仍由拖拽工具的地形射线求解（不用这块面的交点，跨台地一致）；命令层只对本组单株与床位做拒绝，其他物种 / 禁植区交给规则引擎事后报。一笔的历史用既有的 `onDragStart / onDragEnd` 批次，不加新的历史机制。
+6. **刷子跟随选中而不是独立模式**：`useDesignEditor` 的 effect 在选中不再是刷子所在组 / 离开种植模式 / 组消失时收刷，所以「点空清选中」「删除组」自然退出刷子，不需要额外的模式栈；Esc 顺序 放置 → 说明 → 刷子 → 加选 → 选中。
+7. **Go 端最小改动**：只有 `ID omitempty`、规则兜底单株 id 按组 id、清单按 `PlantID` 合并；brief / prompt 仍每组一条（同一物种两床各一条对效果图描述反而更准确），`DefaultDesignState` 不带 id。
+
+## 验证
+
+阶段 2 验证 + 修复后重跑（1440×1000 视口、SwiftShader、scratch DB `dist/verify/garden-verify.db`，日志在 `dist/verify/*.log`）：
+
+| 项目 | 结果 |
+|---|---|
+| `GOTOOLCHAIN=local go test ./...` | PASS：api / planting（`TestBuildPackMergesGroupsOfOneSpecies`）/ prompts / rules（`TestEvaluateCoversEverySpecimenAcrossGroupsOfOneSpecies`）/ spatial / store |
+| `npm test` | PASS：59 个文件 / **600** 例（534 → F6 / F4 后 574 → F5 后 589 → 修复 +11 → 600；既有测试零删改，唯一按计划替换的用例 `已在设计中的植物被拒绝` → `同物种再拖入生成第二组`） |
+| `npm run build -- --no-emptyOutDir` | PASS：vite 7.3.6，1.99 s；只有既有的 > 1400 kB chunk 警告 |
+| `npm run verify:advanced-edit`（新） | PASS（1440×1000）：(0) 框选模式 M / 点击切换 + 提示；(a) 三行「灌木月季 / #2 / #3」、签名三段 rose、第二组单株 id `rose-<组id>-n`、撤销 → 两组、`选择 / 移除 / 用X刷种` 带 ` #2`、平面标签「灌木月季 #2 ×3」；(b) 「已选中 2 个对象」6 对齐 + 2 等距（禁用）+ 复制 / 取消加选 / 删除 → 删除所选两行消失、撤销标签「删除 2 个对象」、一次撤销都回来；(c) `.marquee-rect` 拖拽中可见且与指针矩形 ≤ 4px、松手「已选中芍药」、签名不变；(d) 两个 `platform-`、副本偏移恰 (0.5, 0.5)、「已选中平台副本」、撤销标签「复制 1 个对象」；(e) +3 株 `rose-5/6/7` 在 x = −5.4 / −4.4 / −3.4、z = −1.0，全在西侧向阳花床、间距 ≥ 0.9m、撤销标签「刷种灌木月季（3 株）」、一次撤销全消、松开 B 收刷；(f) 撤销到空签名与初始逐字一致、「适应花园」zoom 75.14、平面拟合 + 常绿足迹 5/7。`GARDEN_VERIFY_HEIGHT=900` 再跑一次写 `dist/verify/shots-2b`（全部通过） |
+| `npm run verify:scene` | PASS：桌面 1440×1000 colors=300 nonWhite=18008；移动 390×900 colors=175 nonWhite=4152 |
+| `npm run probe:drag` | PASS：C / T1 / E / undoAfterE / F / G 全 true；G 落点单调、zoom 68.11 全程不变 |
+| `npm run verify:plan` | PASS：zoom 75.14，花园 962×646 px 落在自由矩形 [314,106]–[1440,946] 内，常绿足迹 5/7，平移 / 缩放 / 切回环绕断言通过 |
+| `npm run verify:plan-edit` | PASS：标签 + 平面符号开关、Alt / 吸附缩放、旋转 90° + Alt 自由角、网格 / 边吸附 + 尺寸标注、平面拟合回归（常绿 5/7） |
+| `npm run verify:polygon` | PASS：四点小径 + 标签「小径 1」、顶点拖拽 + 撤销、山茶落在小径上报「通行净空」硬警告 |
+| `npm run shots:fidelity` | PASS：环绕 draw call 131（≤ 300）、三角形 43,020、贴图 9.1 MB、程序 18（< 20）；平面 108；离线无外部请求。**样例设计的指标与 2C 基线逐字节相同**（90 calls / 1,406 实例），2B 没有增加渲染成本；默认设计 112 → 131 calls、4,521 → 4,911 实例的差异来自 `data/garden.db` 里保存的设计本身变了，所以再生的 `model-fidelity/` 文件已回退、未提交 |
+| `npm run verify:closed-loop`（最后跑） | PASS：版本、brief、评审记录、效果图、清单、无模式植物编辑与布局另存链路全部通过 |
+| 截图复审（`dist/verify/shots-2b`，1440×900） | 清洁：00 环绕视角框选开关激活 + 提示「拖动框选对象 · ⌘ / Ctrl 点击加选 · M 退出框选模式」；01 第二组行「灌木月季 #2 × 3」带自己的刷种 / 移除按钮、平面标签「灌木月季 #2 ×3」、状态「已撤销：添加并放置灌木月季 #3」；02 多选卡「已选中 2 个对象 · 多选」6 个对齐图标 + 2 个（禁用）等距 + 复制 / 取消加选 / 删除，场景里绣球 + 灌木月季 #2 都有黄色光环；03 拖拽中琥珀色虚线框清晰可见（放大裁切核对），03b 松手后芍药卡；04 平台 + 平台副本（副本带手柄）、状态「已复制 1 个对象（副本已选中，向东南偏移 0.5 m）」；05 笔画上 3 株新月季沿床带光环、标签「灌木月季 ×7」、提示「沿种植床拖动落株 · 松开 B / Esc 结束」，05b「已刷种灌木月季 3 株（共 7 株）」；06 平面拟合恢复。每行刷种按钮、工具条「框选」胶囊与提示几秒内可发现，无重叠 UI，全部中文 |
+
+## 评审发现与修复（阶段 3 / 4）
+
+三路只读评审（正确性 / UX / 回归与性能）共 14 条，核实全部成立，修复提交 `e87cf7f`（+11 个测试）：
+
+| 编号 | 发现 | 修复 |
+|---|---|---|
+| correctness-2b-1 | `addPlant / addCustomPlant / addBed / addExclusion / addTerrace / addSurface / addStructure / addPolygonArea / insertVertex` 设新 `selection` 但不清 `extra`：`selectMany([rose, peony])` 后 `addPlant(hydrangea)` → 选择集仍 2 项，出现多选卡、Delete 连旧项一起删、下一次拖拽变群移 | 所有添加类提交与 `insertVertex / removeVertex` 一并 `extra: []`；测试「添加对象后清空 extra」 |
+| correctness-2b-2 | `translateItems` 对整组项与同组单株项各移一次：选单株 → ⌘ 点「选择灌木月季」行（`index:null` 与 `0` 视为不同项）→ 微调 0.1 → 该株移 0.2；影响群移 / 微调 / 对齐 / 等距 | `commands.absorbGroupSpecimens(items)`（整组吸收其单株）；`translateItems` 与 `duplicateSelection` 的计划都先归一；测试「整组与其单株同在集合时只移动一次」 |
+| correctness-2b-3 | `duplicateItemsCommand` 单株分支没有 48 上限：48 株组复制单株 → count 49、第 49 株持久化但永不渲染、选中指向不存在的株 | 命令与 store 计划都在 `specimens.length >= MAX_SPECIMENS_PER_GROUP` 时跳过（计划为空返回 false）；测试「满 48 株的组复制单株被拒绝」 |
+| correctness-2b-4 | `resetTerrain` 只 `selection: null` 不清 `extra`：Esc 被「取消加选」吞掉却什么都没显示，撤销后陈旧项升为主选中 | `resetTerrain` → `{ selection: null, extra: [] }`；既有测试扩展断言 `extra` 为空 |
+| ux-2b-01 | 装刷 / 空笔的状态文案（「植物刷：沿种植床拖动为「灌木月季」落株（株距 1 m…」≈ 40 字）被 360px 状态胶囊截断，落空的原因看不见 | 文案改为「植物刷「X」：沿床拖动落株 · 株距 N m · 松开 B 结束 / Esc 退出」、「没有落株：只在床内、株距 ≥ 0.9 且 ≤ 48 株」（保留测试断言的「没有落株」），状态胶囊加 `title`；测试文案 ≤ 40 字 |
+| ux-2b-02 | 面板行只按主选中高亮：⌘ 点击加选的行没有任何视觉反馈 | `Workbench` 把 `extra` 传给 `PlantEditor`，集合里非主选中的行 `.plant-row.in-set` 描边；PlantPanel / Workbench 测试 |
+| ux-2b-03 | 「灌木月季 #2 × 3」「鸡爪槭 自定义 × 1」行的「数量」被挤成两行 | `.plant-row label span { white-space: nowrap }`、`.count-inline { flex-shrink: 0 }`、`.plant-select { min-width: 0 }` |
+| ux-2b-04 | 平面视角提示行不提 Shift 框选（只在 title 与快捷键说明里） | `VIEW_HINTS.top` 加「· Shift 拖框选」；Shift 框选进行中（`marquee` 非空）也显示 `MARQUEE_HINT`；SceneToolbar 测试 |
+| ux-2b-05 | 没有可刷的组时按 B 无任何反馈 | 种植模式下提示「植物刷：先选中一个植物组（或点列表行的「刷种」）」，建造模式不提示；测试 |
+| ux-2b-06 | 对齐行 6 个纯图标键没有可见文字，上 = 北 的约定只在代码注释里 | 行前可见「对齐」标签，title 带方位（左对齐（西）/ 上对齐（北）…），aria-label 冻结不变；Workbench 多选测试断言 |
+| regression-R1 | `docs/ARCHITECTURE.md` 没有多选 / 框选 / 植物刷 / 组 id；文件树缺 7 个新文件；测试数 55 / 534 过期；约定 8 / 10 未提 BrushCatcher 与新标签；§6 缺 `verify:advanced-edit` | 本文档提交更新（组 id 数据模型、选择集、框选 / 刷子交互、Go 合并、约定 17 / 18、59 / 600、验收行） |
+| regression-R2 | 框选 `onMove` 每次 pointermove 都 `getBoundingClientRect` + `setState`，`collectMarqueeItems` 逐点 `projectToClient`（各自重读 rect 与相机矩阵）| **部分**：`cameraRay.projectPointsToClient`（rect + `updateMatrixWorld` 一次）批量投影，画布 rect 每笔按下时读一次；`publish()` 的 rAF 合并未做（框选测试同步驱动 pointermove 并立即断言矩形） |
+| regression-R3 | 死导出 `isSelected / isMarqueeMode / isBrushArmed / selectGroupsByPlantId / groupsByPlantId` 无调用方 | 全部删除（build + 测试确认无引用） |
+| regression-R4 | `selectRule` 的前缀兜底取数组第一组：`rose-k2xyz-cluster` 也满足 `startsWith('rose-')` 而选中首组 | 前缀匹配取最长组 id（`byPrefix()` 按 id 长度降序）；测试「规则条目的单株 id 前缀匹配选中最长的组 id」 |
+
+## 遗留
+
+### 阶段 2B 未尽事项
+
+- **组 id 规则与设计文本的偏差**：设计写「新组一律 `${profile.id}-${Date.now().toString(36)}`」，实现是首组 = `plantId`、之后才加时间戳（见架构决策 1）。要改成严格规则需同时改三个既有测试。整组复制走 `duplicateItemsCommand` 的 `newId`（缺省 `nextPlantGroupId`），刷子追加的单株 id 用 `nextSpecimenId(groupId, specimens)`（同一函数），两者已统一。
+- **Go 与夹具不带 id**：`DefaultDesignState` 与 `fixtures.js` 仍无 `id`，靠前端迁移 / Go `omitempty`；brief / prompt 仍每组一条（只有清单按物种合并）。
+- **框选的 rAF 合并未做**（R2 部分）：`publish()` 每次 pointermove 写一次 `interactionStore.marquee`（rect 每笔一次、投影已批处理）；镜像 `useDragTool.schedule/flush` 需要给框选测试加 rAF 桩。
+- **刷子的边界**：只对本组单株（`spacingM × 0.9`）与床位做拒绝，其他物种 / 禁植区由规则引擎事后报；地面点来自地形射线，环绕 / 正面视角按在天空上时首株不落、射线回到地面后继续；一笔刷到一半松开 B 收刷（BrushCatcher 卸载、Planting 恢复交互）但当前笔画经 window 监听继续到松手；`BrushCatcher` 的按下不先 `beginDrag`，框选靠 `interactionStore.drag` 让路。
+- **多选细节**：等距分布按 AABB 等间隙（盒子重叠退回中心等距；坐标 0.01 取整所以间隙相等到 ±0.01）；`removeTemplateItem` 在 `extra` 为空时保持旧行为（清空选中，既有测试断言），非空时校正集合；批量删床位只级联与床同 id 且不再被引用的 zone（与 `removeTemplateItemCommand` 一致）；对齐 / 等距 / 复制入口只在多选卡（单选 ⌘D 仍可复制）；`toggleSelect` 把 `{rose, 0}` 与 `{rose, null}` 视为不同项（命令层用 `absorbGroupSpecimens` 归一）。
+- **验证**：`useDesignEditor.test.jsx` 里一个既有用例在 `act()` 外调 `armBrush()`，修复后它会 `setStatus`，测试输出可能多一条 React act 警告（用例通过）；框选在平面模式依赖 three-stdlib OrbitControls 对 Shift + 左键直接 return（阶段 2 设计里核实，Playwright (c) 步骤在浏览器里通过）；默认设计的 fidelity 指标随 `data/garden.db` 的保存设计变化，`model-fidelity/` 未再生。
+
+## 阶段 2 总结（2A + 2C + 2B）
+
+阶段 2 在 `stage2/route-c` 上按 [00-plan.md](plans/2026-09-04-stage2/00-plan.md) 串行跑完三个 workflow，每个都经过 功能 → 验证 → 三路只读评审 + 核实 → 修复 → 文档：
+
+- **2A 平面编辑器**（2026-09-04，本报告「阶段 2A —— 平面编辑器」一节）：冠幅圆 + 名称标签的平面符号（可隐藏叶片）、8 个缩放手柄 + 旋转手柄、0.1m 网格与边缘吸附 + 红色引导线 + 尺寸标注（Alt 反转）、逐点绘制的多边形种植床 / 禁植区与第三个区域列表 `surfaces`（小径 / 铺装 / 砾石 / 草坪 / 木平台，前后端同一套多边形判定，小径 / 铺装 / 木平台阻挡种植）。
+- **2C 精细植物**（2026-09-05，本报告「阶段 2C —— 精细植物」一节）：46 种物种级程序化配方（体型模板 × 叶画笔 × 花画笔，烘焙明暗的贴图，每个部件一个 InstancedMesh），风摆与法线弯曲，太阳光 + 阴影 + Sky 生成的 PMREM 环境光，程序化草坪 / 床土 / 台地贴图与接触阴影，可选 CC0 glTF（观赏蕨）；默认设计 draw call 2039 → 112，零网络请求，旧造型器全部删除。
+- **2B 高级编辑**（2026-09-05，本节）：同物种多组、⌘ / Ctrl 加选 + 框选 + 群移 + ⌘D 复制 + 对齐 / 等距 + 批量删除、植物刷。
+
+累计：`npm test` 343 例（阶段 1 结束）→ 444（2A）→ 534（2C）→ **600**（2B），59 个文件，全程零删改；Go 六个包全绿；九个 Playwright 脚本（scene / closed-loop / plan / plan-edit / polygon / advanced-edit / probe:drag / shots:fidelity / shots:species）全绿。所有 aria-label、命中代理与拖拽路径自阶段 1 起冻结未变；架构文档 [docs/ARCHITECTURE.md](ARCHITECTURE.md) 的约定已增至 18 条。阶段 2 到此完成，分支停在 `stage2/route-c`，**是否合回 `main` 由用户决定**（`git checkout main && git merge --ff-only stage2/route-c`，见 [CHECKPOINT.md](plans/2026-09-04-stage2/CHECKPOINT.md) 末尾）。
+
+**剩余 backlog（阶段 3 候选）**：① 布局与设计合并为**统一文档 + 自动保存**（一个保存按钮 + 防抖，版本快照存整份文档，顺带解决悬挂模板引用与「保存布局后清历史」）；② **AI 生成贴图**（设计 03 §5 模块 D：`POST /api/imagegen` 透传 provider、色键去背、`textureOverrides.js`，需要 Gemini / OpenAI key）与真实图像 API 实测；③ **乔木的 glTF 资产**（Quaternius CC0 枫树等，`@gltf-transform` 离线归一化 / meshopt 压缩）；④ 阶段 3 想法：地形从矩形平顶台地升级为高程 / 坡度、效果图底图固定为正面 + 平面两张、草坪 / 曝光调色（`ORBIT_EXPOSURE` / `GROUND_BUMP_SCALE`）、框选 rAF 合并、组 id 严格时间戳化、后处理（等 `@react-three/postprocessing` 与 fiber 9 的 peer 对齐）、三份轮廓构造器与两套取整 helper 归并、模板项 id 去时间戳。
+
+---
+
 # 迭代报告：阶段 2C —— 精细植物（2026-09-05）
 
 > 日期：2026-09-05。分支 `stage2/route-c`，基线 commit `f78faeb`（阶段 2A 报告 + 架构更新）。本轮提交：并行三路基础 —— `6a1a1d1` A 光照 / 环境 / 地面、`b2a9949` + `cd1d36b` B0 植物基础设施与三个样例配方、`7abc406` + `33683ac` C glTF 管线与 CC0 蕨类 —— 合并 `19867d8` / `5221ed9` / `a80a0bc` + 集成 `58f81bd`；并行四路物种配方 —— `28cecdb` B1 灌木 12 种、`ea724d1` B2 乔木 4 + 藤本 3 + 地被 2、`a404665` B3 宿根 18 种、`6eaf2b3` B4 观赏草 3 + 球根 4 —— 合并 `1926ba5` / `b69d6d8` / `ec52dfb` / `8d7f9e5` + 集成与风格统一 `c9a7712`；验证脚本与截图 `39e85b0`；评审修复 `e31e0f7`；本文档提交。

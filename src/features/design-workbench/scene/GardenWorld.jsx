@@ -1,11 +1,13 @@
-import { useMemo, useRef } from "react";
+import { useEffect, useMemo, useRef } from "react";
 
+import { templateSize } from "../geometry.js";
 import { CameraBridge } from "../interaction/CameraBridge.jsx";
+import { clearCursor, setCursor } from "../interaction/cursor.js";
 import { GhostProxy } from "../interaction/GhostProxy.jsx";
-import { selectPlanStyle, useInteraction } from "../interaction/interactionStore.js";
+import { selectBrush, selectPlanStyle, useInteraction } from "../interaction/interactionStore.js";
 import { useSceneApi } from "../interaction/sceneApi.js";
 import { createSnapper } from "../interaction/snapping.js";
-import { useDragTool, useLatestRef } from "../interaction/useDragTool.js";
+import { BRUSH_CURSOR, useDragTool, useLatestRef } from "../interaction/useDragTool.js";
 import { useMarqueeTool } from "../interaction/useMarqueeTool.js";
 import { usePolygonDraw } from "../interaction/usePolygonDraw.js";
 import { selectionSetOf } from "../store/selectionSet.js";
@@ -43,6 +45,31 @@ import { TransformHandles } from "./TransformHandles.jsx";
 //     TransformHandles 与多边形顶点手柄只为单选渲染（集合 > 1 项时不挂）。
 //   - useDragTool 的多选接缝：onToggleSelect（⌘ / Ctrl 点击）、getSelectedItems（群移判定）、onMoveItems（群移每帧）。
 //   - useMarqueeTool：plan 视角 Shift+左拖空白 / 工具条「框选模式」下左拖空白 → 框选 → onSelectMany。
+// 阶段 2B 接线（植物刷，F5）：
+//   - interactionStore.brush 非空时挂一块不可见的全园 BrushCatcher 平面（唯一带 onPointerDown 的对象：Planting 此时不交互），
+//     按下经 beginDrag({ kind: "brush", id: groupId }) 进入刷子会话，每次落株 onBrushStamp(groupId, x, z)；光标十字（tool 层）。
+const BRUSH_CURSOR_OWNER = "brush";
+// 刷子命中面比花园大一圈：笔迹划出花园边界时会话不断（落点由命令按床位拒绝）。
+export const BRUSH_CATCHER_MARGIN_M = 6;
+
+// 植物刷的命中面：不可见（three 的 Raycaster / r3f 事件都不过滤 visible），贴地一块比花园大一圈的平面，
+// 只带 onPointerDown → beginDrag({ kind: "brush", id: groupId })；地面点由拖拽工具的地形射线求解，不用这块面的交点。
+export function BrushCatcher({ template, groupId, beginDrag }) {
+  const { widthM, depthM } = templateSize(template);
+  return (
+    <mesh
+      name="brush-catcher"
+      visible={false}
+      rotation={[-Math.PI / 2, 0, 0]}
+      position={[0, 0.002, 0]}
+      onPointerDown={(event) => beginDrag(event, { kind: "brush", id: groupId })}
+    >
+      <planeGeometry args={[widthM + BRUSH_CATCHER_MARGIN_M * 2, depthM + BRUSH_CATCHER_MARGIN_M * 2]} />
+      <meshBasicMaterial />
+    </mesh>
+  );
+}
+
 export function GardenWorld({
   state,
   template,
@@ -59,6 +86,7 @@ export function GardenWorld({
   onToggleSelect,
   onSelectMany,
   onMoveItems,
+  onBrushStamp,
   conflictSpecimenIds,
   dragging,
   setDragging,
@@ -90,6 +118,14 @@ export function GardenWorld({
   const singleSelection = selectionSet.length > 1 ? null : selection;
   const selectedItemsRef = useLatestRef(selectionSet);
   const planStyle = useInteraction(selectPlanStyle);
+  // 植物刷：装上时 Planting 不再接管按下（否则按在既有株上会变成拖株），BrushCatcher 接全部按下；光标十字
+  const brush = useInteraction(selectBrush);
+  const brushing = Boolean(brush) && editTarget === "plants";
+  useEffect(() => {
+    if (!brushing) return undefined;
+    setCursor("tool", BRUSH_CURSOR, BRUSH_CURSOR_OWNER);
+    return () => clearCursor("tool", BRUSH_CURSOR_OWNER);
+  }, [brushing]);
   // 「平面符号」（仅平面视角）：植株与现有乔木都只留冠幅圆 / 描边，叶片与树冠隐藏
   const foliageVisible = view !== "top" || planStyle !== "symbols";
   const build = editTarget === "build";
@@ -110,6 +146,7 @@ export function GardenWorld({
     onToggleSelect,
     getSelectedItems: () => selectedItemsRef.current,
     onMoveItems,
+    onBrushStamp,
     onDragStart,
     onDragEnd,
     setDragging
@@ -146,13 +183,15 @@ export function GardenWorld({
         state={state}
         template={template}
         plantsById={plantsById}
-        interactive={editTarget === "plants"}
+        interactive={editTarget === "plants" && !brushing}
         selectionSet={selectionSet}
         conflictSpecimenIds={conflictSpecimenIds}
         beginDrag={dragTool.beginDrag}
         foliageVisible={foliageVisible}
         plan={view === "top"} // SEAM:plant-plan —— 平面模式下造型体不投阴影
       />
+      {/* SEAM:brush —— 植物刷装上时的全园命中面（无视觉），按下即开刷子会话 */}
+      {brushing ? <BrushCatcher template={template} groupId={brush.groupId} beginDrag={dragTool.beginDrag} /> : null}
       {/* SEAM:contact-blobs —— 接触阴影贴片（一个 InstancedMesh），平面模式不挂 */}
       {view === "top" ? null : <ContactBlobs state={state} template={template} plantsById={plantsById} />}
       <TransformHandles template={template} selection={singleSelection} interactive={build} beginDrag={dragTool.beginDrag} />

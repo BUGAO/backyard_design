@@ -4,7 +4,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, test, vi } from "vite
 
 import { SNAP_STORAGE_KEY, interactionStore, resetInteraction, selectPlanStyle, selectSnapEnabled } from "../interaction/interactionStore.js";
 import { installStorage, memoryStorage } from "../interaction/storage.testkit.js";
-import { ATTACH_HINT, DRAW_HINT, SNAP_TITLE, SceneToolbar, VIEW_HINTS } from "./SceneToolbar.jsx";
+import { ATTACH_HINT, BRUSH_HINT, DRAW_HINT, SNAP_TITLE, SceneToolbar, VIEW_HINTS } from "./SceneToolbar.jsx";
 
 // 这里的 jsdom（opaque origin）没有可用的 localStorage：吸附偏好的持久化用装到窗口上的内存实现验证。
 const storage = memoryStorage();
@@ -149,5 +149,22 @@ describe("SceneToolbar", () => {
     render(<SceneToolbar view="top" onView={vi.fn()} onFit={vi.fn()} onReset={vi.fn()} />);
     expect(screen.getByRole("button", { name: "吸附" })).toHaveAttribute("aria-pressed", "false");
     expect(screen.getByLabelText("3D 视角控制").querySelectorAll("button")).toHaveLength(5);
+  });
+});
+
+describe("SceneToolbar：植物刷提示（F5）", () => {
+  test("interactionStore.brush 非空时提示行换成刷种说明并高亮；attach 提示优先；收刷后恢复", () => {
+    render(<SceneToolbar view="orbit" onView={vi.fn()} onFit={vi.fn()} onReset={vi.fn()} />);
+    const hint = () => document.querySelector(".scene-view-hint");
+    act(() => interactionStore.setState({ brush: { groupId: "rose", plantId: "rose", spacingM: 1, sticky: false } }));
+    expect(hint()).toHaveTextContent(BRUSH_HINT);
+    expect(hint()).toHaveClass("is-brushing");
+    expect(BRUSH_HINT).toBe("沿种植床拖动落株 · 松开 B / Esc 结束");
+    const drag = { target: { kind: "plant", id: "rose", index: null, scope: "cluster" }, mode: "attach", offset: { dx: 0, dz: 0 }, grabHeight: 0, last: null, pointerId: null };
+    act(() => interactionStore.setState({ drag }));
+    expect(hint()).toHaveTextContent(ATTACH_HINT);
+    act(() => interactionStore.setState({ drag: null, brush: null }));
+    expect(hint()).toHaveTextContent(VIEW_HINTS.orbit);
+    expect(hint()).not.toHaveClass("is-brushing");
   });
 });

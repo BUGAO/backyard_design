@@ -1,3 +1,4 @@
+import { Brush } from "lucide-react";
 import { useState } from "react";
 
 import { ThrottledColorInput } from "../fields.jsx";
@@ -20,8 +21,21 @@ import {
 // 同一物种可以加多组：植物库始终列出全部物种；列表按组 id 分行，首组名字不带后缀（aria-label 与以前一致），
 // 第二组起「灌木月季 #2」（选择 / 数量 / 颜色 / 移除的 aria-label 都带后缀）。
 // 「选择X」按钮把点击事件一并交给 onSelectPlant(groupId, event)：⌘ / Ctrl + 点击加选（多选，F4）。
+// 「用X刷种」按钮（植物刷，F5）：aria-pressed = 该组是否为粘性刷（brushGroupId），点击 onBrushPlant(groupId) 进入 / 退出。
 
-export function PlantEditor({ state, plants, plantsById, selection, onSelectPlant, updatePlant, removePlant, addPlant, addCustomPlant }) {
+export function PlantEditor({
+  state,
+  plants,
+  plantsById,
+  selection,
+  onSelectPlant,
+  updatePlant,
+  removePlant,
+  addPlant,
+  addCustomPlant,
+  brushGroupId = null,
+  onBrushPlant
+}) {
   const [search, setSearch] = useState("");
   const [typeFilter, setTypeFilter] = useState("");
   const [showCustomForm, setShowCustomForm] = useState(false);
@@ -43,8 +57,9 @@ export function PlantEditor({ state, plants, plantsById, selection, onSelectPlan
           const groupId = plantGroupId(plantSelection);
           const name = plantGroupName(state, plantsById, plantSelection);
           const active = selection?.kind === "plant" && selection.id === groupId;
+          const brushing = brushGroupId === groupId;
           return (
-            <div className={`plant-row${active ? " active" : ""}`} key={groupId}>
+            <div className={`plant-row${active ? " active" : ""}${brushing ? " brushing" : ""}`} key={groupId}>
               <label className="toggle-line">
                 <input
                   aria-label={`启用${name}`}
@@ -77,6 +92,16 @@ export function PlantEditor({ state, plants, plantsById, selection, onSelectPlan
                   onCommit={(color) => updatePlant(groupId, { color })}
                 />
               </label>
+              <button
+                type="button"
+                className={`icon-button plant-brush${brushing ? " active" : ""}`}
+                aria-label={`用${name}刷种`}
+                aria-pressed={brushing}
+                title={brushing ? "退出植物刷（Esc）" : `用${name}刷种：沿种植床拖动按株距落株（按住 B 也可）`}
+                onClick={() => onBrushPlant?.(groupId)}
+              >
+                <Brush size={13} /> {brushing ? "刷种中" : "刷种"}
+              </button>
               <button type="button" className="icon-button danger" aria-label={`移除${name}`} title={`移除${name}`} onClick={() => removePlant(groupId)}>
                 移除
               </button>

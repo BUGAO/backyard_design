@@ -7,7 +7,7 @@ import { CANVAS_RECT, clientOf, orbitCamera } from "./cameras.testkit.js";
 import { resetCursorLayers } from "./cursor.js";
 import { handleTopY } from "./handleMath.js";
 import { interactionStore, resetInteraction } from "./interactionStore.js";
-import { shouldIgnorePointerMissed, useDragTool } from "./useDragTool.js";
+import { BRUSH_CURSOR, shouldIgnorePointerMissed, useDragTool } from "./useDragTool.js";
 
 const template = createBuiltinTemplate();
 const state = withNormalizedState(template, createDefaultState());
@@ -50,6 +50,7 @@ function setup({ bridgeControls, snapper } = {}) {
     onSelect: vi.fn(),
     onToggleSelect: vi.fn(),
     onMoveItems: vi.fn(),
+    onBrushStamp: vi.fn(),
     getSelectedItems: () => selected.items,
     onDragStart: vi.fn(),
     onDragEnd: vi.fn(),
@@ -845,5 +846,86 @@ describe("useDragTool 多选（F4）", () => {
     expect(callbacks.onMoveItems).not.toHaveBeenCalled();
     expect(callbacks.onMovePlant).toHaveBeenCalledTimes(1);
     expect(callbacks.onDragEnd).toHaveBeenCalledWith({ kind: "plant", id: "hydrangea", index: 0, scope: "single" }, { cancelled: false, mode: "pointer" });
+  });
+});
+
+describe("useDragTool：植物刷（F5）", () => {
+  const stampsOf = (callbacks) => callbacks.onBrushStamp.mock.calls.map(([id, x, z]) => ({ id, x, z }));
+
+  test("brush 目标：不 onSelect、光标十字、按下点先落一株，沿 3m 直线（株距 1m）分段拖动共 3–4 次 stamp；松手 onDragEnd 并布防点空守卫", () => {
+    const { tool, controlsRef, tick, callbacks, at, downEvent } = setup();
+    const target = { kind: "brush", id: "rose", spacingM: 1 };
+    const event = downEvent([-1, 0, 3]);
+    let began;
+    act(() => {
+      began = tool.beginDrag(event, target);
+    });
+    expect(began).toBe(true);
+    expect(event.stopPropagation).toHaveBeenCalled();
+    expect(controlsRef.current.enabled).toBe(false);
+    expect(callbacks.onSelect).not.toHaveBeenCalled();
+    expect(callbacks.onDragStart).toHaveBeenCalledWith(target, { mode: "pointer" });
+    expect(callbacks.setDragging).toHaveBeenCalledWith(target);
+    expect(interactionStore.getState().drag).toMatchObject({ mode: "pointer", target });
+    expect(document.body.style.cursor).toBe(BRUSH_CURSOR);
+    // 按下点即第一株
+    expect(callbacks.onBrushStamp).toHaveBeenCalledTimes(1);
+    expect(stampsOf(callbacks)[0].x).toBeCloseTo(-1, 1);
+    expect(stampsOf(callbacks)[0].z).toBeCloseTo(3, 1);
+
+    for (const x of [-0.5, 0, 0.5, 1, 1.5, 2]) {
+      act(() => {
+        window.dispatchEvent(pointerEvent("pointermove", at([x, 0, 3])));
+        tick();
+      });
+    }
+    const stamps = stampsOf(callbacks);
+    expect(stamps.length).toBeGreaterThanOrEqual(3);
+    expect(stamps.length).toBeLessThanOrEqual(4);
+    expect(stamps.every((stamp) => stamp.id === "rose")).toBe(true);
+    // 落点沿弧长每 1m 一株：x ≈ -1, 0, 1, 2
+    stamps.forEach((stamp, index) => {
+      expect(stamp.x).toBeCloseTo(-1 + index, 1);
+      expect(stamp.z).toBeCloseTo(3, 1);
+    });
+    expect(callbacks.onMovePlant).not.toHaveBeenCalled();
+    expect(callbacks.onMoveItems).not.toHaveBeenCalled();
+
+    act(() => {
+      window.dispatchEvent(pointerEvent("pointerup", at([2, 0, 3])));
+    });
+    expect(callbacks.onDragEnd).toHaveBeenCalledWith(target, { cancelled: false, mode: "pointer" });
+    expect(interactionStore.getState().drag).toBeNull();
+    expect(controlsRef.current.enabled).toBe(true);
+    expect(document.body.style.cursor).toBe("");
+    expect(shouldIgnorePointerMissed()).toBe(true);
+  });
+
+  test("一帧跨过 3m 也逐段插值落 3 株；株距缺省取 interactionStore.brush.spacingM；Escape 取消 → onDragEnd(cancelled)", () => {
+    const { tool, tick, callbacks, at, downEvent } = setup();
+    interactionStore.setState({ brush: { groupId: "rose", plantId: "rose", spacingM: 1, sticky: false } });
+    const target = { kind: "brush", id: "rose" };
+    act(() => {
+      tool.beginDrag(downEvent([-1, 0, 3]), target);
+      window.dispatchEvent(pointerEvent("pointermove", at([2, 0, 3])));
+      tick();
+    });
+    const stamps = stampsOf(callbacks);
+    expect(stamps).toHaveLength(4);
+    expect(stamps.map((stamp) => Math.round(stamp.x))).toEqual([-1, 0, 1, 2]);
+
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+    });
+    expect(callbacks.onDragEnd).toHaveBeenCalledWith(target, { cancelled: true, mode: "pointer" });
+    expect(interactionStore.getState().drag).toBeNull();
+    // 原地点一下（不足 3px）也算落了一株，松手后的 click 不算点空
+    callbacks.onBrushStamp.mockClear();
+    act(() => {
+      tool.beginDrag(downEvent([0, 0, 3]), { kind: "brush", id: "rose" });
+      window.dispatchEvent(pointerEvent("pointerup", at([0, 0, 3])));
+    });
+    expect(callbacks.onBrushStamp).toHaveBeenCalledTimes(1);
+    expect(shouldIgnorePointerMissed()).toBe(true);
   });
 });

@@ -16,6 +16,7 @@ import {
   addSurfaceCommand,
   addTerraceCommand,
   alignItemsCommand,
+  appendSpecimenCommand,
   convertAreaToPolygonCommand,
   distributeItemsCommand,
   duplicateItemsCommand,
@@ -307,6 +308,13 @@ export function createEditorStore({ catalog = {}, limit = 100, now = Date.now, s
         const changed = commit(`移除${plantName(groupId)}第${index + 1}株`, (doc, ctx) => removeSpecimenCommand(doc, ctx, groupId, index));
         if (changed) set((s) => reconcileSet(s, s.doc));
         return changed;
+      },
+      // 植物刷（F5）每次落株：床外 / 过近 / 已满 48 株时命令返回原 doc → false。一笔的多次落株由拖拽批次收口成一条
+      //「刷种X（N 株）」历史（useDesignEditor 的 onDragStart / onDragEnd）；批次外单独调用则每株一条「刷种X」。
+      appendSpecimen(groupId, x, z, opts) {
+        return commit(`刷种${plantName(groupId)}`, (doc, ctx) => appendSpecimenCommand(doc, ctx, groupId, x, z, { spacingM: opts?.spacingM }), {
+          coalesceKey: coalesceKeyFor(opts, null)
+        });
       },
       // 同一物种可以反复添加：每次一个新组（id 在这里生成：首组 = plantId，之后带时间戳；redo 恢复同一 id），并选中新组。
       addPlant(profile, at) {

@@ -4,8 +4,9 @@ import { useShallow } from "zustand/react/shallow";
 
 import { createDefaultState } from "../fixtures.js";
 import { MIN_POLYGON_POINTS, defaultPolygonPoints, findTemplateItem, isPolygon, polygonProblem, withNormalizedState } from "../geometry.js";
+import { interactionStore, selectBrush, setBrush } from "../interaction/interactionStore.js";
 import { DRAW_HINT, STRUCTURE_KIND_LABELS, SURFACE_KIND_LABELS, surfaceKindLabel } from "../labels.js";
-import { plantGroupId, plantGroupNameById } from "../plantGroups.js";
+import { findPlantGroup, plantGroupId, plantGroupNameById } from "../plantGroups.js";
 import { cloneTemplate, templateItemName } from "./commands.js";
 import { createEditorStore } from "./editorStore.js";
 import {
@@ -41,6 +42,9 @@ const selectHistoryView = (s) => ({
 //   - 绘制会话只能有一个活的工具：库按钮（attach）、拖入画布、切换种植 / 建造都先 cancelDraw（经 sceneApi），
 //     否则绘制的 window 监听会继续吃画布点击。
 //   - 顶点拖拽：dragVertex 以 snap:false 调 moveVertex——吸附器已做过边优先 / 网格 / Alt 反转，命令不再吸网格。
+//   - 植物刷（F5）：armBrush（按住 B，非粘性）/ toggleStickyBrush（面板「用X刷种」）写 interactionStore.brush；
+//     GardenWorld 据此挂 BrushCatcher，每次落株经 onBrushStamp → appendSpecimen；一笔 = 一条「刷种X（N 株）」历史
+//     （onDragStart 记下笔前株数，onDragEnd 算差）。刷子跟着选中走：选中换成别的对象 / 离开种植模式 / 组消失即收刷。
 export function useDesignEditor(api) {
   const [store] = useState(() => createEditorStore());
   const sceneApiRef = useRef(null);
@@ -137,6 +141,14 @@ export function useDesignEditor(api) {
     return () => window.clearTimeout(timeout);
   }, [api, design, state]);
 
+  // 植物刷跟随选中：选中不再是刷子所在组、离开种植模式、组被删除 → 收刷（sticky 与否都一样）。
+  useEffect(() => {
+    const brush = selectBrush(interactionStore.getState());
+    if (!brush) return;
+    const alive = editTarget === "plants" && selection?.kind === "plant" && selection.id === brush.groupId && findPlantGroup(state, brush.groupId);
+    if (!alive) setBrush(null);
+  }, [selection, editTarget, state]);
+
   // 窗口失焦（pointerup 可能丢失）由拖拽工具自己收尾：它的 blur 监听会落地最后一帧并经 onDragEnd 关闭批次。
   // 这里不再另挂 blur 监听——它注册得更早、先把批次关掉，随后拖拽工具落地的那一帧就会多记一条历史。
 
@@ -144,10 +156,11 @@ export function useDesignEditor(api) {
   // target: { kind: "plant", id, index?, scope? } | { kind: "structure"|"terrace"|"area"|"exclusion"|"surface", id }
   //       | { kind: "handle", itemKind, id, handle }（缩放 / 旋转手柄：名字取 itemKind 的项）
   //       | { kind: "vertex", areaKind, id, index }（多边形顶点：名字 = 区域名 + 顶点）
+  //       | { kind: "brush", id: groupId }（植物刷的一笔：名字 = 组名）
 
   function targetName(target) {
     if (!target) return "对象";
-    if (target.kind === "plant") {
+    if (target.kind === "plant" || target.kind === "brush") {
       const s = store.getState();
       return plantGroupNameById(s.doc.state, selectPlantsById(s), target.id);
     }
@@ -159,12 +172,14 @@ export function useDesignEditor(api) {
   function dragLabel(target) {
     if (!target) return "拖动";
     const name = targetName(target);
+    if (target.kind === "brush") return `刷种${name}`;
     if (target.kind === "handle") return target.handle === "rotate" ? `旋转${name}` : `调整${name}尺寸`;
     if (target.kind === "plant" && target.scope !== "cluster" && Number.isInteger(target.index)) return `拖动${name}第${target.index + 1}株`;
     return `拖动${name}`;
   }
 
   function batchLabel(target, mode, group) {
+    if (target?.kind === "brush") return `刷种${targetName(target)}（${brushStrokeCount()} 株）`;
     if (mode !== "attach" && Array.isArray(group) && group.length > 1) return `移动 ${group.length} 个对象`;
     return mode === "attach" ? `添加并放置${targetName(target)}` : dragLabel(target);
   }
@@ -398,6 +413,64 @@ export function useDesignEditor(api) {
     return changed;
   }
 
+  // —— 植物刷（F5） ——
+  function groupCount(groupId) {
+    return findPlantGroup(store.getState().doc.state, groupId)?.count || 0;
+  }
+
+  // 一笔新增的株数：onDragStart 记下笔前株数（brushStrokeRef），结束时相减。
+  const brushStrokeRef = useRef(null);
+  function brushStrokeCount() {
+    const stroke = brushStrokeRef.current;
+    if (!stroke) return 0;
+    return Math.max(groupCount(stroke.groupId) - stroke.before, 0);
+  }
+
+  // 装上植物刷：种植模式且选中了植物组 / 单株。sticky=false（按住 B）；已是粘性刷时按 B 不降级。返回是否装上。
+  function armBrush({ sticky = false } = {}) {
+    const s = store.getState();
+    if (s.editTarget !== "plants" || s.selection?.kind !== "plant") return false;
+    const group = findPlantGroup(s.doc.state, s.selection.id);
+    if (!group) return false;
+    const current = selectBrush(interactionStore.getState());
+    if (current?.groupId === group.id && (current.sticky || !sticky)) return true;
+    const profile = selectPlantsById(s)[group.plantId];
+    const spacingM = Number.isFinite(profile?.spacingM) && profile.spacingM > 0 ? profile.spacingM : 0.5;
+    setBrush({ groupId: plantGroupId(group), plantId: group.plantId, spacingM, sticky });
+    setStatus(`植物刷：沿种植床拖动为「${targetName({ kind: "plant", id: plantGroupId(group) })}」落株（株距 ${spacingM} m）${sticky ? "，再点一次或 Esc 退出" : "，松开 B 结束"}`);
+    return true;
+  }
+
+  // 松开 B：只收非粘性刷。返回是否收了。
+  function disarmBrush() {
+    const current = selectBrush(interactionStore.getState());
+    if (!current || current.sticky) return false;
+    setBrush(null);
+    return true;
+  }
+
+  // Esc / 面板再点一次：无论粘性与否都退出。返回是否退出了。
+  function exitBrush() {
+    if (!selectBrush(interactionStore.getState())) return false;
+    setBrush(null);
+    setStatus("已退出植物刷");
+    return true;
+  }
+
+  // 面板「用X刷种」：选中该组并装上粘性刷；已是该组的粘性刷 → 退出。
+  function toggleStickyBrush(groupId) {
+    const current = selectBrush(interactionStore.getState());
+    if (current?.groupId === groupId && current.sticky) return exitBrush();
+    actions.select({ kind: "plant", id: groupId, index: null });
+    return armBrush({ sticky: true });
+  }
+
+  // 每次落株（GardenScene 的 onBrushStamp）：床外 / 过近 / 已满 48 株时命令拒绝，返回 false。
+  function brushStamp(groupId, x, z) {
+    const brush = selectBrush(interactionStore.getState());
+    return actions.appendSpecimen(groupId, x, z, { spacingM: brush?.groupId === groupId ? brush.spacingM : undefined });
+  }
+
   function undo() {
     const label = actions.undo();
     if (label) setStatus(`已撤销：${label}`);
@@ -414,7 +487,9 @@ export function useDesignEditor(api) {
   // pointer 模式：onDragStart 开批次、onDragEnd 关批次（一次拖拽一条历史）；attach 模式的批次在
   // addAndAttach 里已开启，onDragEnd 落下时以「添加并放置X」关闭，Esc 取消则回滚（刚添加的对象一并消失）。
 
-  function onDragStart() {
+  function onDragStart(target) {
+    // 刷子一笔：记下笔前株数，结束时算新增
+    brushStrokeRef.current = target?.kind === "brush" ? { groupId: target.id, before: groupCount(target.id) } : null;
     actions.beginBatch();
   }
 
@@ -423,11 +498,19 @@ export function useDesignEditor(api) {
     const name = targetName(target);
     if (cancelled) {
       actions.cancelBatch();
+      brushStrokeRef.current = null;
       if (mode === "attach") setStatus(`已取消添加${name}`);
+      else if (target?.kind === "brush") setStatus(`已取消这一笔刷种${name}`);
       return;
     }
-    actions.endBatch(batchLabel(target, mode, group));
+    const label = batchLabel(target, mode, group);
+    actions.endBatch(label);
     if (mode === "attach") setStatus(`已添加并放置${name}`);
+    if (target?.kind === "brush") {
+      const added = brushStrokeCount();
+      brushStrokeRef.current = null;
+      setStatus(added > 0 ? `已刷种${name} ${added} 株（共 ${groupCount(target.id)} 株）` : `这一笔没有落株：只在种植床内、与同组株距 ≥ 0.9 倍且不超过 48 株时落株`);
+    }
   }
 
   // —— 布局保存（服务端往返；成功后整体装载、历史清空） ——
@@ -591,6 +674,13 @@ export function useDesignEditor(api) {
     duplicateSelection,
     alignSelection,
     distributeSelection,
+    // 植物刷（F5）
+    armBrush,
+    disarmBrush,
+    exitBrush,
+    toggleStickyBrush,
+    brushStamp,
+    appendSpecimen: actions.appendSpecimen,
     setEditTarget: actions.setEditTarget,
     setSelectedVersion,
     setVersionNotes,

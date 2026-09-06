@@ -986,3 +986,41 @@ describe("多选 / 复制（阶段 2B F4）", () => {
     resetInteraction();
   });
 });
+
+describe("植物刷（阶段 2B F5）", () => {
+  test("选中植物组后按住 B 装刷（工具条换成刷种提示）、松开收刷；面板「用灌木月季刷种」为粘性刷，Esc 退出且保留选中", async () => {
+    // 按住 / 松开跨两次 keyboard 调用：用同一个 user-event 实例保持键盘状态
+    const user = userEvent.setup();
+    render(<Workbench api={createApi()} />);
+    await screen.findByLabelText("交互式 3D 花园场景");
+    const hint = () => document.querySelector(".scene-view-hint").textContent;
+    // 没选中植物时 B 不装刷
+    await user.keyboard("{b>}");
+    expect(interactionStore.getState().brush ?? null).toBeNull();
+    await user.keyboard("{/b}");
+
+    await user.click(screen.getByRole("button", { name: "选择灌木月季" }));
+    await user.keyboard("{b>}");
+    expect(interactionStore.getState().brush).toEqual({ groupId: "rose", plantId: "rose", spacingM: 1, sticky: false });
+    expect(hint()).toBe("沿种植床拖动落株 · 松开 B / Esc 结束");
+    expect(screen.getByText(/植物刷/)).toBeInTheDocument();
+    await user.keyboard("{/b}");
+    expect(interactionStore.getState().brush).toBeNull();
+    expect(hint()).not.toContain("落株");
+
+    const button = screen.getByRole("button", { name: "用灌木月季刷种" });
+    await user.click(button);
+    expect(button).toHaveAttribute("aria-pressed", "true");
+    expect(interactionStore.getState().brush).toMatchObject({ groupId: "rose", sticky: true });
+    expect(hint()).toContain("落株");
+    await user.keyboard("{Escape}");
+    expect(interactionStore.getState().brush).toBeNull();
+    expect(button).toHaveAttribute("aria-pressed", "false");
+    expect(screen.getByLabelText("已选中灌木月季")).toBeInTheDocument();
+    // 说明弹层里有 B 的一行
+    await user.keyboard("?");
+    expect(screen.getByRole("dialog", { name: "快捷键说明" })).toHaveTextContent("B（按住）");
+    await user.keyboard("{Escape}");
+    resetInteraction();
+  });
+});

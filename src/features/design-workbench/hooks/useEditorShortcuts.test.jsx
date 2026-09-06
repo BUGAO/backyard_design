@@ -1,7 +1,7 @@
 import { fireEvent, renderHook } from "@testing-library/react";
 import { describe, expect, test, vi } from "vitest";
 
-import { dispatchShortcut, isTypingTarget, useEditorShortcuts } from "./useEditorShortcuts.js";
+import { dispatchShortcut, dispatchShortcutUp, isTypingTarget, useEditorShortcuts } from "./useEditorShortcuts.js";
 
 function createHandlers(overrides = {}) {
   return {
@@ -230,5 +230,64 @@ describe("多选快捷键（F4）", () => {
     expect(handlers.duplicateSelection).toHaveBeenCalledTimes(1);
     expect(event.defaultPrevented).toBe(true);
     unmount();
+  });
+});
+
+describe("植物刷快捷键（F5）", () => {
+  test("B 按下 armBrush（按住重复 / 带修饰键 / 无处理器不拦截），keyup 松开 disarmBrush；Esc 在关说明之后、取消加选之前退出刷子", () => {
+    const handlers = createHandlers({ armBrush: vi.fn(() => true), disarmBrush: vi.fn(() => true), clearExtra: vi.fn(() => true), exitBrush: vi.fn(() => true) });
+    expect(dispatchShortcut({ key: "b" }, handlers)).toBe(true);
+    expect(dispatchShortcut({ key: "B" }, handlers)).toBe(true);
+    expect(handlers.armBrush).toHaveBeenCalledTimes(2);
+    expect(dispatchShortcut({ key: "b", repeat: true }, handlers)).toBe(false);
+    expect(dispatchShortcut({ key: "b", metaKey: true }, handlers)).toBe(false);
+    expect(dispatchShortcut({ key: "b" }, createHandlers())).toBe(false);
+    expect(dispatchShortcut({ key: "b" }, createHandlers({ armBrush: vi.fn(() => false) }))).toBe(false);
+
+    expect(dispatchShortcutUp({ key: "b" }, handlers)).toBe(true);
+    expect(dispatchShortcutUp({ key: "B", shiftKey: true }, handlers)).toBe(true);
+    expect(handlers.disarmBrush).toHaveBeenCalledTimes(2);
+    expect(dispatchShortcutUp({ key: "b", ctrlKey: true }, handlers)).toBe(false);
+    expect(dispatchShortcutUp({ key: "m" }, handlers)).toBe(false);
+    expect(dispatchShortcutUp({ key: "b" }, createHandlers())).toBe(false);
+
+    expect(dispatchShortcut({ key: "Escape" }, handlers)).toBe(true);
+    expect(handlers.exitBrush).toHaveBeenCalledTimes(1);
+    expect(handlers.clearExtra).not.toHaveBeenCalled();
+    const legendFirst = createHandlers({ closeLegend: vi.fn(() => true), exitBrush: vi.fn(() => true) });
+    dispatchShortcut({ key: "Escape" }, legendFirst);
+    expect(legendFirst.exitBrush).not.toHaveBeenCalled();
+  });
+
+  test("window 级：keydown B 装刷并 preventDefault，keyup B 收刷；焦点在输入框内两者都不处理；拖拽中 keyup 仍收刷", () => {
+    const handlers = createHandlers({ armBrush: vi.fn(() => true), disarmBrush: vi.fn(() => true) });
+    const { unmount } = renderHook(() => useEditorShortcuts(handlers));
+    const down = press("b");
+    expect(handlers.armBrush).toHaveBeenCalledTimes(1);
+    expect(down.defaultPrevented).toBe(true);
+    const up = new KeyboardEvent("keyup", { key: "b", bubbles: true, cancelable: true });
+    window.dispatchEvent(up);
+    expect(handlers.disarmBrush).toHaveBeenCalledTimes(1);
+    expect(up.defaultPrevented).toBe(true);
+
+    const input = document.createElement("input");
+    document.body.appendChild(input);
+    fireEvent.keyDown(input, { key: "b" });
+    fireEvent.keyUp(input, { key: "b" });
+    expect(handlers.armBrush).toHaveBeenCalledTimes(1);
+    expect(handlers.disarmBrush).toHaveBeenCalledTimes(1);
+    input.remove();
+    unmount();
+
+    // 一笔刷到一半松开 B：keydown 被「拖拽中」守卫放行，keyup 仍要能收刷
+    const dragging = createHandlers({ isDragging: () => true, armBrush: vi.fn(() => true), disarmBrush: vi.fn(() => true) });
+    const draggingHook = renderHook(() => useEditorShortcuts(dragging));
+    press("b");
+    expect(dragging.armBrush).not.toHaveBeenCalled();
+    window.dispatchEvent(new KeyboardEvent("keyup", { key: "b", bubbles: true, cancelable: true }));
+    expect(dragging.disarmBrush).toHaveBeenCalledTimes(1);
+    draggingHook.unmount();
+    window.dispatchEvent(new KeyboardEvent("keyup", { key: "b", bubbles: true, cancelable: true }));
+    expect(dragging.disarmBrush).toHaveBeenCalledTimes(1);
   });
 });

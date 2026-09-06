@@ -28,6 +28,7 @@ import { SceneToolbar } from "./scene/SceneToolbar.jsx";
 // SEAM:scene-api（Canvas onCreated 里暴露给外部的场景 API）。
 // 阶段 2B（多选，F4）：extra（追加选中项）与 selection 一起构成选择集；onToggleSelect(item)（⌘ / Ctrl 点击）、
 // onSelectMany(items)（框选）、onMoveItems(group, dx, dz)（群移每帧）透传给 GardenWorld；MarqueeOverlay（.marquee-rect）挂在 section 里。
+// 阶段 2B（植物刷，F5）：onBrushStamp(groupId, x, z) —— 刷子每次落株（Workbench 接 editor.brushStamp）。
 export function GardenScene({
   state,
   template,
@@ -39,6 +40,7 @@ export function GardenScene({
   onToggleSelect,
   onSelectMany,
   onMoveItems,
+  onBrushStamp,
   conflictSpecimenIds,
   onMovePlant,
   onMoveTemplateItem,
@@ -163,6 +165,7 @@ export function GardenScene({
               onToggleSelect={onToggleSelect}
               onSelectMany={onSelectMany}
               onMoveItems={onMoveItems}
+              onBrushStamp={onBrushStamp}
               conflictSpecimenIds={conflictSpecimenIds}
               dragging={dragging}
               setDragging={setDragging}

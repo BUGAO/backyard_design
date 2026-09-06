@@ -44,10 +44,18 @@ import { groundHitAlongRay } from "./pointerToGround.js";
 //     不再 onSelect（集合保持），每帧 snapper 只作用于被抓的项，其余按同一位移跟随 → opts().onMoveItems(group, dx, dz)；
 //     onDragEnd 的第二个参数多一个 group（调用方据此给批次起「移动 N 个对象」标签）。
 //
+// 植物刷（F5）：
+//   { kind: "brush", id: groupId, spacingM? } —— GardenWorld 的 BrushCatcher 平面按下：不 onSelect、光标 crosshair、地形射线求地面点
+//   （无抓取偏移），按下点先落一株，之后沿笔迹每累计 spacingM 弧长（session.brush.lastStamp 起算，一帧跨过多段时逐段插值）
+//   调 opts().onBrushStamp(groupId, x, z)；spacingM 取 target.spacingM → interactionStore.brush.spacingM → 0.5。不走 snapper。
+//   一笔的批次仍由 onDragStart / onDragEnd 收口；松手后总是布防点空守卫（原地点一下落株也不能把选中清掉）。
+//
 // 回调：onDragStart(target, { mode })（仅 pointer 模式；attach 的批次由调用方在 beginAttach 前开启）、
 //      onDragEnd(target, { cancelled, mode, group? })（两种模式都会调用）。
 
 export const DRAG_MOVE_THRESHOLD_PX = 3;
+export const BRUSH_CURSOR = "crosshair";
+export const DEFAULT_BRUSH_SPACING_M = 0.5;
 const CURSOR_OWNER = "drag-tool";
 const NO_MODIFIERS = Object.freeze({ alt: false, shift: false, meta: false });
 
@@ -135,10 +143,46 @@ export function useDragTool(options) {
       return Boolean(scene && typeof scene.contains === "function" && scene.contains(target));
     }
 
+    // 刷子：从上一落点沿本段笔迹每 spacingM 落一株（一帧跨过 3m 时也落 3 株）；不足一个株距的余量累计到下一段。
+    function brushDispatch(session, next) {
+      const brush = session.brush;
+      const { target } = session;
+      if (!brush.lastStamp) {
+        brush.lastStamp = { x: next.x, z: next.z };
+        brush.travelled = 0;
+        opts().onBrushStamp?.(target.id, next.x, next.z);
+        return;
+      }
+      const previous = brush.cursor || brush.lastStamp;
+      let fromX = previous.x;
+      let fromZ = previous.z;
+      const segment = Math.hypot(next.x - fromX, next.z - fromZ);
+      if (!(segment > 0)) return;
+      let remaining = segment;
+      const ux = (next.x - fromX) / segment;
+      const uz = (next.z - fromZ) / segment;
+      let needed = brush.spacingM - brush.travelled;
+      while (remaining >= needed - 1e-9) {
+        fromX += ux * needed;
+        fromZ += uz * needed;
+        remaining -= needed;
+        brush.lastStamp = { x: fromX, z: fromZ };
+        brush.travelled = 0;
+        needed = brush.spacingM;
+        opts().onBrushStamp?.(target.id, fromX, fromZ);
+      }
+      brush.travelled += remaining;
+      brush.cursor = { x: next.x, z: next.z };
+    }
+
     function dispatch(next) {
       const session = sessionRef.current;
       if (!session) return;
       const { target } = session;
+      if (session.brush) {
+        brushDispatch(session, next);
+        return;
+      }
       const snapper = opts().snapper;
       if (target.kind === "handle") {
         const patch = resizeFromPointer(
@@ -252,7 +296,7 @@ export function useDragTool(options) {
       opts().snapper?.end?.();
       clearCursor("drag", CURSOR_OWNER);
       opts().setDragging?.(null);
-      if (session.mode === "attach" || session.movedPx > DRAG_MOVE_THRESHOLD_PX) armPointerMissedGuard();
+      if (session.mode === "attach" || session.brush || session.movedPx > DRAG_MOVE_THRESHOLD_PX) armPointerMissedGuard();
       if (cancelled && session.mode === "pointer" && typeof window !== "undefined") {
         // Esc 时指针通常还按着：同一指针随后的 pointerup + click 也不算点空。
         const { pointerId } = session;
@@ -453,6 +497,40 @@ export function useDragTool(options) {
       return true;
     }
 
+    // 刷子按下（BrushCatcher）：不选中（组已选中），地形射线求地面点，按下点先落一株；每帧 brushDispatch。
+    function beginBrush(event, target) {
+      const template = opts().templateRef?.current;
+      const ray = pressRay(event);
+      let hit0 = ray ? groundHitAlongRay(template, ray.origin, ray.direction, { grabHeight: 0 }) : null;
+      if (!hit0 && event?.point) hit0 = { x: event.point.x, z: event.point.z, y: event.point.y };
+      const storeSpacing = interactionStore.getState().brush?.spacingM;
+      const spacingM =
+        Number.isFinite(target.spacingM) && target.spacingM > 0
+          ? target.spacingM
+          : Number.isFinite(storeSpacing) && storeSpacing > 0
+            ? storeSpacing
+            : DEFAULT_BRUSH_SPACING_M;
+      setControlsEnabled(false);
+      start({
+        target,
+        mode: "pointer",
+        pointerId: Number.isFinite(event?.pointerId) ? event.pointerId : null,
+        offset: { dx: 0, dz: 0 },
+        grabHeight: 0,
+        excludeTerraceId: undefined,
+        last: hit0 ? { x: hit0.x, z: hit0.z, y: hit0.y } : null,
+        startX: event?.clientX ?? 0,
+        startY: event?.clientY ?? 0,
+        modifiers: modifiersOf(event),
+        lastClient: clientPointOf(event),
+        brush: { spacingM, lastStamp: null, cursor: null, travelled: 0 },
+        cursor: BRUSH_CURSOR
+      });
+      // start() 已经过 onDragStart 开了批次：按下点的第一株也在这一笔里
+      if (hit0) dispatch({ x: hit0.x, z: hit0.z, y: hit0.y });
+      return true;
+    }
+
     // r3f onPointerDown → 选中并开始拖拽。返回是否真的开始了。
     function beginDrag(event, target) {
       if (!target) return false;
@@ -467,6 +545,7 @@ export function useDragTool(options) {
       event?.stopPropagation?.();
       if (target.kind === "handle") return beginHandle(event, target);
       if (target.kind === "vertex") return beginVertex(event, target);
+      if (target.kind === "brush") return beginBrush(event, target);
       // ⌘ / Ctrl + 按下：加选 / 取消加选，不开拖拽
       if (modifiersOf(event).meta) {
         opts().onToggleSelect?.(selectionItemOfTarget(target));

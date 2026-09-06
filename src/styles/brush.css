@@ -1,0 +1,25 @@
+/* 植物刷（阶段 2B F5）样式：植物列表行的「刷种」按钮与工具条提示高亮。
+   十字光标由 cursor.js 的 "tool" 层内联写入；命中面在 Canvas 里且不可见。
+   由 src/styles.css 顶部 @import。 */
+
+.plant-row .plant-brush {
+  align-items: center;
+  display: inline-flex;
+  gap: 4px;
+}
+
+.plant-row .plant-brush.active,
+.plant-row .plant-brush[aria-pressed="true"] {
+  background: var(--primary-soft);
+  border-color: var(--primary);
+  color: var(--primary);
+}
+
+.plant-row.brushing {
+  border-color: var(--primary);
+}
+
+.scene-view-hint.is-brushing {
+  color: var(--primary);
+  font-weight: 600;
+}

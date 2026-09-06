@@ -1,6 +1,7 @@
 import { BoxSelect, LayoutGrid, Magnet, Maximize2, RotateCcw, ScanEye, Shapes, ZoomIn } from "lucide-react";
 
 import {
+  selectBrush,
   selectMarqueeMode,
   selectPlanStyle,
   selectSnapEnabled,
@@ -28,6 +29,8 @@ export const PLAN_STYLE_TITLE = "平面符号：隐藏叶片，只留冠幅圆�
 // 「框选模式」开关（M）：开启后左键拖空白框选（任何视角）；平面视角按住 Shift 拖动不用开启也能框选。
 export const MARQUEE_TITLE = "框选模式（M）：左键拖空白框选对象；平面视角按住 Shift 拖动也可框选";
 export const MARQUEE_HINT = "拖动框选对象 · ⌘ / Ctrl 点击加选 · M 退出框选模式";
+// 植物刷装上（interactionStore.brush 非空）时替换视角提示（F5）。
+export const BRUSH_HINT = "沿种植床拖动落株 · 松开 B / Esc 结束";
 
 // 视角工具条：aria-label（3D 视角控制 / 环绕视角 / 正面视角 / 俯视视角 / 重置视角）被测试与脚本使用，必须保留。
 //   - 俯视视角 = 正交平面模式，显示文案改为「平面」，aria-label 不变；
@@ -39,7 +42,8 @@ export const MARQUEE_HINT = "拖动框选对象 · ⌘ / Ctrl 点击加选 · M 
 //     （symbols = 隐藏叶片只留冠幅圆）；同样是视角组之外的胶囊，与「吸附」并排。
 //   - 「框选模式」开关（aria-label 框选模式，aria-pressed，M 键）：切换 interactionStore.marqueeMode；任何视角都显示，
 //     同样是视角组之外的胶囊。
-//   - 提示行：attach 模式 → ATTACH_HINT；多边形绘制中 → DRAW_HINT（加 is-drawing 高亮）；框选模式 → MARQUEE_HINT；否则按视角。
+//   - 提示行：attach 模式 → ATTACH_HINT；多边形绘制中 → DRAW_HINT（加 is-drawing 高亮）；植物刷 → BRUSH_HINT（is-brushing）；
+//     框选模式 → MARQUEE_HINT；否则按视角。
 export function SceneToolbar({ view, onView, onFit, onReset }) {
   const plan = view === "top";
   const attaching = useInteraction((state) => state.drag?.mode === "attach");
@@ -47,11 +51,13 @@ export function SceneToolbar({ view, onView, onFit, onReset }) {
   const snapEnabled = useInteraction(selectSnapEnabled);
   const planStyle = useInteraction(selectPlanStyle);
   const marqueeMode = useInteraction(selectMarqueeMode);
+  const brushing = useInteraction((state) => Boolean(selectBrush(state)));
   const symbols = planStyle === "symbols";
-  const hint = attaching ? ATTACH_HINT : drawing ? DRAW_HINT : marqueeMode ? MARQUEE_HINT : VIEW_HINTS[view] || VIEW_HINTS.orbit;
+  const hint = attaching ? ATTACH_HINT : drawing ? DRAW_HINT : brushing ? BRUSH_HINT : marqueeMode ? MARQUEE_HINT : VIEW_HINTS[view] || VIEW_HINTS.orbit;
+  const hintClass = drawing && !attaching ? " is-drawing" : brushing && !attaching ? " is-brushing" : "";
   return (
     <div className="scene-view-dock">
-      <p className={`scene-view-hint${drawing && !attaching ? " is-drawing" : ""}`}>{hint}</p>
+      <p className={`scene-view-hint${hintClass}`}>{hint}</p>
       <div className="scene-view-toolbar" aria-label="3D 视角控制">
         <button type="button" className={view === "orbit" ? "active" : ""} onClick={() => onView("orbit")} aria-label="环绕视角">
           <ScanEye size={15} /> 环绕

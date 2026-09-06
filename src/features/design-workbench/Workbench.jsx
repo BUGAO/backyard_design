@@ -4,7 +4,7 @@ import { useRef, useState } from "react";
 import { SelectionCard } from "./cards/SelectionCard.jsx";
 import { GardenScene } from "./GardenScene.jsx";
 import { useEditorShortcuts } from "./hooks/useEditorShortcuts.js";
-import { isDragging, isDrawing, toggleMarqueeMode } from "./interaction/interactionStore.js";
+import { isDragging, isDrawing, selectBrush, toggleMarqueeMode, useInteraction } from "./interaction/interactionStore.js";
 import { useOverlayInsets } from "./layout/useOverlayInsets.js";
 import { BuildPanel } from "./panels/BuildPanel.jsx";
 import { DesignBar } from "./panels/DesignBar.jsx";
@@ -40,8 +40,12 @@ import { VersionReview } from "./VersionReview.jsx";
 //   SEAM:multi-select         GardenScene 的 extra / onToggleSelect / onSelectMany / onMoveItems ↔ editor 的 extra / toggleSelect /
 //                             selectMany / moveItems；植物列表行 ⌘ / Ctrl + 点击加选；快捷键 ⌘D 复制、⌘A 全选、M 框选模式、
 //                             Esc 先取消加选（clearExtra）；SelectionCard 在 extra 非空时显示多选卡
+// 阶段 2B 接线（植物刷，F5）：
+//   SEAM:brush                快捷键 B 按住 / 松开 ↔ editor.armBrush / disarmBrush，Esc 退出（exitBrush，在取消加选之前）；
+//                             植物列表行「用X刷种」↔ editor.toggleStickyBrush；GardenScene 的 onBrushStamp ↔ editor.brushStamp
 export function Workbench({ api }) {
   const editor = useDesignEditor(api);
+  const brush = useInteraction(selectBrush); // SEAM:brush
   // SEAM:shortcuts
   const [legendOpen, setLegendOpen] = useState(false);
   useEditorShortcuts({
@@ -64,6 +68,10 @@ export function Workbench({ api }) {
       toggleMarqueeMode();
       return true;
     },
+    // SEAM:brush
+    armBrush: () => editor.armBrush(),
+    disarmBrush: editor.disarmBrush,
+    exitBrush: editor.exitBrush,
     toggleLegend: () => setLegendOpen((current) => !current),
     closeLegend: () => {
       if (!legendOpen) return false;
@@ -204,6 +212,7 @@ export function Workbench({ api }) {
             onToggleSelect={toggleSelect}
             onSelectMany={selectMany}
             onMoveItems={moveItems}
+            onBrushStamp={editor.brushStamp} // SEAM:brush
             conflictSpecimenIds={conflictSpecimenIds}
             onMovePlant={movePlant}
             onMoveTemplateItem={moveTemplateItem}
@@ -315,6 +324,8 @@ export function Workbench({ api }) {
               removePlant={removePlant}
               addPlant={addPlant}
               addCustomPlant={addCustomPlant}
+              brushGroupId={brush?.sticky ? brush.groupId : null} // SEAM:brush
+              onBrushPlant={editor.toggleStickyBrush}
             />
           ) : null}
           {leftOpen && editTarget === "build" ? (

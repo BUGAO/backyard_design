@@ -6,10 +6,11 @@ import { isTypingTarget } from "../interaction/dom.js";
 // 时也应生效，而且 <canvas> 不获焦点。
 //
 // 键位：⌘Z/⌃Z 撤销；⇧⌘Z/⌃Y/⌃⇧Z 重做；⌘D/⌃D 复制所选；⌘A/⌃A 全选；M 切换框选模式；
-// Delete/Backspace 删除选中；Esc 取消放置 → 关说明 → 取消加选（extra）→ 取消选中；
+// B（按住，无修饰键、不重复）armBrush 装上植物刷、松开 keyup disarmBrush（F5）；
+// Delete/Backspace 删除选中；Esc 取消放置 → 关说明 → 退出植物刷（exitBrush）→ 取消加选（extra）→ 取消选中；
 // 方向键微调 0.1m（Shift 0.5m，↑=北=z−，→=东=x+）；R/⇧R 结构 ±15°；? 切换快捷键说明。
 // 守卫：enabled=false、输入法合成中、拖拽进行中（Esc 交给拖拽工具）、多边形绘制中（Enter / Esc / ⌫ 交给绘制工具）、
-// 焦点在输入控件时全部放行。
+// 焦点在输入控件时全部放行。B 的 keyup 不受「拖拽进行中」守卫：一笔刷到一半松开 B 也要能收刷（非粘性）。
 
 // isTypingTarget 住在 interaction/dom.js（绘制工具也用，且不依赖本模块）；这里保留导出给测试与调用方。
 export { isTypingTarget };
@@ -20,6 +21,14 @@ const NUDGE_DIRECTIONS = {
   ArrowLeft: [-1, 0],
   ArrowRight: [1, 0]
 };
+
+// keyup：松开 B → disarmBrush（只在没有修饰键时；返回是否处理）。
+export function dispatchShortcutUp(event, handlers) {
+  const key = event.key;
+  const lower = typeof key === "string" && key.length === 1 ? key.toLowerCase() : key;
+  if (lower !== "b" || event.metaKey || event.ctrlKey || event.altKey) return false;
+  return !!handlers.disarmBrush?.();
+}
 
 // 返回 true 表示已处理（调用方 preventDefault）。各动作回调返回 boolean 表示是否真的作用于某个对象，
 // 没有选中时方向键/Delete 不拦截，页面保持原生行为。
@@ -52,6 +61,7 @@ export function dispatchShortcut(event, handlers) {
   if (key === "Escape") {
     if (handlers.cancelPlacement?.()) return true;
     if (handlers.closeLegend?.()) return true;
+    if (handlers.exitBrush?.()) return true;
     if (handlers.clearExtra?.()) return true;
     handlers.clearSelection?.();
     return true;
@@ -68,6 +78,10 @@ export function dispatchShortcut(event, handlers) {
   if (lower === "m") {
     if (event.repeat) return false;
     return !!handlers.toggleMarquee?.();
+  }
+  if (lower === "b") {
+    if (event.repeat) return false;
+    return !!handlers.armBrush?.();
   }
   if (key === "?") {
     handlers.toggleLegend?.();
@@ -88,7 +102,17 @@ export function useEditorShortcuts(handlers) {
       if (isTypingTarget(event.target)) return;
       if (dispatchShortcut(event, current)) event.preventDefault();
     }
+    function onKeyUp(event) {
+      const current = handlersRef.current;
+      if (current.enabled === false || event.isComposing) return;
+      if (isTypingTarget(event.target)) return;
+      if (dispatchShortcutUp(event, current)) event.preventDefault();
+    }
     window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
+    window.addEventListener("keyup", onKeyUp);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("keyup", onKeyUp);
+    };
   }, []);
 }

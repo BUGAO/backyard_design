@@ -2,7 +2,7 @@ import { afterEach, describe, expect, test, vi } from "vitest";
 
 import { createBuiltinTemplate, createDefaultState } from "../fixtures.js";
 import { resolveSpecimenPositions, templateBounds, withNormalizedState } from "../geometry.js";
-import { selectionItemBounds } from "./commands.js";
+import { MAX_SPECIMENS_PER_GROUP, appendSpecimenCommand, selectionItemBounds } from "./commands.js";
 import { createEditorStore } from "./editorStore.js";
 import { selectCanRedo, selectCanUndo, selectPlantsById, selectSelectedItems, selectTemplate, selectUndoLabel } from "./selectors.js";
 
@@ -731,5 +731,91 @@ describe("多选（F4）", () => {
     undo();
     redo();
     expect(store.getState().extra).toEqual([item("plant", "hydrangea")]);
+  });
+});
+
+describe("植物刷（F5）：appendSpecimen", () => {
+  const ids = (store) => rose(store).specimens.map((specimen) => specimen.id);
+  const ctxOf = (store) => ({ template: selectTemplate(store.getState()), plantsById: selectPlantsById(store.getState()) });
+
+  test("床内、与同组株距 ≥ 0.9 倍 → 追加一株：count+1、id = 最大序号 + 1、组中心不动；床外 / 过近 → 原 doc 不入历史", () => {
+    const { store } = setup();
+    const { appendSpecimen } = store.getState();
+    const before = rose(store);
+    expect(appendSpecimen("rose", -4.3, -0.7)).toBe(true);
+    expect(rose(store).count).toBe(5);
+    expect(ids(store)).toEqual(["rose-1", "rose-2", "rose-3", "rose-4", "rose-5"]);
+    expect(rose(store).specimens[4]).toEqual({ id: "rose-5", x: -4.3, z: -0.7 });
+    expect(rose(store).x).toBe(before.x);
+    expect(rose(store).z).toBe(before.z);
+    expect(selectUndoLabel(store.getState())).toBe("刷种灌木月季");
+    expect(past(store)).toHaveLength(1);
+
+    // 草坪（不在任何种植床内）
+    expect(appendSpecimen("rose", 0, 3.2)).toBe(false);
+    // 离 rose-1 (-5, -1.3) 只有 0.14m（株距 1m × 0.9 = 0.9m）
+    expect(appendSpecimen("rose", -4.9, -1.2)).toBe(false);
+    // 不存在的组 / 非法坐标
+    expect(appendSpecimen("nope", -4.3, -0.7)).toBe(false);
+    expect(appendSpecimen("rose", Number.NaN, -0.7)).toBe(false);
+    expect(rose(store).count).toBe(5);
+    expect(past(store)).toHaveLength(1);
+  });
+
+  test("组满 48 株后不再追加；删掉中间一株后新 id 仍取最大序号 + 1，不与既有 id 撞", () => {
+    const { store } = setup();
+    const { appendSpecimen, updatePlant, removeSpecimen } = store.getState();
+    updatePlant("rose", { count: MAX_SPECIMENS_PER_GROUP });
+    expect(rose(store).specimens).toHaveLength(48);
+    expect(appendSpecimen("rose", -4.3, -0.7)).toBe(false);
+    expect(rose(store).count).toBe(48);
+
+    updatePlant("rose", { count: 4 });
+    removeSpecimen("rose", 1); // 去掉 rose-2
+    expect(ids(store)).toEqual(["rose-1", "rose-3", "rose-4"]);
+    expect(appendSpecimen("rose", -4.3, -0.7)).toBe(true);
+    expect(appendSpecimen("rose", -2.8, -0.7)).toBe(true);
+    expect(ids(store)).toEqual(["rose-1", "rose-3", "rose-4", "rose-5", "rose-6"]);
+    expect(new Set(ids(store)).size).toBe(5);
+  });
+
+  test("一笔多株经批次合成一条「刷种X（N 株）」历史，undo 一次全部消失；被拒绝的落株不算", () => {
+    const { store } = setup();
+    const { beginBatch, appendSpecimen, endBatch, undo, redo } = store.getState();
+    beginBatch();
+    expect(appendSpecimen("rose", -4.3, -0.7)).toBe(true);
+    expect(appendSpecimen("rose", -4.32, -0.72)).toBe(false); // 过近
+    expect(appendSpecimen("rose", -3.0, -0.7)).toBe(false); // 离 rose-2 (-3.55, -1.3) 0.81m，仍 < 0.9m
+    expect(appendSpecimen("rose", -2.8, -0.7)).toBe(true);
+    expect(appendSpecimen("rose", 0, 3.2)).toBe(false); // 床外
+    expect(past(store)).toHaveLength(0);
+    endBatch("刷种灌木月季（2 株）");
+    expect(past(store)).toHaveLength(1);
+    expect(selectUndoLabel(store.getState())).toBe("刷种灌木月季（2 株）");
+    expect(rose(store).count).toBe(6);
+
+    expect(undo()).toBe("刷种灌木月季（2 株）");
+    expect(rose(store).count).toBe(4);
+    expect(ids(store)).toEqual(["rose-1", "rose-2", "rose-3", "rose-4"]);
+    redo();
+    expect(ids(store)).toEqual(["rose-1", "rose-2", "rose-3", "rose-4", "rose-5", "rose-6"]);
+  });
+
+  test("appendSpecimenCommand：spacingM 选项覆盖档案株距；缺档案退回 0.5m；多边形床 / 圆形禁植区不算床", () => {
+    const { store } = setup();
+    const doc = store.getState().doc;
+    const ctx = ctxOf(store);
+    // 档案株距 1m：离 rose-1 0.7m 被拒；显式 spacingM 0.5 → 0.45m 门槛，放行
+    expect(appendSpecimenCommand(doc, ctx, "rose", -5, -0.6, {})).toBe(doc);
+    const next = appendSpecimenCommand(doc, ctx, "rose", -5, -0.6, { spacingM: 0.5 });
+    expect(next).not.toBe(doc);
+    expect(next.state.plants.find((plant) => plant.id === "rose").specimens.at(-1)).toEqual({ id: "rose-5", x: -5, z: -0.6 });
+    // peony 无档案（PLANTS 里没有）：株距退回 0.5m；挡土墙沿种植带里的 (3.2, 0.65) 离 peony-5 (3.2, -0.05) 0.7m ≥ 0.45m → 放行
+    //（显式 spacingM 1 → 门槛 0.9m → 拒绝）
+    const peony = appendSpecimenCommand(doc, ctx, "peony", 3.2, 0.65);
+    expect(peony.state.plants.find((plant) => plant.id === "peony").count).toBe(7);
+    expect(appendSpecimenCommand(doc, ctx, "peony", 3.2, 0.65, { spacingM: 1 })).toBe(doc);
+    // 李子树根系保护区（圆形禁植区）中心不在任何床里
+    expect(appendSpecimenCommand(doc, ctx, "hydrangea", 0, -2)).toBe(doc);
   });
 });

@@ -3,6 +3,7 @@ import {
   POLYGON_DEFAULT_SIZES,
   SURFACE_DEFAULT_SIZES,
   SURFACE_KINDS,
+  areaContains,
   areaFootprint,
   areaPoints,
   circlePolygonPoints,
@@ -571,6 +572,34 @@ export function nextSpecimenId(groupId, specimens) {
     if (Number.isInteger(ordinal) && ordinal > max) max = ordinal;
   }
   return `${groupId}-${Math.max(max, (specimens || []).length) + 1}`;
+}
+
+// 一组最多 48 株（与数量输入 / normalizePlantSpecimens 的封顶一致）。
+export const MAX_SPECIMENS_PER_GROUP = 48;
+// 刷子落株的最小间距系数：与本组既有单株的距离 < spacingM × 0.9 不落。
+export const BRUSH_MIN_GAP_RATIO = 0.9;
+
+// 植物刷（F5）：在 (x, z) 给组追加一株。以下情形返回原 doc（不入历史）：找不到组；点不在任何种植床内（areaContains）；
+// 与本组既有单株的距离 < spacingM × 0.9（spacingM 缺省取物种档案，再缺省 0.5）；组已满 48 株。
+// 新株 id = nextSpecimenId（`${groupId}-${max 序号 + 1}`），count = 株数 + 1，组中心不动（组中心只影响整组拖动的位移基准）。
+export function appendSpecimenCommand(doc, ctx, groupId, x, z, options = {}) {
+  const current = doc.state;
+  const plant = findPlantGroup(current, groupId);
+  if (!plant || !Number.isFinite(x) || !Number.isFinite(z)) return doc;
+  const template = ctx?.template;
+  if (!(template?.plantableAreas || []).some((area) => areaContains(area, x, z))) return doc;
+  const profile = ctx?.plantsById?.[plant.plantId];
+  const spacingM = Number.isFinite(options.spacingM) && options.spacingM > 0 ? options.spacingM : profile?.spacingM || 0.5;
+  const specimens = resolveSpecimenPositions(template, plant, profile?.spacingM);
+  if (specimens.length >= MAX_SPECIMENS_PER_GROUP) return doc;
+  const point = clampPlantPosition(template, x, z);
+  const minGap = spacingM * BRUSH_MIN_GAP_RATIO;
+  if (specimens.some((specimen) => Math.hypot(specimen.x - point.x, specimen.z - point.z) < minGap)) return doc;
+  const appended = [...specimens, { id: nextSpecimenId(groupId, specimens), x: point.x, z: point.z }];
+  return withState(doc, {
+    ...current,
+    plants: current.plants.map((candidate) => (candidate === plant ? { ...plant, count: appended.length, specimens: appended } : candidate))
+  });
 }
 
 function boundsOfPoints(points) {

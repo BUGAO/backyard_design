@@ -5,7 +5,7 @@ import { createBuiltinTemplate, createDefaultState } from "../fixtures.js";
 import { areaPoints } from "../geometry.js";
 import { CANVAS_RECT, clientOf, orbitCamera } from "../interaction/cameras.testkit.js";
 import { resetCursorLayers } from "../interaction/cursor.js";
-import { resetInteraction } from "../interaction/interactionStore.js";
+import { interactionStore, resetInteraction } from "../interaction/interactionStore.js";
 import { useDragTool } from "../interaction/useDragTool.js";
 import { selectTemplate } from "./selectors.js";
 import { useDesignEditor } from "./useDesignEditor.js";
@@ -562,5 +562,108 @@ describe("useDesignEditor：多边形绘制门面", () => {
     expect(bed().points).toHaveLength(3);
     expect(result.current.status).toMatch(/至少保留 3 个顶点/);
     expect(result.current.selection).toEqual({ kind: "area", id: "sunny-west-bed", vertexIndex: 1 });
+  });
+});
+
+describe("useDesignEditor：植物刷（F5）", () => {
+  const roseCount = (result) => result.current.state.plants.find((plant) => plant.plantId === "rose").count;
+
+  test("armBrush 只在种植模式选中植物组时装刷（株距取档案）；一笔经 onDragStart / brushStamp / onDragEnd 合成「刷种X（N 株）」；松开 B 收刷", async () => {
+    const { result } = await setup({ scene: false });
+    expect(result.current.armBrush()).toBe(false);
+    expect(interactionStore.getState().brush ?? null).toBeNull();
+
+    act(() => result.current.setSelection({ kind: "plant", id: "rose", index: null }));
+    let armed;
+    act(() => {
+      armed = result.current.armBrush();
+    });
+    expect(armed).toBe(true);
+    expect(interactionStore.getState().brush).toEqual({ groupId: "rose", plantId: "rose", spacingM: 1, sticky: false });
+    expect(result.current.status).toContain("植物刷");
+
+    const target = { kind: "brush", id: "rose" };
+    act(() => result.current.onDragStart(target, { mode: "pointer" }));
+    expect(result.current.store.getState().history.batchDepth).toBe(1);
+    let first;
+    let outside;
+    let second;
+    act(() => {
+      first = result.current.brushStamp("rose", -4.3, -0.7);
+      outside = result.current.brushStamp("rose", 0, 3.2);
+      second = result.current.brushStamp("rose", -2.8, -0.7);
+    });
+    expect([first, outside, second]).toEqual([true, false, true]);
+    act(() => result.current.onDragEnd(target, { cancelled: false, mode: "pointer" }));
+    const { history } = result.current.store.getState();
+    expect(history.batchDepth).toBe(0);
+    expect(history.past.map((entry) => entry.label)).toEqual(["刷种灌木月季（2 株）"]);
+    expect(roseCount(result)).toBe(6);
+    expect(result.current.status).toBe("已刷种灌木月季 2 株（共 6 株）");
+
+    // 空笔（全部被拒）：不入历史、状态栏说明原因
+    act(() => result.current.onDragStart(target, { mode: "pointer" }));
+    act(() => {
+      result.current.brushStamp("rose", 0, 3.2);
+    });
+    act(() => result.current.onDragEnd(target, { cancelled: false, mode: "pointer" }));
+    expect(result.current.store.getState().history.past).toHaveLength(1);
+    expect(result.current.status).toContain("没有落株");
+
+    // Esc 取消一笔：回滚
+    act(() => result.current.onDragStart(target, { mode: "pointer" }));
+    act(() => {
+      result.current.brushStamp("rose", -2.6, 0.2);
+    });
+    expect(roseCount(result)).toBe(7);
+    act(() => result.current.onDragEnd(target, { cancelled: true, mode: "pointer" }));
+    expect(roseCount(result)).toBe(6);
+    expect(result.current.store.getState().history.past).toHaveLength(1);
+
+    expect(result.current.disarmBrush()).toBe(true);
+    expect(interactionStore.getState().brush).toBeNull();
+    expect(result.current.disarmBrush()).toBe(false);
+    act(() => {
+      result.current.undo();
+    });
+    expect(roseCount(result)).toBe(4);
+  });
+
+  test("toggleStickyBrush：选中该组并装粘性刷（松开 B 不收、再点 / exitBrush 退出）；选中换成别的对象 / 切到建造模式自动收刷", async () => {
+    const { result } = await setup({ scene: false });
+    let toggled;
+    act(() => {
+      toggled = result.current.toggleStickyBrush("rose");
+    });
+    expect(toggled).toBe(true);
+    expect(result.current.selection).toEqual({ kind: "plant", id: "rose", index: null });
+    expect(interactionStore.getState().brush).toMatchObject({ groupId: "rose", sticky: true });
+    expect(result.current.disarmBrush()).toBe(false);
+    expect(interactionStore.getState().brush).toMatchObject({ groupId: "rose", sticky: true });
+    // 按住 B 不会把粘性刷降级
+    expect(result.current.armBrush()).toBe(true);
+    expect(interactionStore.getState().brush.sticky).toBe(true);
+    // 再点一次 → 退出
+    act(() => {
+      toggled = result.current.toggleStickyBrush("rose");
+    });
+    expect(toggled).toBe(true);
+    expect(interactionStore.getState().brush).toBeNull();
+    expect(result.current.exitBrush()).toBe(false);
+
+    act(() => {
+      result.current.toggleStickyBrush("rose");
+    });
+    act(() => result.current.setSelection({ kind: "plant", id: "hydrangea", index: null }));
+    expect(interactionStore.getState().brush).toBeNull();
+
+    act(() => {
+      result.current.toggleStickyBrush("hydrangea");
+    });
+    expect(interactionStore.getState().brush).toMatchObject({ groupId: "hydrangea", plantId: "hydrangea", sticky: true });
+    act(() => result.current.switchEditTarget("build"));
+    expect(interactionStore.getState().brush).toBeNull();
+    // 建造模式装不上
+    expect(result.current.armBrush()).toBe(false);
   });
 });

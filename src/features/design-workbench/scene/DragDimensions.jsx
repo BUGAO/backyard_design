@@ -70,6 +70,8 @@ export function DragDimensions({ template, state, plantsById }) {
   const drag = useInteraction(selectDrag);
   const target = drag?.target;
   if (!target) return null;
+  // 植物刷的一笔没有尺寸可标
+  if (target.kind === "brush") return null;
   const handle = target.kind === "handle" ? target.handle ?? drag.handle ?? null : null;
   const kind = target.kind === "handle" ? target.itemKind : target.kind;
   let item;

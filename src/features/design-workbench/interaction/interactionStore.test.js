@@ -11,6 +11,8 @@ import {
   isSnapEnabled,
   readSnapPrefs,
   resetInteraction,
+  selectBrush,
+  setBrush,
   selectDrag,
   selectDraw,
   selectGuides,
@@ -181,5 +183,27 @@ describe("interactionStore：吸附偏好（snap）与引导线（guides）", ()
     expect(guidesEqual([guide], [guide])).toBe(true);
     expect(guidesEqual([guide], [{ ...guide, id: "other" }])).toBe(false);
     expect(guidesEqual([guide], [])).toBe(false);
+  });
+});
+
+describe("植物刷键（F5）", () => {
+  test("setBrush 归一化写入、同值不通知、null 结束；selectBrush 缺省 null；resetInteraction 清空", () => {
+    expect(selectBrush(interactionStore.getState())).toBeNull();
+    const listener = vi.fn();
+    const unsubscribe = interactionStore.subscribe(listener);
+    setBrush({ groupId: "rose", plantId: "rose", spacingM: 1, sticky: undefined, extra: "ignored" });
+    expect(selectBrush(interactionStore.getState())).toEqual({ groupId: "rose", plantId: "rose", spacingM: 1, sticky: false });
+    setBrush({ groupId: "rose", plantId: "rose", spacingM: 1, sticky: false });
+    expect(listener).toHaveBeenCalledTimes(1);
+    setBrush({ groupId: "rose", plantId: "rose", spacingM: 1, sticky: true });
+    expect(listener).toHaveBeenCalledTimes(2);
+    setBrush(null);
+    expect(selectBrush(interactionStore.getState())).toBeNull();
+    setBrush(null);
+    expect(listener).toHaveBeenCalledTimes(3);
+    unsubscribe();
+    setBrush({ groupId: "rose", plantId: "rose", spacingM: 1 });
+    resetInteraction();
+    expect(selectBrush(interactionStore.getState())).toBeNull();
   });
 });

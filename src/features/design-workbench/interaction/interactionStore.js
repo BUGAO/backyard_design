@@ -34,6 +34,9 @@ import { createStore } from "zustand/vanilla";
 //   }
 //   marquee: null | undefined | { left, top, width, height }   // 框选矩形（F4，useMarqueeTool 写入；画布像素，相对画布左上角；MarqueeOverlay 订阅）
 //   marqueeMode: boolean | undefined                          // 工具条「框选模式」（M）：开启后任何视角左键拖空白都是框选（OrbitControls 期间禁用）
+//   brush: null | undefined | { groupId, plantId, spacingM, sticky }   // 植物刷（F5）：按住 B（sticky=false，松开即停）或面板「用X刷种」
+//                                                                     //（sticky=true，再点 / Esc 退出）；GardenWorld 据此挂 BrushCatcher，
+//                                                                     // SceneToolbar 换提示；写入走 setBrush，读取走 selectBrush / isBrushArmed
 //
 // snap / guides / draw 初始为 undefined 而不是默认值：初始形状测试断言 toEqual({ drag, hover, ghost, planStyle })（toEqual 忽略
 // 值为 undefined 的键）。所有读取都经 selectSnap / selectGuides / selectDraw 拿到默认值，写入走 setSnapEnabled / setGuides / setDraw；
@@ -53,7 +56,8 @@ const initialState = {
   guides: undefined,
   draw: undefined,
   marquee: undefined,
-  marqueeMode: undefined
+  marqueeMode: undefined,
+  brush: undefined
 };
 
 export const interactionStore = createStore(() => ({ ...initialState }));
@@ -133,6 +137,28 @@ export function isMarqueeMode() {
   return Boolean(interactionStore.getState().marqueeMode);
 }
 
+// 植物刷（F5）写入口：null 结束；形状 { groupId, plantId, spacingM, sticky }。同值（同组同粘性）不通知订阅者。
+export function setBrush(brush) {
+  const next = brush ? { groupId: brush.groupId, plantId: brush.plantId, spacingM: brush.spacingM, sticky: Boolean(brush.sticky) } : null;
+  const current = interactionStore.getState().brush ?? null;
+  if (current === next) return;
+  if (
+    current &&
+    next &&
+    current.groupId === next.groupId &&
+    current.plantId === next.plantId &&
+    current.spacingM === next.spacingM &&
+    current.sticky === next.sticky
+  ) {
+    return;
+  }
+  interactionStore.setState({ brush: next });
+}
+
+export function isBrushArmed() {
+  return Boolean(interactionStore.getState().brush);
+}
+
 // 平面画法开关：非法值忽略，同值不通知订阅者。
 export function setPlanStyle(style) {
   if (!PLAN_STYLES.includes(style)) return;
@@ -151,6 +177,7 @@ export const selectPlanStyle = (state) => state.planStyle;
 export const selectDraw = (state) => state.draw ?? null;
 export const selectMarquee = (state) => state.marquee ?? null;
 export const selectMarqueeMode = (state) => Boolean(state.marqueeMode);
+export const selectBrush = (state) => state.brush ?? null;
 export const selectSnap = (state) => {
   if (state.snap) return state.snap;
   if (!cachedSnapPrefs) cachedSnapPrefs = readSnapPrefs();

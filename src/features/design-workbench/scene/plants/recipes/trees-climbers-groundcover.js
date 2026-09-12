@@ -4,6 +4,8 @@
 // 画笔：本组自有 palmate / sparse-ovate / tiny / axillary-dots / cup-large / star-flat / tubular-pair / button-mass；
 // 紫薇（ovate / panicle）、藤本月季（pinnate-glossy / rose-layered）、筋骨草（small-ovate / spike）直接引用灌木组与宿根组的键。
 // 树皮色取 STYLE.md 色表：槭 #4a3b33、紫薇 #a58a6d、玉兰 #6d6258；花架木色 #8a6f4d。
+// 阶段 3：四种乔木都带 skeleton（STYLE.md 第 8 节）——树干 / 分枝用 CC0 扫描件骨架，叶 / 花卡落在扫描件的叶位上；
+// silhouette 仍保留，骨架加载期间与骨架缺失时退回程序化体型。
 
 export const treeClimberGroundcoverRecipes = {
   // —— 乔木 ——
@@ -11,6 +13,7 @@ export const treeClimberGroundcoverRecipes = {
   //（集成复审：散在 250 张叶卡的密冠深处完全看不见 → tree-round-dense 体型把 scatter 推到冠层外壳（scatterBias 0.82），花数 / 卡略增）
   osmanthus: {
     silhouette: "tree-round-dense",
+    skeleton: "tree-upright",
     leaf: { painter: "glossy-ovate", color: "#2f5a35", cards: 250, size: 0.28 },
     bloom: { painter: "axillary-dots", color: "selection", count: [20, 24], size: 0.32, placement: "scatter", layout: "facing" },
     stem: { kind: "trunk", color: "#5a4636" },
@@ -22,6 +25,7 @@ export const treeClimberGroundcoverRecipes = {
   // 鸡爪槭：分层树冠、掌状叶，观叶——选色染叶（B0 样例）
   maple: {
     silhouette: "tree-layered",
+    skeleton: "tree-spreading",
     leaf: { painter: "palmate", color: "#b34f5c", cards: 240, size: 0.34 },
     stem: { kind: "trunk", color: "#4a3b33" },
     colorTarget: "leaf",
@@ -34,6 +38,7 @@ export const treeClimberGroundcoverRecipes = {
   //  2C 复审 V7：minY 0.35 让花序全挤在冠顶 16% 的高度带、特写里只在画框上沿露一点粉 → minY -0.2 落到上层冠的侧面）
   "crape-myrtle": {
     silhouette: "tree-vase",
+    skeleton: "tree-upright",
     leaf: { painter: "ovate", color: "#4f7a45", cards: 240, size: 0.3 },
     bloom: { painter: "panicle", color: "selection", count: [18, 24], size: 0.34, placement: "surface", layout: "cross", anchor: "base", minY: -0.2 },
     stem: { kind: "trunk", color: "#a58a6d" },
@@ -46,6 +51,7 @@ export const treeClimberGroundcoverRecipes = {
   //（集成复审：3.5 m 冠幅把卡放大 1.46 倍，0.3 的叶卡长成 0.44 m 把 0.26 m 的花全遮住 → 叶 0.22，花 0.24 / 20–24 朵铺满整个冠面）
   magnolia: {
     silhouette: "tree-upright",
+    skeleton: "tree-upright",
     leaf: { painter: "sparse-ovate", color: "#6b9455", cards: 180, size: 0.22 },
     // 验收复审：5 m 树上 0.28 m 的白杯在天空前几乎看不见 → 0.36（数量按 STYLE.md 乔木上限 24 不变）
     bloom: { painter: "cup-large", color: "selection", count: [20, 24], size: 0.36, placement: "surface", layout: "facing2", minY: -0.3 },

@@ -19,6 +19,8 @@
     "verify:shots-2c": "node scripts/stage2c-shots.mjs",
     "shots:species": "node scripts/species-gallery.mjs",
     "shots:fidelity": "node scripts/model-fidelity-shots.mjs",
+    "shots:skeleton": "node scripts/tree-skeleton-shots.mjs",
+    "extract:skeleton": "node scripts/extract-tree-skeleton.mjs",
     "probe:drag": "node scripts/drag-accuracy-probe.mjs"
   },
   "dependencies": {

@@ -42,16 +42,16 @@ function length3(v) {
   return Math.hypot(v[0], v[1], v[2]);
 }
 
-function normalize(v) {
+export function normalize(v) {
   const len = length3(v);
   return len > 1e-9 ? [v[0] / len, v[1] / len, v[2] / len] : [0, 1, 0];
 }
 
-function add3(a, b) {
+export function add3(a, b) {
   return [a[0] + b[0], a[1] + b[1], a[2] + b[2]];
 }
 
-function scale3(v, s) {
+export function scale3(v, s) {
   return [v[0] * s, v[1] * s, v[2] * s];
 }
 
@@ -59,11 +59,11 @@ function lerp3(a, b, t) {
   return [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
 }
 
-function mixDir(a, b, t) {
+export function mixDir(a, b, t) {
   return normalize([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t]);
 }
 
-function jitterDir(random, n, amount) {
+export function jitterDir(random, n, amount) {
   if (!amount) return n;
   return normalize([n[0] + (random() - 0.5) * 2 * amount, n[1] + (random() - 0.5) * 2 * amount, n[2] + (random() - 0.5) * 2 * amount]);
 }
@@ -74,7 +74,7 @@ export function rotateY(v, yaw) {
   return [v[0] * c + v[2] * s, v[1], -v[0] * s + v[2] * c];
 }
 
-function between(random, min, max) {
+export function between(random, min, max) {
   return min + (max - min) * random();
 }
 
@@ -228,8 +228,8 @@ export function bloomCluster({
   return out;
 }
 
-// 一朵花的卡布局
-function emitBloom(out, { random, position, normal, size, layout, anchor, shade }) {
+// 一朵花的卡布局（skeletonParts 复用）
+export function emitBloom(out, { random, position, normal, size, layout, anchor, shade }) {
   const tone = () => between(random, shade[0], shade[1]);
   const horizontal = normalize([normal[0], 0, normal[2]].every((v) => Math.abs(v) < 1e-6) ? [1, 0, 0] : [normal[0], 0, normal[2]]);
   // 朝外略上仰约 23°（2C 复审 V6：0.45 的上仰约 39°，圆顶上的花从眼高看成了扁椭圆）
@@ -693,7 +693,7 @@ export function countInstances(parts) {
 }
 
 // 轮流合并各株的实例：截断 count 做 LOD 时每株都还留一部分
-function interleave(lists) {
+export function interleave(lists) {
   const out = [];
   const longest = lists.reduce((max, list) => Math.max(max, list.length), 0);
   for (let index = 0; index < longest; index += 1) {
@@ -702,7 +702,7 @@ function interleave(lists) {
   return out;
 }
 
-function placeInstance(local, placement) {
+export function placeInstance(local, placement) {
   const scaled = scale3(local.position, placement.scale);
   const rotated = rotateY(scaled, placement.yaw);
   return {
@@ -715,13 +715,9 @@ function placeInstance(local, placement) {
   };
 }
 
-// 整组：specimens = [{ id, x, y, z }]（y 为所站表面高度）→ 各部件的世界坐标实例（同组同物种共用一份配方与尺寸）
-export function groupParts(recipe, profile, specimens = [], { seedKey } = {}) {
-  const normalizedRecipe = normalizeRecipe(recipe);
-  const dims = specimenDims(profile);
-  const key = seedKey || profile?.id || "plant";
-  const trunkSeed = hashSeed(key, "trunk", dims.height, dims.spread);
-  const placements = specimens.map((specimen, index) => {
+// 每株的摆放：位置来自 specimen（y 为所站表面高度）、确定性的水平转角与 0.92–1.08 缩放（skeletonParts 同用）
+export function specimenPlacements(specimens, key) {
+  return specimens.map((specimen, index) => {
     const random = createRandom(hashSeed(key, "place", specimen?.id ?? index));
     return {
       x: Number(specimen?.x) || 0,
@@ -732,6 +728,22 @@ export function groupParts(recipe, profile, specimens = [], { seedKey } = {}) {
       index
     };
   });
+}
+
+// 组心：各株株位的均值抬到株高一半（LOD 距离的参照点）
+export function groupCenter(placements, dims) {
+  return placements.length
+    ? placements.reduce((sum, placement) => [sum[0] + placement.x, sum[1] + placement.y + dims.height * 0.5, sum[2] + placement.z], [0, 0, 0]).map((v) => v / placements.length)
+    : [0, dims.height * 0.5, 0];
+}
+
+// 整组：specimens = [{ id, x, y, z }]（y 为所站表面高度）→ 各部件的世界坐标实例（同组同物种共用一份配方与尺寸）
+export function groupParts(recipe, profile, specimens = [], { seedKey } = {}) {
+  const normalizedRecipe = normalizeRecipe(recipe);
+  const dims = specimenDims(profile);
+  const key = seedKey || profile?.id || "plant";
+  const trunkSeed = hashSeed(key, "trunk", dims.height, dims.spread);
+  const placements = specimenPlacements(specimens, key);
   const locals = specimens.map((specimen, index) => specimenParts(normalizedRecipe, dims, hashSeed(key, specimen?.id ?? index), { trunkSeed }));
   const parts = [];
   for (const name of ["leaf", "bloom", "stem", "disc"]) {
@@ -755,9 +767,7 @@ export function groupParts(recipe, profile, specimens = [], { seedKey } = {}) {
       }))
     });
   }
-  const center = placements.length
-    ? placements.reduce((sum, placement) => [sum[0] + placement.x, sum[1] + placement.y + dims.height * 0.5, sum[2] + placement.z], [0, 0, 0]).map((v) => v / placements.length)
-    : [0, dims.height * 0.5, 0];
+  const center = groupCenter(placements, dims);
   const count = parts.reduce((sum, part) => sum + part.instances.length, 0);
   return { parts, dims, center, count, specimens: specimens.length };
 }

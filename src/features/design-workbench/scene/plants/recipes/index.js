@@ -10,7 +10,9 @@
 //     colorTarget: "bloom"|"leaf",                     // 组选色染哪一部分；其余部分用配方自带颜色
 //     plan: { disc: true },                            // 每株一张水平足迹卡（正交俯视留色块）
 //     wind: 0.02,                                      // 风摆幅度（米）
-//     lod: { farCards: 0.4 }                           // 远距离保留的实例比例
+//     lod: { farCards: 0.4 },                          // 远距离保留的实例比例
+//     skeleton?: "tree-upright"                        // 乔木骨架 id（manifest.json 里 role=skeleton 的条目）：树干 / 分枝用
+//                                                      // 扫描件网格，叶卡 / 花卡落在扫描件的叶位上；缺失或未打包时退回 silhouette
 //   }
 // 解析：recipeFor(profile) = RECIPES[id] → RECIPES[去掉 "custom-" 前缀的 id] → FORM_DEFAULTS[type:form] → TYPE_DEFAULTS[type]。
 
@@ -47,10 +49,10 @@ export const FORM_DEFAULTS = {
   "shrub:globe": { silhouette: "shrub-mound", leaf: { painter: "broad-serrate", color: DEFAULT_LEAF_COLOR, cards: 110, size: 0.24 }, bloom: { painter: "mophead", color: "selection", count: [5, 9], size: 0.2, placement: "surface", layout: "cross3" }, stem: { kind: "twiggy", color: "#6b5a3e" }, colorTarget: "bloom" },
   "shrub:dome": { silhouette: "dome", leaf: { painter: "small-ovate", color: DEFAULT_LEAF_COLOR, cards: 100, size: 0.18 }, bloom: { painter: "rose-layered", color: "selection", count: [6, 12], size: 0.1, placement: "surface", layout: "facing2" }, colorTarget: "bloom" },
   "shrub:round": { silhouette: "shrub-ovoid", leaf: { painter: "ovate", color: DEFAULT_LEAF_COLOR, cards: 120, size: 0.22 }, colorTarget: "leaf" },
-  "tree:round": { silhouette: "tree-round", leaf: { painter: "ovate", color: "#728c5a", cards: 220, size: 0.34 }, stem: { kind: "trunk", color: DEFAULT_BARK_COLOR }, colorTarget: "leaf" },
-  "tree:layered": { silhouette: "tree-layered", leaf: { painter: "palmate", color: "#b34f5c", cards: 240, size: 0.34 }, stem: { kind: "trunk", color: "#4a3b33" }, colorTarget: "leaf" },
-  "tree:vase": { silhouette: "tree-vase", leaf: { painter: "ovate", color: DEFAULT_LEAF_COLOR, cards: 200, size: 0.26 }, stem: { kind: "trunk", color: DEFAULT_BARK_COLOR }, colorTarget: "leaf" },
-  "tree:upright": { silhouette: "tree-upright", leaf: { painter: "ovate", color: DEFAULT_LEAF_COLOR, cards: 200, size: 0.3 }, stem: { kind: "trunk", color: DEFAULT_BARK_COLOR }, colorTarget: "leaf" },
+  "tree:round": { silhouette: "tree-round", skeleton: "tree-upright", leaf: { painter: "ovate", color: "#728c5a", cards: 220, size: 0.34 }, stem: { kind: "trunk", color: DEFAULT_BARK_COLOR }, colorTarget: "leaf" },
+  "tree:layered": { silhouette: "tree-layered", skeleton: "tree-spreading", leaf: { painter: "palmate", color: "#b34f5c", cards: 240, size: 0.34 }, stem: { kind: "trunk", color: "#4a3b33" }, colorTarget: "leaf" },
+  "tree:vase": { silhouette: "tree-vase", skeleton: "tree-upright", leaf: { painter: "ovate", color: DEFAULT_LEAF_COLOR, cards: 200, size: 0.26 }, stem: { kind: "trunk", color: DEFAULT_BARK_COLOR }, colorTarget: "leaf" },
+  "tree:upright": { silhouette: "tree-upright", skeleton: "tree-upright", leaf: { painter: "ovate", color: DEFAULT_LEAF_COLOR, cards: 200, size: 0.3 }, stem: { kind: "trunk", color: DEFAULT_BARK_COLOR }, colorTarget: "leaf" },
   "perennial:spike": { silhouette: "spike-clump", leaf: { painter: "ovate", color: DEFAULT_LEAF_COLOR, cards: 24, size: 0.16, anchor: "base" }, bloom: { painter: "spike", color: "selection", count: [10, 16], size: 0.18, placement: "tips", layout: "cross", anchor: "base" }, stem: STEMS([10, 16]), colorTarget: "bloom" },
   "perennial:daisy": { silhouette: "daisy-stems", leaf: { painter: "lanceolate", color: DEFAULT_LEAF_COLOR, cards: 30, size: 0.2 }, bloom: { painter: "cone-daisy", color: "selection", count: [5, 9], size: 0.12, placement: "tips", layout: "flat" }, stem: STEMS([5, 9]), colorTarget: "bloom" },
   "perennial:globe": { silhouette: "clump", leaf: { painter: "lanceolate", color: DEFAULT_LEAF_COLOR, cards: 36, size: 0.2 }, bloom: { painter: "panicle-dome", color: "selection", count: [5, 9], size: 0.14, placement: "tips", layout: "cross3" }, stem: STEMS([5, 9]), colorTarget: "bloom" },
@@ -99,7 +101,9 @@ export function normalizeRecipe(recipe) {
     colorTarget: COLOR_TARGETS.includes(recipe.colorTarget) ? recipe.colorTarget : bloom ? "bloom" : "leaf",
     plan: { disc: true, ...(recipe.plan || {}) },
     wind: Number.isFinite(recipe.wind) ? recipe.wind : DEFAULT_WIND,
-    lod: { farCards: DEFAULT_FAR_CARDS, ...(recipe.lod || {}) }
+    lod: { farCards: DEFAULT_FAR_CARDS, ...(recipe.lod || {}) },
+    // 乔木骨架 id：只透传字符串（清单是否有这条由 PlantBodies 用 resolveSkeleton 决定）
+    skeleton: typeof recipe.skeleton === "string" && recipe.skeleton ? recipe.skeleton : null
   });
   normalized.set(recipe, result);
   return result;

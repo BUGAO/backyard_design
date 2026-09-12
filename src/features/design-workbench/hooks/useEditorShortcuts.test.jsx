@@ -119,6 +119,32 @@ describe("useEditorShortcuts 守卫", () => {
     expect(handlers.undo).toHaveBeenCalledTimes(1);
   });
 
+  test("⌘S / ⌃S 立即保存：输入框里、拖拽中也拦截（浏览器「存储网页」无意义），enabled=false 时放行", () => {
+    const handlers = createHandlers({ save: vi.fn(), isDragging: () => true });
+    const { unmount } = renderHook(() => useEditorShortcuts(handlers));
+    const input = document.createElement("input");
+    document.body.appendChild(input);
+    const inInput = new KeyboardEvent("keydown", { key: "s", metaKey: true, bubbles: true, cancelable: true });
+    input.dispatchEvent(inInput);
+    expect(handlers.save).toHaveBeenCalledTimes(1);
+    expect(inInput.defaultPrevented).toBe(true);
+    const ctrl = press("S", { ctrlKey: true });
+    expect(handlers.save).toHaveBeenCalledTimes(2);
+    expect(ctrl.defaultPrevented).toBe(true);
+    // 拖拽中其它键仍放行
+    const escape = press("Escape");
+    expect(handlers.clearSelection).not.toHaveBeenCalled();
+    expect(escape.defaultPrevented).toBe(false);
+    input.remove();
+    unmount();
+
+    const disabled = createHandlers({ save: vi.fn(), enabled: false });
+    const disabledHook = renderHook(() => useEditorShortcuts(disabled));
+    press("s", { metaKey: true });
+    expect(disabled.save).not.toHaveBeenCalled();
+    disabledHook.unmount();
+  });
+
   test("isComposing、isDragging()、enabled=false 时全部放行", () => {
     const composing = createHandlers();
     const composingHook = renderHook(() => useEditorShortcuts(composing));

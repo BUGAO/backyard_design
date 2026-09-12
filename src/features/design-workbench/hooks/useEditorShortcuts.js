@@ -22,6 +22,11 @@ const NUDGE_DIRECTIONS = {
   ArrowRight: [1, 0]
 };
 
+export function isSaveShortcut(event) {
+  const key = typeof event.key === "string" && event.key.length === 1 ? event.key.toLowerCase() : event.key;
+  return (event.metaKey || event.ctrlKey) && key === "s";
+}
+
 // keyup：松开 B → disarmBrush（只在没有修饰键时；返回是否处理）。
 export function dispatchShortcutUp(event, handlers) {
   const key = event.key;
@@ -55,8 +60,8 @@ export function dispatchShortcut(event, handlers) {
     handlers.selectAll?.();
     return true;
   }
-  // ⌘S 立即保存（平时每次改动后自动保存）：总是拦截，浏览器的「存储网页」在编辑器里没有意义
-  if (modifier && lower === "s") {
+  // ⌘S 立即保存（平时每次改动后自动保存）：总是拦截，浏览器的「存储网页」在编辑器里没有意义（hook 层在输入框里也拦）
+  if (isSaveShortcut(event)) {
     handlers.save?.();
     return true;
   }
@@ -103,7 +108,14 @@ export function useEditorShortcuts(handlers) {
   useEffect(() => {
     function onKeyDown(event) {
       const current = handlersRef.current;
-      if (current.enabled === false || event.isComposing || current.isDragging?.() || current.isDrawing?.()) return;
+      if (current.enabled === false || event.isComposing) return;
+      // ⌘S / ⌃S 在输入框里、拖拽 / 绘制中也拦截：浏览器的「存储网页」在编辑器里没有意义，立即保存总是安全的
+      if (isSaveShortcut(event)) {
+        current.save?.();
+        event.preventDefault();
+        return;
+      }
+      if (current.isDragging?.() || current.isDrawing?.()) return;
       if (isTypingTarget(event.target)) return;
       if (dispatchShortcut(event, current)) event.preventDefault();
     }

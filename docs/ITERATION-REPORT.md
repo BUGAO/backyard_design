@@ -1,3 +1,45 @@
+# 迭代报告：阶段 3 —— 单文档自动保存 · 骨架乔木 · 草坪曝光 · 无 key 贴图（2026-09-11）
+
+> 分支 `stage3/route-c`（从 `stage2/route-c` 9c6f5e9 开出，包含阶段 2 全部提交）。提交：`342ba31` 依赖 → `5e8674b` 单文档 + 自动保存 → `4b58441` 草坪 / 曝光 → `a31d4c9` 贴图覆盖目录 + 无 key 生成脚本 → `b518d33` ⌘S + 计划文档 → `1d21643` SQLite 单连接 → `da57783` / `7de86e2` / `845b138` 骨架乔木（worktree 子 agent，`e072971` 合并）→ 本报告。
+> 用户在阶段 2 收尾时点了三件事（布局与设计合并为单文档并加自动保存；乔木用 glTF 资产替换程序化模型；草坪色偏淡、曝光再微调）并要求给「接入花叶贴图但没有 API key」想一个 workaround，做完后测试并 push。计划与裁决见 [docs/plans/2026-09-11-stage3/00-plan.md](plans/2026-09-11-stage3/00-plan.md)。
+> 结论先行：四项全部落地。布局住进设计文档（`state.layout`），每次改动 0.8 s 后自动写回，「保存布局」按钮与"未保存布局"提示消失，植物与布局同一条历史、同一份版本快照；乔木换成从 Poly Haven CC0 扫描件提取的真实树干 / 分枝骨架，叶卡 / 花卡落在扫描件的真实叶位上（默认设计 135 draw call / 11.8 万三角 / 19 个 program，预算内）；草坪压深、环绕曝光 0.8 → 0.74；贴图无 key 的替代路径做成"覆盖目录 + 一条命令生成并抠图"，本机用 Pollinations 实测出图。`go test` 全绿、`npm test` 634 例、全部 Playwright 脚本通过。
+
+## 本轮改动
+
+| 项 | 做了什么 | 关键文件 |
+|---|---|---|
+| **1 单文档 + 自动保存** | Go：`DesignState.Layout *GardenTemplate`（`omitempty`），创建设计时把所解析的模板拷进去（`Builtin=false`），保存 / 评估校验 `ValidateTemplate`，评估 / brief / 清单 / 版本全走 `templateFor(state)`（有 layout 用 layout，旧设计仍按 templateId）。前端：`doc = { state }`，`selectTemplate = state.layout \|\| 目录模板`，`editTemplateCommand` 写回 `state.layout`，`templateDraft / layoutDirty` 删除；`useDesignEditor` 自动保存（800 ms 防抖、进行中排队一次、3 / 8 / 20 s 退避重试、切换 / 新建 / 删除设计与保存版本前 `flushSave`、页面隐藏 / 关闭 `fetch keepalive`）；顶栏 `SaveStateBadge`（`已自动保存 HH:MM` / `有改动，稍后自动保存` / `保存中…` / `保存失败，将自动重试：…`，`aria-label="保存状态"`、`data-status`），「保存设计」与 ⌘S（输入框里、拖拽中也拦截）立即写回；`BuildPanel` 去掉保存按钮与"内置模板另存副本"文案 | `internal/domain/types.go`、`internal/api/router.go`、`store/{selectors,commands,editorStore,history,useDesignEditor}.js`、`Workbench.jsx`、`panels/BuildPanel.jsx`、`hooks/useEditorShortcuts.js`、`app/apiClient.js`、`styles.css` |
+| **2 骨架乔木** | `scripts/extract-tree-skeleton.mjs`：读 Poly Haven 多文件 glTF → 树干 / 分枝 `simplifyPrimitive`（meshopt）到 6k + 14k 三角、diffuse × AO 烘成 512² JPEG → 叶片网格并查集连通分量（3 万片）取质心 / 法线 / 尺寸，8×8×8 体素分层抽样 3000 个叶位写成 POINTS 原语 `leaf_sites` → 归一化（高 1 m、树干基部为原点）→ meshopt 压缩 `.glb`（362 / 401 KiB）。清单 `role: "skeleton"`（`resolveSkeleton`，`hasPlantModel` 只认整模）。运行时 `TreeSkeleton.jsx`（`useGLTF` + 按 scene 缓存 `skeletonDataFor`）+ 纯函数 `skeletonParts`（叶卡按种子从叶位抽 `recipe.leaf.cards` 个、法线朝向 + 外偏、花卡 surface / tips 取外壳叶位、树干 kind `model`、平面足迹卡按叶位包围盒），`PlantBodies.RecipeCluster` 在配方带 `skeleton` 时 `<Suspense fallback={程序化}><SkeletonCluster/>`。配方：桂花 / 紫薇 / 玉兰 / `tree:*` 缺省 → `tree-upright`（Tree Small 02），鸡爪槭 / `tree:layered` → `tree-spreading`（Island Tree 02）；既有李子树与自定义乔木经 `recipeFor` 自动受益 | `scripts/extract-tree-skeleton.mjs`、`scripts/tree-skeleton-shots.mjs`、`src/assets/plants/{manifest.json,CREDITS.md,models/tree-*.glb}`、`scene/plants/{TreeSkeleton.jsx,skeletonParts.js,modelManifest.js,PlantBodies.jsx,recipes/*}`、`STYLE.md` §8 |
+| **3 草坪 / 曝光** | 草坪 `#91aa68 → #78984d`、台地面 `#a3b578 → #8aa25c`、草坪表面 `#9cb86f → #80a055`；`ORBIT_EXPOSURE 0.8 → 0.74`（平面模式仍 1.0）。截图对比：旧值在太阳 1.9 + PMREM 下被 ACES 抬成粉白薄荷色 | `scene/ground.js`、`scene/surfaceMaterials.js`、`scene/ToneExposure.jsx` |
+| **4 贴图无 key 替代** | `foliage.js`：`src/assets/plants/textures/<painter>.png` 覆盖该画笔的卡贴图（`.tint.png` 按选色乘法染色），构建期 `import.meta.glob` 收集、异步画进同一张 CanvasTexture；目录默认为空。`scripts/gen-plant-textures.mjs`：`--provider pollinations`（无 key）/ `openai` / `gemini`（只读环境变量）/ `--from 本地图`，60 个画笔键的描述性提示词，右下角标裁剪，边框参考色 + 洪泛填充 + 羽化的抠图。方案对比与实测见 [03-texture-workaround.md](plans/2026-09-11-stage3/03-texture-workaround.md)：芍药一次出图可用（[textures/peony-in-scene.png](plans/2026-09-11-stage3/textures/peony-in-scene.png)），绣球 / 槭叶要换种子 | `foliage.js`、`scripts/gen-plant-textures.mjs`、`src/assets/plants/textures/README.md` |
+| **附带修复** | 自动保存的写与评估的读并发时 modernc sqlite 报 `database is locked (SQLITE_BUSY)`（错误横幅还挡住了画布的指针）→ `SetMaxOpenConns(1)` + `busy_timeout(5000)` + WAL；vitest `exclude` `.claude/**`（并行 agent 的 worktree 带整套测试）；`drag-accuracy-probe` 支持 `GARDEN_VERIFY_URL`；`.claude/launch.json` 加 `garden-verify`（vite 5175 → API 8793） | `internal/store/store.go`、`vite.config.js`、`scripts/drag-accuracy-probe.mjs` |
+
+## 架构决策（实际采用）
+
+1. **布局是设计文档的一个字段，不是"设计引用模板"**：`state.layout` 随植物一起进历史（撤销跨两者）、一起自动保存、一起进版本快照；模板目录退化成"新建设计时的起点"。旧设计不带 `layout` 时服务端仍按 `templateId` 解析，前端打开时拷成私有布局——迁移零脚本。评估 `POST /api/evaluate` 带整份 state，所以"评分仍基于已保存布局"的提示与概念一起消失。
+2. **自动保存只有一个入口 `flushSave`**：防抖计时、退避重试、切换设计前的冲刷、keepalive 收尾、⌘S、「保存设计」都调它；`savedJson` 基线在打开设计时设为归一化后的状态，打开本身不触发写回。
+3. **乔木 = 扫描件骨架 + 画笔叶卡**，而不是整棵扫描件：Poly Haven 乔木每棵 70–470 万三角、40–500 MB，叶片逐片建模，直接用超预算 20 倍；Kenney / Quaternius 低模树又比现在的画笔卡更抽象。骨架保留了扫描件最有价值的部分（真实分枝结构 + 树皮），物种身份仍由配方决定（掌状红叶、金花、粉色圆锥花序、白杯花），风格与其它画笔植物一致。
+4. **贴图来源与接缝分离**：覆盖目录是固定接缝，来源随意（无 key 在线 / 本地 SD / 网页版手动 / CC0 照片）；AI 生成图默认不入库，采用与否由用户看图决定。
+5. **验证栈与用户栈隔离**：用户自 9 月 6 日起一直跑着 5173 / 8791 与 `data/garden.db`（Chrome 连着），所有验证走 5175 / 8793 + scratch 库；自动保存会持久化每个脚本的改动，`dist/verify/stage3/run-suite.sh` 每条脚本前重拷一份 `dist/verify/garden-verify.db`。
+
+## 验证
+
+- `GOTOOLCHAIN=local go test ./...` 六个包全绿（新增 `TestDesignOwnsItsLayoutAsASingleDocument`：创建即内嵌布局、私有布局删小径后 `path_clearance` 消失而目录模板不变、版本快照带布局、非法内嵌布局 400）。
+- `npm test` **634 例 / 71 文件**（阶段 2 结束 600 例）：自动保存两条 Workbench 用例（有改动 → 已自动保存、撤销仍可用、⌘S 不重复请求；失败徽标 + 手动重试）、⌘S 守卫、贴图覆盖解析 / 染色、抠图纯函数、骨架提取纯函数（并查集 / 抽样 / 法线定向 / 归一化）、`skeletonParts`、`TreeSkeleton`。
+- `npm run build -- --no-emptyOutDir` 通过；两份骨架随包 371 / 411 KB（fern 980 KB 不变）。
+- Playwright（1440×1000、SwiftShader、`GARDEN_VERIFY_URL=http://127.0.0.1:5175/`，日志 `dist/verify/stage3/verify-all.log`）：`verify:scene`、`probe:drag`（ACCEPTANCE PASS）、`verify:plan`、`verify:plan-edit`、`verify:polygon`（不再点「保存布局」，等「已自动保存」）、`verify:advanced-edit`、`verify:closed-loop`（断言设计自带布局且恢复默认地形后平台数回到内置值）、`shots:skeleton`、`shots:fidelity` 全部通过。
+- 截图自审：[tree-skeleton/](plans/2026-09-11-stage3/tree-skeleton/)（鸡爪槭扭曲宽展主干 + 掌状红叶、桂花密圆冠、紫薇冠顶粉色圆锥花序、玉兰直立白杯花、既有李子树、平面视角）；草坪前后对比与芍药覆盖贴图见 `dist/verify/stage3/` 与 [textures/](plans/2026-09-11-stage3/textures/)。
+
+## 遗留
+
+- 两条验收脚本（`verify:plan-edit` 步骤 1 标签中心抓月季、`verify:advanced-edit` 刷种 2–3 株）依赖 `dist/verify/garden-verify.db` 里用户摆过的月季位置：空库的默认设计里组质心离每株 0.9 m（代理半径 0.55 m）、刷种路径撞上既有株距——阶段 2A 报告已记；本轮没改脚本，只在 runner 里拷这份库。改法：按"某株投影落在标签框内"选株、刷种走空行。
+- 骨架乔木：一种骨架一个轮廓（多株同种只差 yaw / 缩放 / 叶位子集）；叶只长在扫描件有叶的地方（tree-upright 从 32% 高度起，桂花冠底比旧椭球高）；x/z 拉伸夹在 0.75–1.35，很窄的自定义乔木会比目录冠幅宽；Island Tree 的树皮天然偏灰。树干按普通 Mesh 逐株渲染（实例化会多编译一个 program，触及 < 20 的预算），乔木数量大时可回到 InstancedMesh 并放宽预算。
+- 贴图：Pollinations 免费但构图不稳（`mophead` 一词曾生成短发女孩，已改描述性提示词）、右下角有站点角标（已裁）、白底其实是暖灰（已按边框参考色抠）；按物种覆盖（同画笔不同物种不同图）只需给覆盖表加 `<species>@<painter>.png` 一层。
+- 单文档：没有"另存为模板"入口（`POST /api/templates` 仍在）；多端并发编辑不做冲突合并。
+- 未合 main：`stage3/route-c` 包含阶段 2 + 3，已 push；合并由用户决定（`git checkout main && git merge --ff-only stage3/route-c`）。
+
+---
+
 # 迭代报告：阶段 2B —— 高级编辑（2026-09-05）
 
 > 日期：2026-09-05。分支 `stage2/route-c`，基线 commit `1782693`（阶段 2C 报告 + 架构更新）。本轮提交（串行，共享 commands / Planting / PlantPanel 所以不并行）：`d381826` F6 同物种多组（组 id、清单按物种合并）→ `b940825` F4 多选 / 框选 / 群移 / 复制 / 对齐 → `cf71efc` F5 植物刷 → `f0b67e8` 验收脚本 `verify:advanced-edit` 与验证修正 → `e87cf7f` 评审修复 → 本文档提交。

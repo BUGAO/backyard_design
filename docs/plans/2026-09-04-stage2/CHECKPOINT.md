@@ -63,3 +63,8 @@ Workflow 2B（高级编辑）已跑完：`d381826` 同物种多组 → `b940825`
 
 **阶段 2 停在分支 `stage2/route-c`，工作树干净、全部已提交，未 push。是否合回 `main` 由用户决定**：确认后 `git checkout main && git merge --ff-only stage2/route-c`（阶段 1 也是这样 fast-forward 合回的）。阶段 1 的五个 2A 功能分支（`stage2/backend-surfaces` 等）与 `.claude/worktrees/` 下的 worktree 早已合并，可按需 `git branch -d` / `git worktree remove` 清理。下一步候选（统一文档 + 自动保存、AI 贴图需要 key、乔木 glTF、阶段 3 想法）记在迭代报告 2B 一节的「阶段 2 总结」。
 
+
+## 阶段 3（2026-09-11）
+
+阶段 2 的三个候选（单文档 + 自动保存、乔木 glTF、草坪 / 曝光）加"贴图无 key 的替代路径"在分支 `stage3/route-c`（从本分支 9c6f5e9 开出）完成，
+计划在 [../2026-09-11-stage3/00-plan.md](../2026-09-11-stage3/00-plan.md)，报告在 [docs/ITERATION-REPORT.md](../../ITERATION-REPORT.md) 顶部「阶段 3」。

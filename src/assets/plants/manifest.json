@@ -13,8 +13,41 @@
       "fit": "spread",
       "castShadow": true,
       "triangles": 6232,
-      "variants": ["fern_02_b", "fern_02_c", "fern_02_a", "fern_02_d"],
+      "variants": [
+        "fern_02_b",
+        "fern_02_c",
+        "fern_02_a",
+        "fern_02_d"
+      ],
       "alphaTest": 0.5
+    },
+    "tree-upright": {
+      "file": "tree-upright.glb",
+      "source": "https://polyhaven.com/a/tree_small_02",
+      "author": "Rico Cilliers",
+      "license": "CC0-1.0",
+      "heightM": 4.557,
+      "spreadM": 4.292,
+      "pivot": "ground-center",
+      "fit": "height",
+      "role": "skeleton",
+      "castShadow": true,
+      "triangles": 19325,
+      "sites": 3000
+    },
+    "tree-spreading": {
+      "file": "tree-spreading.glb",
+      "source": "https://polyhaven.com/a/island_tree_02",
+      "author": "Rob Tuytel, Rico Cilliers",
+      "license": "CC0-1.0",
+      "heightM": 3.407,
+      "spreadM": 4.208,
+      "pivot": "ground-center",
+      "fit": "height",
+      "role": "skeleton",
+      "castShadow": true,
+      "triangles": 19340,
+      "sites": 3000
     }
   }
 }

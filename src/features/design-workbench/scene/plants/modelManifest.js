@@ -21,14 +21,20 @@ import manifest from "../../../../assets/plants/manifest.json";
 //     alphaTest: 0.5,                // 可选：覆盖材质 alpha 裁剪阈值
 //     castShadow: true,              // 可选，默认 true
 //     receiveShadow: true,           // 可选，默认 true
-//     triangles: 6232                // 可选，信息用
+//     triangles: 6232,               // 可选，信息用
+//     role: "model" | "skeleton",    // 可选，默认 model：model = 整株 glTF（PlantModelCluster，按物种 id 命中）；
+//                                    //   skeleton = 乔木骨架（scripts/extract-tree-skeleton.mjs 产出：真实树干 / 分枝网格 +
+//                                    //   leaf_sites 叶位点，叶 / 花仍由画笔卡贴上），由配方 recipe.skeleton 引用，id 与物种无关
+//     sites: 3000                    // 可选（skeleton），叶位数，信息用
 //   }
+// hasPlantModel / resolvePlantModel / listPlantModelIds 只看 role=model；骨架用 resolveSkeleton / listSkeletonIds。
 
 export const MANIFEST_VERSION = 1;
 export const REQUIRED_FIELDS = ["file", "heightM", "pivot", "license"];
 export const ACCEPTED_LICENSES = ["CC0-1.0", "CC-BY-4.0", "CC-BY-3.0", "MIT"];
 export const PIVOTS = ["ground-center", "center"];
 export const FITS = ["height", "spread"];
+export const ROLES = ["model", "skeleton"];
 
 const MODEL_URLS = import.meta.glob("../../../../assets/plants/models/*.glb", { eager: true, query: "?url", import: "default" });
 
@@ -92,7 +98,13 @@ export function validateModelEntry(id, entry, { exists = (file) => modelUrlFor(f
     if (entry[flag] !== undefined && typeof entry[flag] !== "boolean") at(`${flag} 必须是布尔值`);
   }
   if (entry.triangles !== undefined && !(isFiniteNumber(entry.triangles) && entry.triangles >= 0)) at("triangles 必须是非负数");
+  if (entry.role !== undefined && !ROLES.includes(entry.role)) at(`role 只接受 ${ROLES.join(" / ")}`);
+  if (entry.sites !== undefined && !(isFiniteNumber(entry.sites) && entry.sites >= 0)) at("sites 必须是非负数");
   return errors;
+}
+
+export function entryRole(entry) {
+  return entry?.role === "skeleton" ? "skeleton" : "model";
 }
 
 // 整份清单校验：版本号、models 对象、每条条目。
@@ -110,20 +122,21 @@ export function validateManifest(candidate = PLANT_MODEL_MANIFEST, options = {})
 
 const resolved = new Map();
 
-// 物种 id → 可用的模型条目（附 url），非法 / 缺文件 / 未登记都返回 null。结果按 id 缓存（清单是静态的）。
-export function resolvePlantModel(speciesId, candidate = PLANT_MODEL_MANIFEST, urls = MODEL_URLS) {
-  if (typeof speciesId !== "string" || !speciesId) return null;
+// 任意 id → 合法条目（附 url 与 role），不看 role；非法 / 缺文件 / 未登记都返回 null。结果按 id 缓存（清单是静态的）。
+function resolveEntry(id, candidate, urls) {
+  if (typeof id !== "string" || !id) return null;
   const cacheable = candidate === PLANT_MODEL_MANIFEST && urls === MODEL_URLS;
-  if (cacheable && resolved.has(speciesId)) return resolved.get(speciesId);
+  if (cacheable && resolved.has(id)) return resolved.get(id);
   let result = null;
-  const entry = candidate?.models?.[speciesId];
+  const entry = candidate?.models?.[id];
   if (entry && candidate.version === MANIFEST_VERSION) {
     const exists = (file) => modelUrlFor(file, urls) != null;
-    const errors = validateModelEntry(speciesId, entry, { exists });
+    const errors = validateModelEntry(id, entry, { exists });
     if (errors.length === 0) {
       result = Object.freeze({
-        id: speciesId,
+        id,
         ...entry,
+        role: entryRole(entry),
         pivot: entry.pivot || "ground-center",
         fit: entry.fit || "height",
         yaw: entry.yaw || 0,
@@ -133,12 +146,28 @@ export function resolvePlantModel(speciesId, candidate = PLANT_MODEL_MANIFEST, u
       });
     }
   }
-  if (cacheable) resolved.set(speciesId, result);
+  if (cacheable) resolved.set(id, result);
   return result;
+}
+
+// 物种 id → 可用的整株模型条目（role=model）；骨架条目对物种 id 不生效。
+export function resolvePlantModel(speciesId, candidate = PLANT_MODEL_MANIFEST, urls = MODEL_URLS) {
+  const entry = resolveEntry(speciesId, candidate, urls);
+  return entry && entry.role === "model" ? entry : null;
+}
+
+// 骨架 id → 可用的乔木骨架条目（role=skeleton），供配方 recipe.skeleton 引用。
+export function resolveSkeleton(skeletonId, candidate = PLANT_MODEL_MANIFEST, urls = MODEL_URLS) {
+  const entry = resolveEntry(skeletonId, candidate, urls);
+  return entry && entry.role === "skeleton" ? entry : null;
 }
 
 export function listPlantModelIds(candidate = PLANT_MODEL_MANIFEST, urls = MODEL_URLS) {
   return Object.keys(candidate?.models || {}).filter((id) => resolvePlantModel(id, candidate, urls) != null);
+}
+
+export function listSkeletonIds(candidate = PLANT_MODEL_MANIFEST, urls = MODEL_URLS) {
+  return Object.keys(candidate?.models || {}).filter((id) => resolveSkeleton(id, candidate, urls) != null);
 }
 
 // 测试用：清空解析缓存。

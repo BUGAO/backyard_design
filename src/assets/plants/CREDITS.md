@@ -7,7 +7,7 @@ drei `useGLTF` 只用内置 meshopt 解码器（不装 Draco，不拉 CDN）。
 
 > `incoming/fern_02/` 里的原始 Poly Haven 源文件（.gltf / .bin / 三张 jpg，约 1.15 MB）是**刻意入库的来源凭证**：
 > 只有 `models/fern.glb` 参与打包（vite 只打包 `manifest.json` 登记的文件），源文件用于复核校验和与重新归一化，不进 bundle。
-> 打包体积：主 chunk 约 1.58 MB（gzip 457 KB）+ 按需加载的 fern.glb 980 KB；新增资产前先对照这个基线。
+> 打包体积：主 chunk 约 1.62 MB（gzip 470 KB）+ 按需加载的 fern.glb 980 KB、tree-upright.glb 371 KB、tree-spreading.glb 411 KB；新增资产前先对照这个基线。
 
 ## 已打包（`manifest.json` 登记，`hasPlantModel(id) === true`）
 
@@ -62,6 +62,62 @@ node scripts/normalize-plant-model.mjs fern --pack --keep-nodes --strip-maps --b
   贴图烘焙结果（叶片抠形正确、无黑边）与 three-stdlib `GLTFLoader` 能解析出 4 个变体、材质 `alphaTest 0.5` 双面。
 - 已知取舍：清单 `fit: "height"`，每株按目录成株高度 0.6 m 缩放，扫描蕨偏宽（高:宽 ≈ 1:2.3），冠幅约 1.4 m，
   0.5 m 株距下会连成一片（蕨类地被的常态）；若嫌拥挤，把清单改成 `"fit": "spread"` 即按成株冠幅 0.6 m 缩放。
+
+## 乔木骨架（`manifest.json` 里 `role: "skeleton"`，`resolveSkeleton(id)`；阶段 3）
+
+骨架不是整株模型：只打包扫描件的**树干 + 分枝网格**（减面后 ≈ 19.3k 三角、diffuse × AO 烘成一张 512² JPEG）和
+**3000 个叶位点**（`leaf_sites`，POINTS：位置 / 朝外法线 / 尺寸），叶 / 花仍由本项目的画笔卡按配方贴在叶位上（`skeletonParts.js`）。
+由 `scripts/extract-tree-skeleton.mjs` 产出，配方通过 `skeleton: "<id>"` 引用（4 种乔木 + `tree:*` 兜底 + 场地既有乔木 + 自定义乔木）。
+
+| 骨架 id | 资产 | 来源 | 作者 | 许可 | 打包文件 | 下载日期 |
+|---|---|---|---|---|---|---|
+| `tree-upright`（直立小乔木：桂花 / 紫薇 / 玉兰 / tree:round / vase / upright / 既有乔木 / 自定义乔木） | Poly Haven **Tree Small 02**（4.56 m 高、4.29 m 冠幅） | https://polyhaven.com/a/tree_small_02 （API：https://api.polyhaven.com/files/tree_small_02） | Rico Cilliers | **CC0 1.0** | `models/tree-upright.glb`（362 KiB：树干 5,998 + 分枝 13,327 三角、3,000 叶位、两张 512² JPEG） | 2026-09-11 |
+| `tree-spreading`（宽展分层：鸡爪槭 / tree:layered） | Poly Haven **Island Tree 02**（3.41 m 高、4.21 m 冠幅） | https://polyhaven.com/a/island_tree_02 （API：https://api.polyhaven.com/files/island_tree_02） | Rob Tuytel（扫描）、Rico Cilliers（清理） | **CC0 1.0** | `models/tree-spreading.glb`（401 KiB：树干 6,000 + 分枝 13,340 三角、3,000 叶位、两张 512² JPEG） | 2026-09-11 |
+
+### 用了哪些原始文件（未入库：.bin 各 40–95 MB，超出"每文件 ≤ 3 MB"的入库约束；md5 供复核）
+
+| 文件 | URL | 大小 | md5 | 用途 |
+|---|---|---|---|---|
+| `tree_small_02_1k.gltf` | https://dl.polyhaven.org/file/ph-assets/Models/gltf/1k/tree_small_02/tree_small_02_1k.gltf | 9.1 KB | 63f42b19687332f7b3a5c8b531734d8e | 场景 / 材质 / 网格定义（材质 `tree_small_02_trunk` / `_branches` / `_leaves`） |
+| `tree_small_02.bin` | https://dl.polyhaven.org/file/ph-assets/Models/gltf/1k/tree_small_02/tree_small_02.bin | 95.1 MB | 7a7019a87e6fe0d7475c0fa2e08d8962 | 顶点 / 索引（树干 28,293、分枝 94,814、叶 1,939,380 三角） |
+| `textures/tree_small_02_diff_1k.jpg` | https://dl.polyhaven.org/file/ph-assets/Models/jpg/1k/tree_small_02/textures/tree_small_02_diff_1k.jpg | 843 KB | a7287a3f4e7f0d4577cb949b245f5b14 | 树干底色（烘焙输入） |
+| `textures/tree_small_02_ao_1k.jpg` | https://dl.polyhaven.org/file/ph-assets/Models/jpg/1k/tree_small_02/textures/tree_small_02_ao_1k.jpg | 642 KB | 260a2e46aeab85d0a26eec390ad5cf70 | 树干 AO（烘进底色） |
+| `textures/tree_small_02_branch_diff_1k.jpg` | https://dl.polyhaven.org/file/ph-assets/Models/jpg/1k/tree_small_02/textures/tree_small_02_branch_diff_1k.jpg | 439 KB | 88b531469f5dba2fc44ca85df3776e7c | 分枝底色（平铺，KHR_texture_transform 烘进 UV） |
+| `island_tree_02_1k.gltf` | https://dl.polyhaven.org/file/ph-assets/Models/gltf/1k/island_tree_02/island_tree_02_1k.gltf | 8.5 KB | 825057164e987894cbfc6c462977fa71 | 场景 / 材质 / 网格定义（材质 `island_tree_02` = 树干、`_branches`、`_leaves`） |
+| `island_tree_02.bin` | https://dl.polyhaven.org/file/ph-assets/Models/gltf/1k/island_tree_02/island_tree_02.bin | 40.7 MB | 7fa9d6ee752b670cabb65053a5c6395b | 顶点 / 索引（树干 27,298、分枝 330,171、叶 714,744 三角） |
+| `textures/island_tree_02_diff_1k.jpg` | https://dl.polyhaven.org/file/ph-assets/Models/jpg/1k/island_tree_02/textures/island_tree_02_diff_1k.jpg | 721 KB | b7435527d9628527ce47d89fc1468e9a | 树干底色（烘焙输入） |
+| `textures/island_tree_02_ao_1k.jpg` | https://dl.polyhaven.org/file/ph-assets/Models/jpg/1k/island_tree_02/textures/island_tree_02_ao_1k.jpg | 602 KB | 6a11fd8294b23314194c451e434ed684 | 树干 AO（烘进底色） |
+| `textures/island_tree_02_branches_diff_1k.jpg` | https://dl.polyhaven.org/file/ph-assets/Models/jpg/1k/island_tree_02/textures/island_tree_02_branches_diff_1k.jpg | 516 KB | 7792907fe2b2b748c129a2384192a579 | 分枝底色（平铺） |
+
+glTF 引用的其它贴图（法线 / arm / 叶片 diff）**没有下载**：脚本读入前先把所有 image / texture 引用从 JSON 里剥掉，只把 .bin 喂给 `NodeIO.readJSON`，
+底色贴图按材质里登记的 uri 自己用 sharp 读，所以缺少这些文件不影响处理。
+
+### 处理命令
+
+```bash
+export PATH=/opt/homebrew/bin:$PATH
+# $SRC 是下载目录（tree_small_02/、island_tree_02/ 各含 .gltf + .bin + textures/ 三张 jpg）
+npm run extract:skeleton -- tree-upright $SRC/tree_small_02/tree_small_02_1k.gltf \
+  --trunk-material tree_small_02_trunk --branch-material tree_small_02_branches --leaf-material tree_small_02_leaves \
+  --source https://polyhaven.com/a/tree_small_02 --author "Rico Cilliers"
+npm run extract:skeleton -- tree-spreading $SRC/island_tree_02/island_tree_02_1k.gltf \
+  --trunk-material island_tree_02 --branch-material island_tree_02_branches --leaf-material island_tree_02_leaves \
+  --source https://polyhaven.com/a/island_tree_02 --author "Rob Tuytel, Rico Cilliers"
+# 默认参数：--trunk-tris 6000 --branch-tris 14000 --sites 3000 --texture 512；脚本打印 manifest.json 片段
+```
+
+### 为什么只取叶位、不用原始叶片几何
+
+- 两份扫描件的叶片各有 190 万 / 71 万三角（占文件 90% 以上），即便减面到 5% 也远超"默认设计 ≤ 400k 三角"的预算；
+  而且扫描叶片是照片贴图 + alpha 混合，与画笔植物同框会"更照片"而脱节（计划裁决 9：风格化但精细）。
+- 叶片的**位置与朝向**才是扫描件里最有价值的信息（叶都长在真实的枝端）：按连通分量提取每片叶的质心 / 法线 / 尺寸
+  （tree_small_02 30,250 片、island_tree_02 29,781 片），分层抽样到 3000 个点只占 36 KB，画笔叶卡落在这些点上就能还原冠形。
+- 树皮同样只保留 diffuse × AO（去掉法线 / 粗糙度），与 fern 的处理一致。
+
+### 怎么关掉 / 复审
+
+- 把配方里的 `skeleton` 字段删掉（或清单里删掉这条 + 删 .glb），该物种立即退回程序化体型；不需要改任何代码。
+- 观感自审：`npm run shots:skeleton`（docs/plans/2026-09-11-stage3/tree-skeleton/）。
 
 ## 尝试过但未获取
 

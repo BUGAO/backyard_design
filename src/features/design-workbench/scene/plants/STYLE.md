@@ -119,3 +119,22 @@ hydrangea: {
    以截图里的实际观感为准。足迹卡只在平面模式显示（环绕视角下它是穿过冠层的一条深色带）。
 4. 预算：`stats()` 的 programs < 20、textures.bytes ≤ 64 MiB；默认设计 draw call ≤ 300。
 5. 造型体不挂指针事件；命中代理、拖拽路径、aria-label 不动。
+
+## 8. 骨架乔木（阶段 3）
+
+乔木配方可以带 `skeleton: "<id>"`（`src/assets/plants/manifest.json` 里 `role: "skeleton"` 的条目）：树干 / 分枝用 CC0 扫描件的真实网格，
+叶卡 / 花卡仍由本组画笔画，但落在扫描件真实的叶位上。当前两份骨架：`tree-upright`（Poly Haven tree_small_02：桂花 / 紫薇 / 玉兰 /
+`tree:round` / `tree:vase` / `tree:upright` / 类型缺省，场地既有乔木与自定义乔木也走这条）与 `tree-spreading`（island_tree_02：鸡爪槭 / `tree:layered`）。
+
+- **管线**：`scripts/extract-tree-skeleton.mjs`（减面 + diffuse × AO 烘焙 + 叶片连通分量 → 3000 个叶位 → 归一化 → meshopt）→ `.glb`
+  → `TreeSkeleton.skeletonDataFor`（按 gltf 场景缓存的几何 / 材质 / 叶位）→ `skeletonParts.js`（纯函数，与 `groupParts` 同形状）
+  → `PlantBodies.SkeletonCluster`。`silhouette` 必须保留：骨架加载期间与清单里没有这个 id 时退回程序化体型（不叠影）。
+- **配方字段照旧**：`leaf.cards` / `leaf.size` / `bloom.*` / `colorTarget` / `plan.disc` / `wind` / `lod` 语义不变；`bloom.placement`
+  `surface` / `tips` 取外壳叶位（每个高度带里到树轴径向距离前 40%），`scatter` 取全部叶位；`minY` 仍是相对冠层高度带。
+  `stem.kind: "trunk"` 的颜色在骨架路径下不生效（树皮来自扫描贴图），但仍是程序化 fallback 的树干色，不要删。
+- **卡尺寸**：骨架路径把叶 / 花卡统一放大 1.3 倍（`SKELETON_CARD_SCALE`，扫描冠层是"壳"），所以给乔木改 `leaf.size` 时两条路径都要看。
+  掌状叶（`palmate`）法线向上混合 0.55，其余 0.18；卡沿法线外偏 0–0.3 × 卡尺寸"穿"在枝上。
+- **缩放**：y 按目录成株高度，x/z 再乘 clamp(目录冠幅 / 骨架自然冠幅, 0.75, 1.35)；目录冠幅远小于骨架自然冠幅的物种会比目录宽。
+- **预算**：每株骨架 ≈ 19.3k 三角（阴影 ×2），树干 / 分枝按株各一个普通 Mesh（不是 InstancedMesh：带贴图的实例化材质会多一份 program，
+  预算 < 20），实例数与程序化相同（`INSTANCE_BUDGET` 不变）。新增骨架：`npm run extract:skeleton -- <id> <input.gltf> …`，登记进
+  `manifest.json`（`role: "skeleton"`）与 `CREDITS.md`，然后 `npm run shots:skeleton` 自审（docs/plans/2026-09-11-stage3/tree-skeleton/）。

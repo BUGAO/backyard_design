@@ -101,8 +101,15 @@ func defaultValue(value, fallback string) string {
 	return value
 }
 
+// DesignState is the single document a design edits: plants, custom plants,
+// style and — since the layout/design merge — the garden layout itself.
+// Layout is a private copy of the template the design started from; when it
+// is set the server evaluates, briefs and packs against it and TemplateID is
+// only kept as provenance. Designs saved before the merge have no Layout and
+// keep resolving TemplateID against the templates table.
 type DesignState struct {
 	TemplateID   string           `json:"templateId"`
+	Layout       *GardenTemplate  `json:"layout,omitempty"`
 	Plants       []PlantSelection `json:"plants"`
 	CustomPlants []CustomPlant    `json:"customPlants"`
 	Style        DesignStyle      `json:"style"`

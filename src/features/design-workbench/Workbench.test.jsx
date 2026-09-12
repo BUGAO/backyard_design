@@ -210,27 +210,29 @@ describe("Workbench", () => {
     expect(payload.state.plants.some((plant) => plant.plantId.startsWith("custom-"))).toBe(true);
   });
 
-  test("编辑硬景观结构：加平台、改宽度、保存布局时另存内置模板副本", async () => {
+  test("编辑硬景观结构：加平台、改宽度后布局随设计自动保存（不另存模板，没有「保存布局」）", async () => {
     const api = createApi();
-    render(<Workbench api={api} />);
+    render(<Workbench api={api} editorOptions={{ autosaveDelayMs: 30 }} />);
 
     await screen.findByLabelText("交互式 3D 花园场景");
+    expect(screen.queryByRole("button", { name: "保存布局" })).not.toBeInTheDocument();
     await userEvent.click(screen.getByRole("button", { name: "建造模式" }));
+    expect(screen.queryByRole("button", { name: /保存布局|另存为自定义布局/ })).not.toBeInTheDocument();
     await userEvent.click(screen.getByRole("button", { name: "添加平台" }));
 
     // 添加后自动选中，上下文卡出现，可直接改尺寸
     expect(await screen.findByLabelText(/已选中平台/)).toBeInTheDocument();
     fireEvent.change(screen.getByLabelText("宽（米）"), { target: { value: "3.5" } });
 
-    // 内置模板被修改 → 保存布局会另存为自定义副本并应用到当前设计
-    await userEvent.click(screen.getByRole("button", { name: "保存布局" }));
-    await waitFor(() => expect(api.createTemplate).toHaveBeenCalled());
-    const payload = api.createTemplate.mock.calls.at(-1)[0];
-    expect(payload.builtin).toBe(false);
-    expect(payload.structures.some((structure) => structure.kind === "platform" && structure.width === 3.5)).toBe(true);
-    await waitFor(() => expect(api.updateDesign).toHaveBeenCalled());
+    // 布局是设计文档的一部分：自动保存把 state.layout 一起 PUT 回去，目录模板不动
+    await waitFor(() => expect(screen.getByLabelText("保存状态")).toHaveTextContent(/已自动保存/), { timeout: 3000 });
+    expect(api.createTemplate).not.toHaveBeenCalled();
+    expect(api.updateTemplate).not.toHaveBeenCalled();
     const designPayload = api.updateDesign.mock.calls.at(-1)[1];
-    expect(designPayload.state.templateId).toBe("tpl_custom_1");
+    expect(designPayload.state.templateId).toBe("south-backyard-v1");
+    expect(designPayload.state.layout.builtin).toBe(false);
+    expect(designPayload.state.layout.structures.some((structure) => structure.kind === "platform" && structure.width === 3.5)).toBe(true);
+    expect(screen.queryByText(/布局已修改但尚未保存/)).not.toBeInTheDocument();
   });
 
   test("调整挡土墙沿种植带宽度：选中即可改", async () => {
@@ -495,20 +497,58 @@ describe("撤销 / 重做与快捷键", () => {
     expect(screen.getByText("已撤销：恢复默认地形")).toBeInTheDocument();
   });
 
-  test("保存布局后历史清空、撤销按钮禁用", async () => {
+  test("自动保存不清空历史：加平台 → 「有改动」→「已自动保存」，撤销仍可用；⌘S 立即保存", async () => {
     const api = createApi();
-    render(<Workbench api={api} />);
+    render(<Workbench api={api} editorOptions={{ autosaveDelayMs: 30 }} />);
 
     await screen.findByLabelText("交互式 3D 花园场景");
+    const badge = screen.getByLabelText("保存状态");
+    expect(badge).toHaveTextContent(/已自动保存/);
+    const savesBefore = api.updateDesign.mock.calls.length;
     await userEvent.click(screen.getByRole("button", { name: "建造模式" }));
     await userEvent.click(screen.getByRole("button", { name: "添加平台" }));
+    expect(badge).toHaveAttribute("data-status", "dirty");
+    expect(badge).toHaveTextContent("有改动，稍后自动保存");
     const undoButton = screen.getByRole("button", { name: "撤销" });
     expect(undoButton).toBeEnabled();
 
-    await userEvent.click(screen.getByRole("button", { name: "保存布局" }));
-    await waitFor(() => expect(api.createTemplate).toHaveBeenCalled());
-    await waitFor(() => expect(undoButton).toBeDisabled());
-    expect(screen.queryByText("布局已修改但尚未保存 —— 评分仍基于已保存布局。")).not.toBeInTheDocument();
+    await waitFor(() => expect(badge).toHaveAttribute("data-status", "saved"), { timeout: 3000 });
+    expect(api.updateDesign.mock.calls.length).toBe(savesBefore + 1);
+    // 内置布局本来就有一个平台：新加的是第二个
+    const platforms = (call) => call[1].state.layout.structures.filter((structure) => structure.kind === "platform").length;
+    const builtinPlatforms = createBuiltinTemplate().structures.filter((structure) => structure.kind === "platform").length;
+    expect(platforms(api.updateDesign.mock.calls.at(-1))).toBe(builtinPlatforms + 1);
+    expect(undoButton).toBeEnabled();
+
+    // 已是最新：⌘S 不再发请求；撤销后文档又变了 → ⌘S 立即写回（不等延迟）
+    fireEvent.keyDown(window, { key: "s", metaKey: true });
+    await waitFor(() => expect(screen.getByText("设计已保存")).toBeInTheDocument());
+    expect(api.updateDesign.mock.calls.length).toBe(savesBefore + 1);
+    await userEvent.click(undoButton);
+    expect(badge).toHaveAttribute("data-status", "dirty");
+    fireEvent.keyDown(window, { key: "s", metaKey: true });
+    await waitFor(() => expect(api.updateDesign.mock.calls.length).toBe(savesBefore + 2));
+    expect(platforms(api.updateDesign.mock.calls.at(-1))).toBe(builtinPlatforms);
+    await waitFor(() => expect(badge).toHaveAttribute("data-status", "saved"));
+  });
+
+  test("自动保存失败：徽标显示失败并保留改动，恢复后重试成功", async () => {
+    const api = createApi();
+    api.updateDesign.mockRejectedValueOnce(new Error("网络断开"));
+    render(<Workbench api={api} editorOptions={{ autosaveDelayMs: 30 }} />);
+
+    await screen.findByLabelText("交互式 3D 花园场景");
+    const badge = screen.getByLabelText("保存状态");
+    await userEvent.click(screen.getByRole("button", { name: "建造模式" }));
+    await userEvent.click(screen.getByRole("button", { name: "添加平台" }));
+    await waitFor(() => expect(badge).toHaveAttribute("data-status", "error"), { timeout: 3000 });
+    expect(badge).toHaveTextContent("保存失败，将自动重试：网络断开");
+    expect(screen.getByLabelText(/已选中平台/)).toBeInTheDocument();
+
+    // 手动保存立即重试（不等退避计时器）
+    await userEvent.click(screen.getByRole("button", { name: "保存设计" }));
+    await waitFor(() => expect(badge).toHaveAttribute("data-status", "saved"), { timeout: 3000 });
+    expect(screen.getByText("设计已保存")).toBeInTheDocument();
   });
 
   test("恢复版本是一条可撤销的历史", async () => {
@@ -635,7 +675,7 @@ describe("表面与平面符号（阶段 2A 集成）", () => {
     expect(screen.getByLabelText("表面类型")).toHaveValue("deck");
     expect(signature(scene)).toMatch(/surface-\d+:-?[\d.]+:-?[\d.]+:3:2\.4:rectangle:deck:$/);
     expect(screen.getByText("已把木平台 1放到画布上")).toBeInTheDocument();
-    expect(screen.getByText("布局已修改但尚未保存 —— 评分仍基于已保存布局。")).toBeInTheDocument();
+    expect(screen.getByLabelText("保存状态")).toHaveAttribute("data-status", "dirty");
   });
 
   test("平面视角多出「平面符号」开关：切换只改画法，签名不变；回到环绕视角后开关消失", async () => {
@@ -694,7 +734,7 @@ describe("从库拖入画布（SEAM:drop-zone）与不叠放的落点", () => {
     expect(screen.getByRole("button", { name: "撤销" })).toHaveAttribute("title", expect.stringContaining("添加灌木月季"));
   });
 
-  test("拖入平台 payload：选中平台并进入未保存布局；不带本应用 MIME 的拖入不拦截", async () => {
+  test("拖入平台 payload：选中平台并标记有改动；不带本应用 MIME 的拖入不拦截", async () => {
     render(<Workbench api={createApi()} />);
     const scene = await screen.findByLabelText("交互式 3D 花园场景");
     await userEvent.click(screen.getByRole("button", { name: "建造模式" }));
@@ -709,7 +749,7 @@ describe("从库拖入画布（SEAM:drop-zone）与不叠放的落点", () => {
     expect(drop.defaultPrevented).toBe(true);
     expect(await screen.findByLabelText(/已选中平台/)).toBeInTheDocument();
     expect(signature(scene)).toContain("platform-");
-    expect(screen.getByText("布局已修改但尚未保存 —— 评分仍基于已保存布局。")).toBeInTheDocument();
+    expect(screen.getByLabelText("保存状态")).toHaveAttribute("data-status", "dirty");
   });
 
   test("连续点击两个植物库按钮：两组的第 1 株不再落在同一点", async () => {

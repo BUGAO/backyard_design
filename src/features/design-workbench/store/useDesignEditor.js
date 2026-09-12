@@ -45,7 +45,13 @@ const selectHistoryView = (s) => ({
 //   - 植物刷（F5）：armBrush（按住 B，非粘性）/ toggleStickyBrush（面板「用X刷种」）写 interactionStore.brush；
 //     GardenWorld 据此挂 BrushCatcher，每次落株经 onBrushStamp → appendSpecimen；一笔 = 一条「刷种X（N 株）」历史
 //     （onDragStart 记下笔前株数，onDragEnd 算差）。刷子跟着选中走：选中换成别的对象 / 离开种植模式 / 组消失即收刷。
-export function useDesignEditor(api) {
+//   - 单文档 + 自动保存（阶段 3）：布局住在 state.layout（打开旧设计时把目录模板拷成私有布局），植物与布局同一条历史、
+//     同一次保存；文档任何变化后 autosaveDelayMs 内 PUT 回服务端（失败按 AUTOSAVE_RETRY_MS 退避重试），切换 / 新建 /
+//     删除设计与保存版本前先 flushSave，页面隐藏 / 关闭时用 keepalive 立即发一次；saveState 给顶栏显示。
+export const AUTOSAVE_DELAY_MS = 800;
+export const AUTOSAVE_RETRY_MS = [3000, 8000, 20000];
+
+export function useDesignEditor(api, { autosaveDelayMs = AUTOSAVE_DELAY_MS } = {}) {
   const [store] = useState(() => createEditorStore());
   const sceneApiRef = useRef(null);
   const bridgeRef = useRef(null);
@@ -58,9 +64,16 @@ export function useDesignEditor(api) {
   const [comparisonVersionId, setComparisonVersionId] = useState("");
   const [status, setStatus] = useState("正在加载工作台…");
   const [error, setError] = useState("");
+  // { status: "idle" | "saved" | "dirty" | "saving" | "error", savedAt, error }
+  const [saveState, setSaveState] = useState({ status: "idle", savedAt: null, error: "" });
+  const saveRef = useRef({ savedJson: null, inflight: null, queued: false, timer: null, retries: 0 });
+  const designRef = useRef(null);
+  const stateRef = useRef(null);
 
   const { templates, plants } = useStore(store, (s) => s.catalog);
-  const { state, layoutDirty } = useStore(store, (s) => s.doc);
+  const { state } = useStore(store, (s) => s.doc);
+  designRef.current = design;
+  stateRef.current = state;
   const selection = useStore(store, (s) => s.selection);
   const extra = useStore(store, (s) => s.extra);
   const editTarget = useStore(store, (s) => s.editTarget);
@@ -111,13 +124,24 @@ export function useDesignEditor(api) {
   }, [api]);
 
   async function openDesign(nextDesign, templateList = store.getState().catalog.templates, mounted = true) {
-    const designTemplate = templateList.find((candidate) => candidate.id === nextDesign.state?.templateId)
+    // 离开当前设计前把未保存的改动写回（同一设计重新打开也一样）
+    if (designRef.current) await flushSave();
+    const rawState = nextDesign.state || createDefaultState();
+    // 设计自带的布局优先；旧设计（没有 layout）把目录模板拷成私有布局，从此布局随设计一起保存
+    const designTemplate = rawState.layout
+      || templateList.find((candidate) => candidate.id === rawState.templateId)
       || templateList.find((candidate) => candidate.builtin)
       || null;
-    const nextState = withNormalizedState(designTemplate, nextDesign.state || createDefaultState());
+    const layout = rawState.layout || (designTemplate ? { ...cloneTemplate(designTemplate), builtin: false } : undefined);
+    const nextState = withNormalizedState(designTemplate, layout ? { ...rawState, layout } : rawState);
     if (!mounted) return;
+    // 打开即视为已保存基线：归一化 / 拷布局本身不触发一次写回，第一次真正的编辑才保存
+    clearAutosaveTimer();
+    saveRef.current.savedJson = JSON.stringify(nextState);
+    saveRef.current.retries = 0;
+    setSaveState({ status: "saved", savedAt: nextDesign.updatedAt ? Date.parse(nextDesign.updatedAt) || null : null, error: "" });
     setDesign(nextDesign);
-    actions.loadDocument({ state: nextState, templateDraft: null, layoutDirty: false });
+    actions.loadDocument({ state: nextState });
     const [nextEvaluation, nextVersions] = await Promise.all([
       api.evaluateState(nextState),
       api.listVersions(nextDesign.id)
@@ -140,6 +164,84 @@ export function useDesignEditor(api) {
     }, 180);
     return () => window.clearTimeout(timeout);
   }, [api, design, state]);
+
+  // —— 自动保存 ——
+  function clearAutosaveTimer() {
+    const ref = saveRef.current;
+    if (ref.timer) window.clearTimeout(ref.timer);
+    ref.timer = null;
+  }
+
+  // 立即把当前文档写回服务端（已是最新则不发请求）。返回 Promise<boolean>：是否成功（或无需保存）。
+  // 进行中的写回未结束时只排队一次，结束后若文档又变了再发。失败：saveState.error + 退避重试。
+  function flushSave(options = {}) {
+    const ref = saveRef.current;
+    clearAutosaveTimer();
+    const target = designRef.current;
+    if (!target) return Promise.resolve(false);
+    const json = JSON.stringify(stateRef.current);
+    if (json === ref.savedJson) {
+      setSaveState((current) => (current.status === "saved" || current.status === "saving" ? current : { ...current, status: "saved" }));
+      return Promise.resolve(true);
+    }
+    if (ref.inflight) {
+      ref.queued = true;
+      return ref.inflight;
+    }
+    setSaveState((current) => ({ ...current, status: "saving" }));
+    ref.inflight = (async () => {
+      try {
+        const updated = await api.updateDesign(target.id, { name: target.name, state: JSON.parse(json) }, options);
+        ref.savedJson = json;
+        ref.retries = 0;
+        setDesigns((current) => current.map((candidate) => (candidate.id === updated.id ? { ...candidate, name: updated.name, updatedAt: updated.updatedAt } : candidate)));
+        setSaveState({ status: "saved", savedAt: Date.now(), error: "" });
+        return true;
+      } catch (saveError) {
+        const delay = AUTOSAVE_RETRY_MS[Math.min(ref.retries, AUTOSAVE_RETRY_MS.length - 1)];
+        ref.retries += 1;
+        ref.lastError = saveError.message;
+        setSaveState((current) => ({ ...current, status: "error", error: saveError.message }));
+        clearAutosaveTimer();
+        ref.timer = window.setTimeout(() => flushSave(), delay);
+        return false;
+      } finally {
+        ref.inflight = null;
+        if (ref.queued) {
+          ref.queued = false;
+          if (JSON.stringify(stateRef.current) !== ref.savedJson) flushSave();
+        }
+      }
+    })();
+    return ref.inflight;
+  }
+
+  // 文档变化 → 标脏并重排一次延迟写回（拖拽 / 连续键入期间只重排计时器，松手后才发）。
+  useEffect(() => {
+    if (!design) return undefined;
+    const ref = saveRef.current;
+    if (JSON.stringify(state) === ref.savedJson) return undefined;
+    setSaveState((current) => (current.status === "saving" ? current : { ...current, status: "dirty" }));
+    clearAutosaveTimer();
+    ref.timer = window.setTimeout(() => flushSave(), autosaveDelayMs);
+    return clearAutosaveTimer;
+  }, [design, state, autosaveDelayMs]);
+
+  // 页面隐藏 / 关闭：keepalive 立即写回（fetch keepalive 在卸载后仍会完成）。
+  useEffect(() => {
+    function onHide() {
+      if (document.visibilityState === "hidden") flushSave({ keepalive: true });
+    }
+    function onPageHide() {
+      flushSave({ keepalive: true });
+    }
+    document.addEventListener("visibilitychange", onHide);
+    window.addEventListener("pagehide", onPageHide);
+    return () => {
+      document.removeEventListener("visibilitychange", onHide);
+      window.removeEventListener("pagehide", onPageHide);
+    };
+  }, []);
 
   // 植物刷跟随选中：选中不再是刷子所在组、离开种植模式、组被删除 → 收刷（sticky 与否都一样）。
   useEffect(() => {
@@ -355,7 +457,7 @@ export function useDesignEditor(api) {
   // —— 带状态栏反馈的包装 ——
 
   function resetTerrain() {
-    if (actions.resetTerrain()) setStatus("已恢复默认后院地形（记得保存布局）");
+    if (actions.resetTerrain()) setStatus("已恢复默认后院地形");
   }
 
   // 种植 / 建造切换：进行中的多边形绘制先取消（绘制只在建造模式有意义；否则它的监听会继续在种植模式里落顶点）。
@@ -517,63 +619,22 @@ export function useDesignEditor(api) {
     }
   }
 
-  // —— 布局保存（服务端往返；成功后整体装载、历史清空） ——
-
-  async function saveLayout() {
-    const snapshot = store.getState();
-    const currentTemplate = selectTemplate(snapshot);
-    const savedTemplate = selectSavedTemplate(snapshot);
-    if (!currentTemplate) return;
-    setError("");
-    try {
-      const payload = cloneTemplate(currentTemplate);
-      let saved;
-      let templateId = snapshot.doc.state.templateId;
-      if (currentTemplate.builtin || !payload.id) {
-        delete payload.id;
-        payload.builtin = false;
-        if (savedTemplate?.builtin && payload.name === savedTemplate.name) {
-          payload.name = `${savedTemplate.name}（自定义副本）`;
-        }
-        saved = await api.createTemplate(payload);
-        templateId = saved.id;
-        if (design) {
-          const nextState = { ...store.getState().doc.state, templateId };
-          const updated = await api.updateDesign(design.id, { name: design.name, state: nextState });
-          setDesign(updated);
-          setDesigns((current) => current.map((candidate) => candidate.id === updated.id ? updated : candidate));
-        }
-      } else {
-        saved = await api.updateTemplate(payload.id, payload);
-      }
-      const nextTemplates = await api.listTemplates();
-      actions.setCatalog({ templates: nextTemplates });
-      actions.loadDocument(
-        { state: { ...store.getState().doc.state, templateId }, templateDraft: null, layoutDirty: false },
-        { keepSelection: true }
-      );
-      setStatus(`花园布局「${saved.name}」已保存`);
-    } catch (saveError) {
-      setError(saveError.message);
-    }
-  }
-
   // —— 设计 / 版本 ——
 
+  // 顶栏「保存设计」/ ⌘S：立即写回（平时每次改动后都会自动保存）。
   async function saveDesign() {
-    if (!design) return;
+    if (!design) return false;
     setError("");
-    const updated = await api.updateDesign(design.id, { name: design.name, state: store.getState().doc.state });
-    const nextEvaluation = await api.evaluateDesign(design.id);
-    setDesign(updated);
-    setDesigns((current) => current.map((candidate) => candidate.id === updated.id ? updated : candidate));
-    setEvaluation(nextEvaluation);
-    setStatus("设计已保存");
+    const ok = await flushSave();
+    if (ok) setStatus("设计已保存");
+    else setStatus("保存失败，稍后自动重试");
+    return ok;
   }
 
   async function saveVersion() {
     if (!design) return;
-    await saveDesign();
+    setError("");
+    if (!(await flushSave())) throw new Error(saveRef.current.lastError || "设计尚未保存成功，无法保存版本");
     const version = await api.createVersion(design.id, {
       name: `版本 ${versions.length + 1}`,
       notes: versionNotes
@@ -586,8 +647,10 @@ export function useDesignEditor(api) {
   // 恢复版本是一条可撤销的整体替换。
   function restoreVersion(version) {
     setSelectedVersion(version);
+    // 版本快照带自己的布局（单文档）；更早的版本没有 layout 时沿用当前布局
+    const snapshot = version.snapshot?.layout ? version.snapshot : { ...version.snapshot, layout: selectTemplate(store.getState()) };
     actions.replaceDocument(
-      { state: withNormalizedState(selectTemplate(store.getState()), version.snapshot) },
+      { state: withNormalizedState(snapshot.layout, snapshot) },
       { label: `恢复${version.name}` }
     );
     setEvaluation(version.evaluation);
@@ -609,6 +672,9 @@ export function useDesignEditor(api) {
   async function deleteCurrentDesign() {
     if (!design) return;
     if (!window.confirm(`确认删除设计「${design.name}」及其所有版本？此操作不可恢复。`)) return;
+    // 要删的设计不再写回：取消计时器并把当前文档视为已保存，避免删除后补发一次 PUT
+    clearAutosaveTimer();
+    saveRef.current.savedJson = JSON.stringify(stateRef.current);
     await api.deleteDesign(design.id);
     const remaining = designs.filter((candidate) => candidate.id !== design.id);
     setDesigns(remaining);
@@ -651,7 +717,7 @@ export function useDesignEditor(api) {
     design,
     state,
     template,
-    layoutDirty,
+    saveState,
     evaluation,
     versions,
     selectedVersion,
@@ -729,7 +795,7 @@ export function useDesignEditor(api) {
     placeFromPalette,
     resetTerrain,
     switchEditTarget,
-    saveLayout,
+    flushSave,
     saveDesign,
     saveVersion,
     restoreVersion,

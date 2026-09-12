@@ -530,3 +530,143 @@ func TestBuiltinTemplateExposesStairPathAsSurface(t *testing.T) {
 		}
 	}
 }
+
+// Layout/design single document: a design owns a private copy of its layout,
+// evaluation follows that copy, the catalog template stays untouched, and a
+// broken inline layout is rejected before it can be stored.
+func TestDesignOwnsItsLayoutAsASingleDocument(t *testing.T) {
+	s, err := store.Open(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	server := httptest.NewServer(api.NewRouter(s))
+	defer server.Close()
+
+	resp, err := http.Post(server.URL+"/api/designs", "application/json", bytes.NewBufferString(`{"name":"单文档"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("expected 201, got %d", resp.StatusCode)
+	}
+	var created domain.Design
+	if err := json.NewDecoder(resp.Body).Decode(&created); err != nil {
+		t.Fatal(err)
+	}
+	if created.State.Layout == nil {
+		t.Fatal("expected the new design to embed its layout")
+	}
+	if created.State.Layout.ID != "south-backyard-v1" || created.State.Layout.Builtin {
+		t.Fatalf("expected a non-builtin private copy of the builtin template, got id=%q builtin=%v", created.State.Layout.ID, created.State.Layout.Builtin)
+	}
+	hasStairPath := func(layout *domain.GardenTemplate) bool {
+		for _, surface := range layout.Surfaces {
+			if surface.ID == "stair-path" {
+				return true
+			}
+		}
+		return false
+	}
+	if !hasStairPath(created.State.Layout) {
+		t.Fatal("expected the embedded layout to carry the builtin stair path")
+	}
+
+	// A plant on the stair path is a hard warning while the private layout keeps the path…
+	state := created.State
+	state.Plants = append(state.Plants, domain.PlantSelection{ID: "camellia", PlantID: "camellia", X: 0, Z: 0.65, Count: 1, Color: "#c85a7a", Enabled: true, Specimens: []domain.PlantSpecimen{{ID: "camellia-1", X: 0, Z: 0.65}}})
+	putDesign := func(state domain.DesignState) *http.Response {
+		body, _ := json.Marshal(map[string]any{"name": "单文档", "state": state})
+		req, _ := http.NewRequest(http.MethodPut, server.URL+"/api/designs/"+created.ID, bytes.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		putResp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return putResp
+	}
+	hasPathClearance := func() bool {
+		evalResp, err := http.Post(server.URL+"/api/designs/"+created.ID+"/evaluate", "application/json", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer evalResp.Body.Close()
+		var evaluation domain.RuleEvaluation
+		if err := json.NewDecoder(evalResp.Body).Decode(&evaluation); err != nil {
+			t.Fatal(err)
+		}
+		for _, warning := range evaluation.HardWarnings {
+			if warning.Code == "path_clearance" {
+				return true
+			}
+		}
+		return false
+	}
+	putResp := putDesign(state)
+	putResp.Body.Close()
+	if putResp.StatusCode != http.StatusOK {
+		t.Fatalf("expected 200 from design update, got %d", putResp.StatusCode)
+	}
+	if !hasPathClearance() {
+		t.Fatal("expected a path_clearance warning while the private layout still has the stair path")
+	}
+
+	// …and disappears once the design's own layout drops the path — without touching the catalog template.
+	layout := *created.State.Layout
+	layout.Surfaces = nil
+	state.Layout = &layout
+	putResp = putDesign(state)
+	putResp.Body.Close()
+	if putResp.StatusCode != http.StatusOK {
+		t.Fatalf("expected 200 from design update, got %d", putResp.StatusCode)
+	}
+	if hasPathClearance() {
+		t.Fatal("expected no path_clearance warning after the design removed the path from its own layout")
+	}
+	templateResp, err := http.Get(server.URL + "/api/templates/south-backyard-v1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer templateResp.Body.Close()
+	var builtin domain.GardenTemplate
+	if err := json.NewDecoder(templateResp.Body).Decode(&builtin); err != nil {
+		t.Fatal(err)
+	}
+	if !hasStairPath(&builtin) || !builtin.Builtin {
+		t.Fatal("editing a design's private layout must not modify the builtin template")
+	}
+
+	// Versions snapshot the layout with the plants.
+	versionResp, err := http.Post(server.URL+"/api/designs/"+created.ID+"/versions", "application/json", bytes.NewBufferString(`{"name":"v1"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer versionResp.Body.Close()
+	var version domain.DesignVersion
+	if err := json.NewDecoder(versionResp.Body).Decode(&version); err != nil {
+		t.Fatal(err)
+	}
+	if version.Snapshot.Layout == nil || hasStairPath(version.Snapshot.Layout) {
+		t.Fatal("expected the version snapshot to carry the design's private layout (without the path)")
+	}
+
+	// An invalid inline layout is rejected.
+	broken := *created.State.Layout
+	broken.Surfaces = []domain.SpatialArea{{ID: "bad", Name: "坏小径", Shape: "polygon", Surface: "path", Points: [][2]float64{{0, 0}, {1, 1}}}}
+	state.Layout = &broken
+	putResp = putDesign(state)
+	putResp.Body.Close()
+	if putResp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("expected 400 for an invalid inline layout, got %d", putResp.StatusCode)
+	}
+	evalBody, _ := json.Marshal(state)
+	evalResp, err := http.Post(server.URL+"/api/evaluate", "application/json", bytes.NewReader(evalBody))
+	if err != nil {
+		t.Fatal(err)
+	}
+	evalResp.Body.Close()
+	if evalResp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("expected 400 from /api/evaluate for an invalid inline layout, got %d", evalResp.StatusCode)
+	}
+}

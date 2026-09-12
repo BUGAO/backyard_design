@@ -60,7 +60,7 @@ import { dedupeSelectionItems, normalizeSelectionItem, sameSelectionItem, select
 // 编辑器 store（zustand vanilla，每个 Workbench 实例一份）。
 //
 // 状态：
-//   doc        { state, templateDraft, layoutDirty } —— 唯一入历史的部分
+//   doc        { state } —— 唯一入历史的部分（state.layout 是设计自带的布局，布局与植物同一份文档、同一条历史）
 //   history    见 history.js
 //   selection  null | { kind: "plant"|"structure"|"terrace"|"area"|"exclusion"|"surface", id, index?, vertexIndex? }
 //              （vertexIndex：选中了多边形区域的某个顶点；Delete 删该点、方向键微调该点）
@@ -103,7 +103,7 @@ export function createEditorStore({ catalog = {}, limit = 100, now = Date.now, s
 
     function savedTemplateFor(doc) {
       const { templates } = get().catalog;
-      return templates.find((candidate) => candidate.id === doc.state.templateId) || templates.find((candidate) => candidate.builtin) || null;
+      return doc.state.layout || templates.find((candidate) => candidate.id === doc.state.templateId) || templates.find((candidate) => candidate.builtin) || null;
     }
 
     // 整个选择集（selection + extra）按新文档校正；返回可直接 set 的 { selection, extra }。
@@ -168,7 +168,7 @@ export function createEditorStore({ catalog = {}, limit = 100, now = Date.now, s
     }
 
     return {
-      doc: { state: initialState || createDefaultState(), templateDraft: null, layoutDirty: false },
+      doc: { state: initialState || createDefaultState() },
       history: createHistory(limit),
       selection: null,
       extra: [],
@@ -180,10 +180,10 @@ export function createEditorStore({ catalog = {}, limit = 100, now = Date.now, s
       setCatalog(patch) {
         set((s) => ({ catalog: { ...s.catalog, ...patch } }));
       },
-      // 整体替换 + 清空历史 + 关闭批次；openDesign / saveLayout 用。
+      // 整体替换 + 清空历史 + 关闭批次；openDesign 用。
       loadDocument(doc, { keepSelection = false } = {}) {
         const s = get();
-        const nextDoc = { state: doc.state ?? s.doc.state, templateDraft: doc.templateDraft ?? null, layoutDirty: !!doc.layoutDirty };
+        const nextDoc = { state: doc.state ?? s.doc.state };
         set({ doc: nextDoc, history: createHistory(limit), ...(keepSelection ? reconcileSet(s, nextDoc) : { selection: null, extra: [] }) });
       },
       // 可撤销的整体替换（一条历史）；restoreVersion 用。

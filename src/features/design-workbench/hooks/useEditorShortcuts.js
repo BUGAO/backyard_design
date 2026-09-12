@@ -55,6 +55,11 @@ export function dispatchShortcut(event, handlers) {
     handlers.selectAll?.();
     return true;
   }
+  // ⌘S 立即保存（平时每次改动后自动保存）：总是拦截，浏览器的「存储网页」在编辑器里没有意义
+  if (modifier && lower === "s") {
+    handlers.save?.();
+    return true;
+  }
   if (modifier || event.altKey) return false;
 
   if (key === "Delete" || key === "Backspace") return !!handlers.deleteSelection?.();

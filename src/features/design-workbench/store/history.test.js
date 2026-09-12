@@ -16,7 +16,7 @@ import {
   undoLabel
 } from "./history.js";
 
-const doc = (n) => ({ state: { n }, templateDraft: null, layoutDirty: false });
+const doc = (n) => ({ state: { n } });
 
 describe("history 内核", () => {
   test("record → undo → redo 基本往返；新提交清空 future", () => {

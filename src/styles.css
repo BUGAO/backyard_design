@@ -314,19 +314,34 @@ input[type="file"] {
   color: #fff;
 }
 
-.layout-dirty-hint {
-  background: var(--accent-soft);
-  border: 1px solid rgba(217, 164, 65, 0.5);
+/* 顶栏保存状态徽标（阶段 3 自动保存）：颜色只按 data-status 变，文案见 Workbench.saveStateLabel */
+.save-state {
+  align-items: center;
+  border: 1px solid rgba(46, 107, 70, 0.25);
   border-radius: 999px;
-  color: #8a5a1d;
+  color: var(--primary-deep);
+  display: inline-flex;
   font-size: 12.5px;
   font-weight: 600;
-  left: 50%;
-  padding: 5px 14px;
-  position: absolute;
-  top: 108px;
-  transform: translateX(-50%);
-  z-index: 35;
+  gap: 5px;
+  max-width: 260px;
+  overflow: hidden;
+  padding: 5px 11px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.save-state[data-status="dirty"],
+.save-state[data-status="saving"] {
+  background: var(--accent-soft);
+  border-color: rgba(217, 164, 65, 0.5);
+  color: #8a5a1d;
+}
+
+.save-state[data-status="error"] {
+  background: #fbe4e1;
+  border-color: rgba(196, 66, 52, 0.45);
+  color: #8f2a1f;
 }
 
 /* 左右浮动面板 */

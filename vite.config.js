@@ -17,6 +17,8 @@ export default defineConfig({
   },
   test: {
     environment: "jsdom",
-    setupFiles: "./src/test/setup.js"
+    setupFiles: "./src/test/setup.js",
+    // 并行 agent 的 worktree（.claude/worktrees/*）也带着整套测试，不能被主仓库的 vitest 收进来
+    exclude: ["**/node_modules/**", "**/dist/**", "**/.claude/**"]
   }
 });

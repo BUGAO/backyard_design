@@ -1,6 +1,6 @@
 // 撤销/重做内核：纯函数、与 React 和 zustand 无关。
 //
-// Doc   = { state, templateDraft, layoutDirty } —— 三者作为一个不可变整体入栈
+// Doc   = { state } —— 作为一个不可变整体入栈（state.layout 是设计自带的布局）
 // Entry = { doc, label, key, at }               —— doc 是"变更前"快照，label 描述该变更
 //
 // 三种把多次变更合成一条历史的机制：

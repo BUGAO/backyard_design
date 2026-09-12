@@ -5,10 +5,10 @@
 //      → 在下层草坪空白处点四下 → Enter 闭合：签名多出一段 polygon:path、四个吸附到 0.1m 网格的顶点，
 //      平面标签「小径 1」出现，选中卡显示「顶点 4 个」。
 //   2. 拖第 0 个顶点向东 100px（拖拽中 data-dragging="true"）：签名里第一个点变化、锚点归心；⌃Z 撤销后签名逐字复原。
-//   3. 「保存布局」（评估基于已保存布局）→ 种植模式 → 「添加山茶」attach → 点在小径中央落下 → 「查看规则评分」
+//   3. 等自动保存（布局与设计同一份文档，评估直接按当前布局）→ 种植模式 → 「添加山茶」attach → 点在小径中央落下 → 「查看规则评分」
 //      里出现「山茶 阻挡了「小径 1」的通行净空」硬警告（需要 Go 服务的规则引擎）。
 // 用法：GARDEN_VERIFY_URL=http://127.0.0.1:5173/ GARDEN_VERIFY_OUT=dist/verify/polygon node scripts/verify-polygon.mjs
-// 会写库（保存布局 → 另存内置模板副本并更新设计的 templateId）：请用 scratch DB（GARDEN_DB_PATH=dist/verify/garden-verify.db）。
+// 会写库（自动保存把设计自带的布局写回）：请用 scratch DB（GARDEN_DB_PATH=dist/verify/garden-verify.db）。
 
 import { mkdirSync } from "node:fs";
 
@@ -170,9 +170,8 @@ try {
   assert((await status()).startsWith("已撤销："), `status should report the undo, got "${await status()}"`);
   console.log(`vertex drag: (${vertex0[0]}, ${vertex0[1]}) → (${draggedAbsolute[0][0]}, ${draggedAbsolute[0][1]}), undo restored the signature`);
 
-  // —— 3. 保存布局 → 种植模式 → 山茶落在小径中央 → 通行净空硬警告 ——
-  await page.locator("header").getByRole("button", { name: "保存布局" }).click();
-  await page.getByText(/花园布局「.*」已保存/).waitFor({ state: "visible", timeout: 10000 });
+  // —— 3. 等自动保存落地 → 种植模式 → 山茶落在小径中央 → 通行净空硬警告 ——
+  await page.getByLabel("保存状态").filter({ hasText: /已自动保存/ }).waitFor({ state: "visible", timeout: 10000 });
   await page.waitForTimeout(400);
   await page.getByRole("button", { name: "种植模式" }).click();
   await page.waitForTimeout(200);

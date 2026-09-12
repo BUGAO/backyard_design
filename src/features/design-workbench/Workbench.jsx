@@ -1,4 +1,4 @@
-import { ChevronLeft, ChevronRight, Save } from "lucide-react";
+import { AlertTriangle, Check, ChevronLeft, ChevronRight, CloudUpload, Save } from "lucide-react";
 import { useRef, useState } from "react";
 
 import { SelectionCard } from "./cards/SelectionCard.jsx";
@@ -43,8 +43,11 @@ import { VersionReview } from "./VersionReview.jsx";
 // 阶段 2B 接线（植物刷，F5）：
 //   SEAM:brush                快捷键 B 按住 / 松开 ↔ editor.armBrush / disarmBrush，Esc 退出（exitBrush，在取消加选之前）；
 //                             植物列表行「用X刷种」↔ editor.toggleStickyBrush；GardenScene 的 onBrushStamp ↔ editor.brushStamp
-export function Workbench({ api }) {
-  const editor = useDesignEditor(api);
+// 阶段 3 接线（单文档 + 自动保存）：
+//   SEAM:autosave             布局住在设计里（state.layout），不再有「保存布局」按钮与"未保存布局"提示；顶栏 SaveState 显示
+//                             editor.saveState（已自动保存 / 有改动 / 保存中 / 失败重试），「保存设计」与 ⌘S 走 editor.saveDesign 立即写回
+export function Workbench({ api, editorOptions }) {
+  const editor = useDesignEditor(api, editorOptions);
   const brush = useInteraction(selectBrush); // SEAM:brush
   // SEAM:shortcuts
   const [legendOpen, setLegendOpen] = useState(false);
@@ -60,6 +63,8 @@ export function Workbench({ api }) {
     nudgeSelection: editor.nudgeSelection,
     rotateSelection: editor.rotateSelection,
     cancelPlacement: editor.cancelPlacement,
+    // SEAM:autosave
+    save: () => editor.saveDesign().catch((saveError) => editor.setError(saveError.message)),
     // SEAM:multi-select
     duplicateSelection: editor.duplicateSelection,
     selectAll: editor.selectAll,
@@ -86,7 +91,7 @@ export function Workbench({ api }) {
     design,
     state,
     template,
-    layoutDirty,
+    saveState,
     evaluation,
     versions,
     selectedVersion,
@@ -131,7 +136,6 @@ export function Workbench({ api }) {
     insertVertex,
     resetTerrain,
     switchEditTarget,
-    saveLayout,
     saveDesign,
     saveVersion,
     restoreVersion,
@@ -170,7 +174,7 @@ export function Workbench({ api }) {
     }
     setView(next);
   }
-  // 脏提示条（layoutDirty）不参与测量：文档编辑不能改变插入量，否则建造模式拖拽的第一帧就会重设相机。
+  // 保存状态（saveState）不参与测量：文档编辑不能改变插入量，否则建造模式拖拽的第一帧就会重设相机。
   const insets = useOverlayInsets(
     shellRef,
     { leftRef, rightRef, topbarRef, modeRef },
@@ -278,14 +282,11 @@ export function Workbench({ api }) {
               legendOpen={legendOpen}
               setLegendOpen={setLegendOpen}
             />
-            <button type="button" onClick={() => saveDesign().catch((saveError) => setError(saveError.message))}>
+            {/* SEAM:autosave */}
+            <SaveStateBadge saveState={saveState} />
+            <button type="button" onClick={() => saveDesign().catch((saveError) => setError(saveError.message))} aria-label="保存设计" title="立即保存（⌘S）；每次改动后也会自动保存">
               <Save size={15} /> 保存设计
             </button>
-            {layoutDirty ? (
-              <button type="button" className="accent" onClick={saveLayout} aria-label="保存布局">
-                <Save size={15} /> 保存布局
-              </button>
-            ) : null}
             <button
               type="button"
               className={`score-pill${(evaluation?.overallScore ?? 100) < 70 ? " low" : ""}`}
@@ -302,7 +303,6 @@ export function Workbench({ api }) {
         </header>
 
         {error ? <p className="error-banner studio-error">{error}</p> : null}
-        {layoutDirty ? <p className="layout-dirty-hint">布局已修改但尚未保存 —— 评分仍基于已保存布局。</p> : null}
 
         <aside ref={leftRef} className={`studio-panel studio-left${leftOpen ? "" : " collapsed"}`}>
           <button type="button" className="panel-collapse" onClick={() => setLeftOpen((current) => !current)} aria-label={leftOpen ? "收起左侧面板" : "展开左侧面板"}>
@@ -332,7 +332,6 @@ export function Workbench({ api }) {
           {leftOpen && editTarget === "build" ? (
             <BuildPanel
               template={template}
-              layoutDirty={layoutDirty}
               onMeta={setTemplateMeta}
               onAddBed={addBed}
               onAddExclusion={addExclusion}
@@ -340,7 +339,6 @@ export function Workbench({ api }) {
               onAddStructure={addStructure}
               onDrawPolygon={drawPolygonArea}
               onReset={resetTerrain}
-              onSave={saveLayout}
             />
           ) : null}
           {leftOpen ? selectionCard : null}{/* SEAM:selection-card-dock */}
@@ -396,5 +394,35 @@ export function Workbench({ api }) {
         {leftOpen ? null : selectionCard}
       </main>
     </EditorStoreProvider>
+  );
+}
+
+// 顶栏保存状态（SEAM:autosave）：文案与 data-status 供验收脚本读取。
+export function saveStateLabel(saveState) {
+  switch (saveState?.status) {
+    case "saving":
+      return "保存中…";
+    case "dirty":
+      return "有改动，稍后自动保存";
+    case "error":
+      return `保存失败，将自动重试${saveState.error ? `：${saveState.error}` : ""}`;
+    case "saved": {
+      const at = saveState.savedAt ? new Date(saveState.savedAt) : null;
+      const time = at && !Number.isNaN(at.getTime()) ? ` ${String(at.getHours()).padStart(2, "0")}:${String(at.getMinutes()).padStart(2, "0")}` : "";
+      return `已自动保存${time}`;
+    }
+    default:
+      return "";
+  }
+}
+
+function SaveStateBadge({ saveState }) {
+  const label = saveStateLabel(saveState);
+  if (!label) return null;
+  const Icon = saveState.status === "error" ? AlertTriangle : saveState.status === "saved" ? Check : CloudUpload;
+  return (
+    <span className="save-state" data-status={saveState.status} role="status" aria-label="保存状态" title={label}>
+      <Icon size={13} /> {label}
+    </span>
   );
 }

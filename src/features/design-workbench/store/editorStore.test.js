@@ -140,20 +140,20 @@ describe("editorStore", () => {
     expect(selectTemplate(store.getState()).zones.some((zone) => zone.id === bedId)).toBe(true);
   });
 
-  test("addStructure → undo：selection 清空、layoutDirty 回到 false、redo 恢复同一 id", () => {
+  test("addStructure → undo：selection 清空、私有布局（state.layout）随历史回退、redo 恢复同一 id", () => {
     const { store } = setup();
     const { addStructure, undo, redo } = store.getState();
-    expect(store.getState().doc.layoutDirty).toBe(false);
+    expect(store.getState().doc.state.layout).toBeUndefined();
     addStructure("platform");
     const { selection } = store.getState();
     expect(selection.kind).toBe("structure");
-    expect(store.getState().doc.layoutDirty).toBe(true);
+    // 首次编辑目录模板：拷成设计私有布局（builtin false），与植物同一份文档
+    expect(store.getState().doc.state.layout).toMatchObject({ id: "south-backyard-v1", builtin: false });
     expect(selectUndoLabel(store.getState())).toBe("添加平台");
 
     expect(undo()).toBe("添加平台");
     expect(store.getState().selection).toBeNull();
-    expect(store.getState().doc.layoutDirty).toBe(false);
-    expect(store.getState().doc.templateDraft).toBeNull();
+    expect(store.getState().doc.state.layout).toBeUndefined();
 
     expect(redo()).toBe("添加平台");
     expect(selectTemplate(store.getState()).structures.some((structure) => structure.id === selection.id)).toBe(true);
@@ -168,7 +168,7 @@ describe("editorStore", () => {
     expect(selectCanRedo(store.getState())).toBe(true);
 
     select({ kind: "plant", id: "rose", index: null });
-    loadDocument({ state: createDefaultState(), templateDraft: null, layoutDirty: false }, { keepSelection: true });
+    loadDocument({ state: createDefaultState() }, { keepSelection: true });
     expect(selectCanUndo(store.getState())).toBe(false);
     expect(selectCanRedo(store.getState())).toBe(false);
     expect(store.getState().history.batchDepth).toBe(0);
@@ -311,7 +311,7 @@ describe("editorStore", () => {
     expect(deck).toMatchObject({ name: "木平台 1", shape: "rectangle", surface: "deck", width: 3, depth: 2.4 });
     expect(store.getState().selection).toEqual({ kind: "surface", id: deck.id });
     expect(selectUndoLabel(store.getState())).toBe("添加木平台");
-    expect(store.getState().doc.layoutDirty).toBe(true);
+    expect(store.getState().doc.state.layout.surfaces.at(-1)).toBe(deck);
 
     expect(addSurface("deck", { x: 1.02, z: -2.51 })).toBe(true);
     const second = surfaces().at(-1);
@@ -397,8 +397,7 @@ describe("editorStore", () => {
     expect(setTemplateMeta({ widthM: 12.8 })).toBe(false);
     expect(updateZone("sunny-side-beds", { light: "full-sun" })).toBe(false);
     expect(store.getState().doc).toBe(before);
-    expect(store.getState().doc.layoutDirty).toBe(false);
-    expect(store.getState().doc.templateDraft).toBeNull();
+    expect(store.getState().doc.state.layout).toBeUndefined();
 
     const roseBefore = rose(store);
     expect(movePlant("rose", roseBefore.x, roseBefore.z, { moveSpecimens: true })).toBe(false);
@@ -415,7 +414,7 @@ describe("editorStore", () => {
 
     // 真正的变化照常记录
     expect(updateTemplateItem("terrace", "upper-terrace", { elevation: terrace.elevation + 0.1 }, { coalesce: false })).toBe(true);
-    expect(store.getState().doc.layoutDirty).toBe(true);
+    expect(store.getState().doc.state.layout).toBeTruthy();
     expect(past(store)).toHaveLength(2);
   });
 

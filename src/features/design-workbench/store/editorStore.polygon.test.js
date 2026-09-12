@@ -45,7 +45,7 @@ describe("editorStore：addPolygonArea", () => {
     expect(store.getState().selection).toEqual({ kind: "area", id: bed.id });
     expect(selectUndoLabel(store.getState())).toBe("添加多边形种植床");
     expect(past(store)).toHaveLength(1);
-    expect(store.getState().doc.layoutDirty).toBe(true);
+    expect(store.getState().doc.state.layout).toBeTruthy();
   });
 
   test("表面按材质计数命名并带 surface；禁植区「禁植区 N」；两点 / 自交 / 未知种类或材质不入历史", () => {

@@ -94,7 +94,6 @@ describe("useDesignEditor：库按钮的 attach 模式", () => {
     });
     const target = { kind: "structure", id: result.current.selection.id };
     expect(structures(result).some((structure) => structure.id === target.id)).toBe(true);
-    expect(result.current.layoutDirty).toBe(true);
 
     act(() => {
       result.current.onDragEnd(target, { cancelled: true, mode: "attach" });
@@ -102,7 +101,6 @@ describe("useDesignEditor：库按钮的 attach 模式", () => {
     expect(structures(result).some((structure) => structure.id === target.id)).toBe(false);
     expect(result.current.selection).toBeNull();
     expect(result.current.canUndo).toBe(false);
-    expect(result.current.layoutDirty).toBe(false);
     expect(result.current.status).toBe("已取消添加平台");
   });
 
@@ -470,7 +468,7 @@ describe("useDesignEditor：多边形绘制门面", () => {
     expect(result.current.selection).toEqual({ kind: "surface", id: path.id });
     expect(result.current.undoLabel).toBe("添加小径");
     expect(result.current.status).toBe("已添加小径 1");
-    expect(result.current.layoutDirty).toBe(true);
+    expect(result.current.state.layout.surfaces.at(-1)).toBe(path);
 
     act(() => {
       outcome = result.current.commitPolygon({ areaKind: "area" }, [[0, 0], [2, 2], [2, 0], [0, 2]]);

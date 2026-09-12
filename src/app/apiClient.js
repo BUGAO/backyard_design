@@ -25,7 +25,8 @@ export function createApiClient() {
     getImageProviders: () => request("/api/image-providers"),
     listDesigns: () => request("/api/designs"),
     createDesign: (payload) => request("/api/designs", { method: "POST", body: JSON.stringify(payload) }),
-    updateDesign: (id, payload) => request(`/api/designs/${id}`, { method: "PUT", body: JSON.stringify(payload) }),
+    // keepalive：页面隐藏 / 关闭时的最后一次自动保存（fetch 在页面卸载后仍会完成）
+    updateDesign: (id, payload, { keepalive = false } = {}) => request(`/api/designs/${id}`, { method: "PUT", body: JSON.stringify(payload), keepalive }),
     deleteDesign: (id) => request(`/api/designs/${id}`, { method: "DELETE" }),
     evaluateDesign: (id) => request(`/api/designs/${id}/evaluate`, { method: "POST" }),
     evaluateState: (state) => request("/api/evaluate", { method: "POST", body: JSON.stringify(state) }),

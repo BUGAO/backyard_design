@@ -2,14 +2,17 @@ import { canRedo, canUndo, redoLabel, undoLabel } from "./history.js";
 
 // 编辑器 store 的派生读取。全部是 (storeState) => value 的纯函数，可直接传给 useStore。
 
+// 布局与设计是同一份文档（阶段 3）：设计自带的 state.layout 就是它的布局；旧设计没有 layout 时
+// 按 templateId 查目录，再退回内置模板。selectTemplate 与 selectSavedTemplate 同义（不再有"未保存的布局草稿"）。
 export const selectSavedTemplate = (s) =>
-  s.catalog.templates.find((candidate) => candidate.id === s.doc.state.templateId)
+  s.doc.state.layout
+  || s.catalog.templates.find((candidate) => candidate.id === s.doc.state.templateId)
   || s.catalog.templates.find((candidate) => candidate.builtin)
   || null;
 
 export const selectBuiltinTemplate = (s) => s.catalog.templates.find((candidate) => candidate.builtin) || null;
 
-export const selectTemplate = (s) => s.doc.templateDraft || selectSavedTemplate(s);
+export const selectTemplate = selectSavedTemplate;
 
 // Client-side mirror of domain.CustomPlant.Profile so custom plants render
 // and space correctly before the next server round-trip.

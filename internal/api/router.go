@@ -54,12 +54,44 @@ func NewRouter(s *store.Store) http.Handler {
 // templateFor resolves the garden template a design state references,
 // falling back to the builtin template.
 func (s *Server) templateFor(state domain.DesignState) domain.GardenTemplate {
+	if state.Layout != nil {
+		layout := *state.Layout
+		if layout.ID == "" {
+			layout.ID = state.TemplateID
+		}
+		return layout
+	}
 	if state.TemplateID != "" {
 		if template, err := s.store.GetTemplate(state.TemplateID); err == nil {
 			return template
 		}
 	}
 	return catalog.DefaultGardenTemplate()
+}
+
+// validateState rejects an inline layout that fails the template checks
+// (polygon sanity, ids) so a bad autosave can never poison later evaluations.
+func validateState(state domain.DesignState) error {
+	if state.Layout == nil {
+		return nil
+	}
+	return spatial.ValidateTemplate(*state.Layout)
+}
+
+// withEmbeddedLayout copies the resolved template into the state so the
+// design owns its layout from the first save on (layout/design single
+// document). The copy is no longer the catalog's builtin entry.
+func (s *Server) withEmbeddedLayout(state domain.DesignState) domain.DesignState {
+	if state.Layout != nil {
+		return state
+	}
+	layout := s.templateFor(state)
+	layout.Builtin = false
+	state.Layout = &layout
+	if state.TemplateID == "" {
+		state.TemplateID = layout.ID
+	}
+	return state
 }
 
 func (s *Server) evaluateState(w http.ResponseWriter, r *http.Request) {
@@ -70,6 +102,10 @@ func (s *Server) evaluateState(w http.ResponseWriter, r *http.Request) {
 	var state domain.DesignState
 	if err := json.NewDecoder(r.Body).Decode(&state); err != nil {
 		writeError(w, http.StatusBadRequest, "无效的设计状态")
+		return
+	}
+	if err := validateState(state); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
 	writeJSON(w, http.StatusOK, rules.Evaluate(state, s.plants, s.templateFor(state)))
@@ -178,7 +214,11 @@ func (s *Server) designsHandler(w http.ResponseWriter, r *http.Request) {
 			// A design on a custom template starts empty.
 			state = domain.DesignState{TemplateID: req.TemplateID, Plants: []domain.PlantSelection{}, CustomPlants: []domain.CustomPlant{}, Style: catalog.DefaultDesignState().Style}
 		}
-		design, err := s.store.CreateDesign(req.Name, state)
+		if err := validateState(state); err != nil {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		design, err := s.store.CreateDesign(req.Name, s.withEmbeddedLayout(state))
 		writeResultWithStatus(w, http.StatusCreated, design, err)
 	default:
 		w.WriteHeader(http.StatusMethodNotAllowed)
@@ -204,6 +244,10 @@ func (s *Server) designHandler(w http.ResponseWriter, r *http.Request) {
 			}
 			if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 				writeError(w, http.StatusBadRequest, "无效的请求体")
+				return
+			}
+			if err := validateState(req.State); err != nil {
+				writeError(w, http.StatusBadRequest, err.Error())
 				return
 			}
 			design, err := s.store.UpdateDesign(id, req.Name, req.State)

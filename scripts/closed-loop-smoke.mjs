@@ -42,17 +42,22 @@ try {
   const after = await scene.getAttribute("data-scene-signature");
   if (before === after) throw new Error("expected scene signature to change after nudging plant");
 
-  // 建造模式：加平台 → 高度步进 → 恢复默认地形 → 保存布局
+  // 建造模式：加平台 → 高度步进 → 恢复默认地形 → 布局随设计自动保存（阶段 3 单文档：没有「保存布局」）
   await page.getByRole("button", { name: "建造模式" }).click();
   await page.getByRole("button", { name: "添加平台" }).click();
   await page.getByLabel(/已选中平台/).waitFor({ state: "visible", timeout: 10000 });
   await page.getByRole("button", { name: "增加高（米）" }).click();
-  await page.getByText("布局已修改但尚未保存", { exact: false }).waitFor({ state: "visible", timeout: 10000 });
+  const saveState = page.getByLabel("保存状态");
+  if ((await page.locator("header").getByRole("button", { name: "保存布局" }).count()) !== 0) throw new Error("「保存布局」按钮不应再存在（布局随设计自动保存）");
   await page.getByRole("button", { name: "恢复默认后院地形" }).click();
-  await page.locator("header").getByRole("button", { name: "保存布局" }).click();
-  await page.getByText(/花园布局「.*」已保存/).waitFor({ state: "visible", timeout: 10000 });
+  await saveState.filter({ hasText: /已自动保存/ }).waitFor({ state: "visible", timeout: 10000 });
+  const savedDesigns = await page.evaluate(async () => (await fetch("/api/designs")).json());
+  const savedName = await page.getByLabel("选择设计").inputValue();
+  const saved = savedDesigns.find((design) => design.id === savedName) || savedDesigns[0];
+  if (!saved?.state?.layout) throw new Error("自动保存后设计应自带布局（state.layout）");
+  if (saved.state.layout.structures.some((structure) => structure.kind === "platform")) throw new Error("恢复默认地形后平台应已从设计自带布局里移除");
 
-  console.log("closed-loop smoke: 版本、brief、评审记录、效果图、清单、无模式植物编辑与布局另存链路全部通过");
+  console.log("closed-loop smoke: 版本、brief、评审记录、效果图、清单、无模式植物编辑与布局自动保存链路全部通过");
 } finally {
   await browser.close();
 }

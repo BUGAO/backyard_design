@@ -1,10 +1,11 @@
-import { PenTool, Plus, RotateCcw, Save } from "lucide-react";
+import { PenTool, Plus, RotateCcw } from "lucide-react";
 
 import { NumberField } from "../fields.jsx";
 import { paletteDragProps } from "../interaction/paletteDrag.js";
 import { STRUCTURE_KIND_LABELS, SURFACE_OPTIONS, structureKindLabel } from "../labels.js";
 
-// —— 建造面板（建造模式的左侧抽屉）：结构库、种植区域、表面、花园尺寸、恢复默认地形、保存布局 ——
+// —— 建造面板（建造模式的左侧抽屉）：结构库、种植区域、表面、花园尺寸、恢复默认地形 ——
+// 布局是设计文档的一部分（阶段 3 单文档）：这里的每个改动与植物一样进历史、随设计自动保存，没有单独的「保存布局」。
 // 结构库 / 矩形与圆形区域按钮：点击 → 添加后吸附到指针（attach 模式，Workbench 负责）；按钮内的 <span> 可直接拖到画布。
 // 「多边形种植床 / 多边形禁植区」与表面（小径 / 铺装 / 砾石 / 草坪 / 木平台）按钮：点击 → onDrawPolygon(spec) 进入画布逐点绘制
 // （Enter 闭合、Esc 取消）；表面把手拖到画布仍放一块默认矩形。
@@ -19,21 +20,14 @@ function PaletteHandle({ payload, icon: Icon = Plus, children }) {
   );
 }
 
-export function BuildPanel({ template, layoutDirty, onMeta, onAddBed, onAddExclusion, onAddTerrace, onAddStructure, onDrawPolygon, onReset, onSave }) {
+export function BuildPanel({ template, onMeta, onAddBed, onAddExclusion, onAddTerrace, onAddStructure, onDrawPolygon, onReset }) {
   if (!template) return <p className="summary-text">布局加载中…</p>;
   return (
     <section className="panel layout-panel">
       <div className="panel-head">
         <h2>建造</h2>
-        <button type="button" onClick={onSave} aria-label={template.builtin ? "另存为自定义布局" : "保存布局"}>
-          <Save size={15} /> {template.builtin ? "另存为自定义布局" : "保存布局"}
-        </button>
       </div>
-      <p className="summary-text">建造模式下植物不会挡点击：点选/拖拽挡土墙、台阶、台地、种植床即可编辑，高度在左下卡片里调。</p>
-      {template.builtin ? (
-        <p className="summary-text">当前是内置模板。地形/结构修改在保存时会另存为自定义布局，并自动应用到当前设计。</p>
-      ) : null}
-      {layoutDirty ? <p className="summary-text warning-text">有未保存的布局修改。</p> : null}
+      <p className="summary-text">建造模式下植物不会挡点击：点选/拖拽挡土墙、台阶、台地、种植床即可编辑，高度在左下卡片里调。布局属于当前设计，改动会和植物一起自动保存。</p>
       <h3 className="layout-subtitle">结构库<span className="subtitle-note">（点击后跟着指针放置，或直接拖到画布）</span></h3>
       <div className="layout-add-grid">
         {Object.keys(STRUCTURE_KIND_LABELS).map((kind) => (

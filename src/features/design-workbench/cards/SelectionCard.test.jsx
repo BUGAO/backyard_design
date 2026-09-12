@@ -108,10 +108,10 @@ describe("SelectionCard：多边形顶点与「转为多边形」", () => {
 
   test("「删除顶点」与顶点坐标输入走 store（删到三角形后按钮禁用）；矩形 / 圆形的「转为多边形」把轮廓换成多边形", async () => {
     const { store } = renderCard({ kind: "surface", id: "stair-path", vertexIndex: 0 });
-    const points = () => store.getState().doc.templateDraft.surfaces.find((surface) => surface.id === "stair-path").points;
+    const points = () => store.getState().doc.state.layout.surfaces.find((surface) => surface.id === "stair-path").points;
     fireEvent.change(screen.getByLabelText("顶点 X"), { target: { value: "-1.3" } });
     expect(points()).toHaveLength(6);
-    expect(store.getState().doc.templateDraft.surfaces.find((surface) => surface.id === "stair-path").x).not.toBe(0);
+    expect(store.getState().doc.state.layout.surfaces.find((surface) => surface.id === "stair-path").x).not.toBe(0);
     await userEvent.click(screen.getByRole("button", { name: "删除顶点" }));
     expect(points()).toHaveLength(5);
     expect(store.getState().selection).toEqual({ kind: "surface", id: "stair-path" });
@@ -125,7 +125,7 @@ describe("SelectionCard：多边形顶点与「转为多边形」", () => {
 
     const rect = renderCard({ kind: "area", id: "sunny-west-bed" });
     await userEvent.click(screen.getByRole("button", { name: "转为多边形" }));
-    const bed = rect.store.getState().doc.templateDraft.plantableAreas.find((area) => area.id === "sunny-west-bed");
+    const bed = rect.store.getState().doc.state.layout.plantableAreas.find((area) => area.id === "sunny-west-bed");
     expect(bed.shape).toBe("polygon");
     expect(bed.points).toHaveLength(4);
     expect(bed).not.toHaveProperty("width");

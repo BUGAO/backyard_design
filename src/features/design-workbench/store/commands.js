@@ -33,7 +33,7 @@ import { findPlantGroup, nextPlantGroupId, plantGroupId } from "../plantGroups.j
 import { dedupeSelectionItems, sameSelectionItem } from "./selectionSet.js";
 
 // 文档变更命令：每个命令签名 (doc, ctx, ...args) => doc'，纯函数、不改入参。
-//   doc = { state, templateDraft, layoutDirty }
+//   doc = { state }（state.layout 是设计自带的布局：布局与设计是同一份文档，阶段 3）
 //   ctx = { template, savedTemplate, plantsById, builtin }（由 store 在执行时从当前状态取，消除陈旧闭包）
 // 返回原 doc 引用表示"没有变化"，store 据此跳过历史记录。
 // 历史条目持有旧 doc 的引用，命令绝不能原地修改 doc.state；模板变更只改克隆体。
@@ -246,13 +246,14 @@ export function addCustomPlantCommand(doc, { template }, custom, at, groupId = n
 
 export function editTemplateCommand(doc, { template }, mutate) {
   if (!template) return doc;
-  // ctx.template 已是 templateDraft || savedTemplate
+  // ctx.template 已是 state.layout || 目录模板；改动写回 state.layout（首次编辑目录模板时即拷成设计私有布局）
   const serialized = JSON.stringify(template);
   const next = JSON.parse(serialized);
   mutate(next);
-  // 没有实际变化（步进到下限、同值输入、移到同一坐标）返回原 doc：不入历史、不置脏。
+  // 没有实际变化（步进到下限、同值输入、移到同一坐标）返回原 doc：不入历史。
   if (JSON.stringify(next) === serialized) return doc;
-  return { ...doc, templateDraft: next, layoutDirty: true };
+  next.builtin = false;
+  return withState(doc, { ...doc.state, layout: next });
 }
 
 export function moveTemplateItemCommand(doc, ctx, kind, id, x, z) {
@@ -513,7 +514,7 @@ export function reconcileSelection(selection, doc, savedTemplate) {
     if (!plant) return null;
     return Number.isInteger(selection.index) && selection.index >= plant.count ? { ...selection, index: null } : selection;
   }
-  const item = findTemplateItem(doc.templateDraft || savedTemplate, selection.kind, selection.id);
+  const item = findTemplateItem(doc.state.layout || savedTemplate, selection.kind, selection.id);
   if (!item) return null;
   if (Number.isInteger(selection.vertexIndex) && !(isPolygon(item) && selection.vertexIndex >= 0 && selection.vertexIndex < item.points.length)) {
     return { kind: selection.kind, id: selection.id };

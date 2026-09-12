@@ -50,14 +50,14 @@ afterEach(() => {
 });
 
 describe("地面种类与颜色", () => {
-  test("五种地面各有底色、粗糙度、凹凸强度与米制贴图尺寸；草坪 / 床土 / 台地面沿用旧平涂色", () => {
+  test("五种地面各有底色、粗糙度、凹凸强度与米制贴图尺寸；床土沿用旧平涂色，草坪 / 台地面在阶段 3 压深", () => {
     expect(GROUND_KINDS).toEqual(["lawn", "soil", "mulch", "terrace", "gravel"]);
     for (const table of [GROUND_COLORS, GROUND_ROUGHNESS, GROUND_BUMP_SCALE, GROUND_TILE_METRES]) {
       expect(Object.keys(table)).toEqual(GROUND_KINDS);
     }
-    expect(GROUND_COLORS.lawn).toBe("#91aa68");
+    expect(GROUND_COLORS.lawn).toBe("#78984d");
     expect(GROUND_COLORS.soil).toBe("#8a6f4d");
-    expect(GROUND_COLORS.terrace).toBe("#a3b578");
+    expect(GROUND_COLORS.terrace).toBe("#8aa25c");
     expect(GROUND_TEXTURE_SIZE).toBe(512);
     for (const kind of GROUND_KINDS) {
       expect(GROUND_TILE_METRES[kind]).toBeGreaterThan(0);
@@ -192,7 +192,7 @@ describe("材质缓存", () => {
     expect(lawn.map).toBeNull();
     expect(lawn.bumpMap).toBeNull();
     expect(lawn.roughnessMap).toBeNull();
-    expect(lawn.color.getHexString()).toBe("91aa68");
+    expect(lawn.color.getHexString()).toBe(GROUND_COLORS.lawn.slice(1));
     expect(lawn.roughness).toBe(GROUND_ROUGHNESS.lawn);
     expect(lawn.metalness).toBe(0);
     expect(getGroundMaterial("lawn")).toBe(lawn);

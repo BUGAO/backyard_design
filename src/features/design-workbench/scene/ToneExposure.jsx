@@ -7,7 +7,9 @@ import { useEffect } from "react";
 //   - 平面（正交）：Environment 的平面灯光（环境 0.9 + 无阴影平行光 1.6）按曝光 1.0 设计，纸底 / 网格 / 足迹对比
 //     由 verify-plan-mode 的像素断言把关，保持 PLAN_EXPOSURE = 1。
 // 只在 Canvas 内挂载（GardenWorld）；jsdom 测试里 GardenScene 用占位 div 代替 Canvas，本组件不会被渲染。
-export const ORBIT_EXPOSURE = 0.8;
+// 阶段 3：0.8 → 0.74。草坪压深后整园仍偏"过曝"（挡土墙灰白、远处草坪发亮），再降一档让草坪 / 床土的饱和度回来、
+// 阴影对比略强；植物卡的烘焙明暗在 0.72–0.85 之间都能接受（阶段 2C 曝光探针 dist/verify/exposure-probe）。
+export const ORBIT_EXPOSURE = 0.74;
 export const PLAN_EXPOSURE = 1;
 
 export function exposureFor(view) {

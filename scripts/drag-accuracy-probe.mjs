@@ -23,7 +23,7 @@ import { createProbe } from "./lib/garden-verify.mjs";
 const S = process.env.PROBE_OUT || "dist/drag-probe"; mkdirSync(S, { recursive: true });
 const browser = await chromium.launch();
 const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
-await page.goto("http://127.0.0.1:5173/");
+await page.goto(process.env.GARDEN_VERIFY_URL || "http://127.0.0.1:5173/");
 await page.waitForSelector(".scene-panel canvas");
 await page.waitForFunction(() => document.querySelector(".status-pill")?.textContent === "就绪", null, { timeout: 20000 });
 await page.waitForTimeout(2500);

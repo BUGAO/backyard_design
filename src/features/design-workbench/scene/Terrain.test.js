@@ -8,6 +8,7 @@ import { DRAW_COLORS, drawPreviewColor, drawPreviewFillOpacity, drawPreviewGeome
 import { isSoftwareRenderer, isSoftwareRendererName } from "./markers.jsx";
 import { polygonHandleLayout } from "./PolygonHandles.jsx";
 import { SURFACE_COLORS, SURFACE_TILE_METRES, resetSurfaceMaterials, surfaceColor, surfaceMaterialFor } from "./surfaceMaterials.js";
+import { GROUND_COLORS } from "./ground.js";
 import { AREA_CIRCLE_SEGMENTS, areaOutline, areaOutlineKey, isLawnMiss, selectedPolygonArea } from "./Terrain.jsx";
 
 // 草坪底座的「点空」判定（r3f click 事件：delta = 按下到松开移动的像素，intersections 按距离排序、
@@ -161,14 +162,14 @@ describe("绘制预览几何", () => {
     expect(drawPreviewColor(undefined)).toBe(DRAW_COLORS.area);
   });
 
-  test("描边色与填充色分开：草坪描边压暗到离草坪地面（#91aa68）足够远，床 / 禁植区描边与填充同色；草坪 / 砾石填充更实", () => {
+  test("描边色与填充色分开：草坪描边压暗到离草坪地面（GROUND_COLORS.lawn）足够远，床 / 禁植区描边与填充同色；草坪 / 砾石填充更实", () => {
     const rgb = (hex) => [1, 3, 5].map((offset) => parseInt(hex.slice(offset, offset + 2), 16));
     const distance = (a, b) => Math.hypot(...rgb(a).map((channel, index) => channel - rgb(b)[index]));
     const lawn = { areaKind: "surface", surface: "lawn" };
     expect(drawPreviewColor(lawn)).toBe(SURFACE_COLORS.lawn);
-    expect(distance(drawPreviewColor(lawn), "#91aa68")).toBeLessThan(25);
+    expect(distance(drawPreviewColor(lawn), GROUND_COLORS.lawn)).toBeLessThan(25);
     expect(drawPreviewStroke(lawn)).not.toBe(drawPreviewColor(lawn));
-    expect(distance(drawPreviewStroke(lawn), "#91aa68")).toBeGreaterThan(60);
+    expect(distance(drawPreviewStroke(lawn), GROUND_COLORS.lawn)).toBeGreaterThan(60);
     expect(drawPreviewStroke({ areaKind: "area" })).toBe(DRAW_COLORS.area);
     expect(drawPreviewStroke({ areaKind: "exclusion" })).toBe(DRAW_COLORS.exclusion);
     expect(drawPreviewStroke(undefined)).toBe(DRAW_COLORS.area);
@@ -182,7 +183,7 @@ describe("表面材质", () => {
   test("五种表面各有底色与米制贴图尺寸；未知种类退回小径", () => {
     expect(Object.keys(SURFACE_COLORS)).toEqual(SURFACE_KINDS);
     expect(Object.keys(SURFACE_TILE_METRES)).toEqual(SURFACE_KINDS);
-    expect(surfaceColor("lawn")).toBe("#9cb86f");
+    expect(surfaceColor("lawn")).toBe("#80a055");
     expect(surfaceColor("nope")).toBe(SURFACE_COLORS.path);
     expect(SURFACE_Y).toBeGreaterThan(0);
   });

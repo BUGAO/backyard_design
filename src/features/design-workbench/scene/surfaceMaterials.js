@@ -14,7 +14,7 @@ export const SURFACE_COLORS = {
   path: "#c9b99a",
   paving: "#b9b3a6",
   gravel: "#cfc6b2",
-  lawn: "#9cb86f",
+  lawn: "#80a055",
   deck: "#a87c4f"
 };
 

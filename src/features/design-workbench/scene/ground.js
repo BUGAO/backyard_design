@@ -14,12 +14,13 @@ import * as THREE from "three";
 
 export const GROUND_KINDS = ["lawn", "soil", "mulch", "terrace", "gravel"];
 
-// 底色：草坪 / 床土 / 台地面沿用旧平涂色（验证脚本按颜色采样草坪与床）
+// 底色：床土 / 护根 / 砾石沿用旧平涂色；草坪 / 台地面在阶段 3 压深加饱和（旧 #91aa68 / #a3b578 在太阳 1.9 + PMREM
+// 下被 ACES 抬成粉白薄荷色——用户反馈"草坪偏淡"）。验证脚本只按相对色差采样草坪（平移跟随 / 纸底对比），不写死数值。
 export const GROUND_COLORS = {
-  lawn: "#91aa68",
+  lawn: "#78984d",
   soil: "#8a6f4d",
   mulch: "#6b4a34",
-  terrace: "#a3b578",
+  terrace: "#8aa25c",
   gravel: "#cfc6b2"
 };
 

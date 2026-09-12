@@ -9,6 +9,7 @@ import {
   TEXTURE_BYTE_BUDGET,
   TEXTURE_LIMIT,
   cacheSizes,
+  drawTextureOverride,
   getCardDepthMaterial,
   getCardMaterial,
   getCardTexture,
@@ -16,6 +17,7 @@ import {
   issueMaterial,
   issuedMaterialCount,
   luminanceOf,
+  parseTextureOverrideName,
   pruneTextures,
   releaseMaterial,
   resetFoliageCache,
@@ -25,6 +27,8 @@ import {
   textureBudget,
   textureBytesFor,
   textureKey,
+  textureOverrideFor,
+  textureOverrideTable,
   textureSizeFor,
   textureStats
 } from "../../foliage.js";
@@ -217,5 +221,50 @@ describe("foliage.js：贴图 / 材质缓存", () => {
     resetFoliageCache();
     expect(cacheSizes()).toEqual({ textures: 0, materials: 0, depthMaterials: 0, solids: 0, live: 0 });
     expect(issuedMaterialCount()).toBe(0);
+  });
+});
+
+describe("foliage.js：贴图覆盖目录（阶段 3）", () => {
+  test("文件名解析：<painter>.png / <painter>.tint.png，其它忽略；覆盖表按画笔键索引", () => {
+    expect(parseTextureOverrideName("../../assets/plants/textures/peony-bomb.png")).toEqual({ painter: "peony-bomb", tint: false });
+    expect(parseTextureOverrideName("cup-large.tint.png")).toEqual({ painter: "cup-large", tint: true });
+    expect(parseTextureOverrideName("README.md")).toBeNull();
+    expect(parseTextureOverrideName("peony-bomb.raw.jpg")).toBeNull();
+    expect(parseTextureOverrideName("Peony.png")).toBeNull();
+    const table = textureOverrideTable({
+      "../../assets/plants/textures/mophead.png": "/assets/mophead-abc.png",
+      "../../assets/plants/textures/cup-large.tint.png": "/assets/cup-large-def.png",
+      "../../assets/plants/textures/notes.txt": "/assets/notes.txt"
+    });
+    expect(table).toEqual({ mophead: { url: "/assets/mophead-abc.png", tint: false }, "cup-large": { url: "/assets/cup-large-def.png", tint: true } });
+    // 仓库里的覆盖目录默认为空：任何画笔都没有覆盖，程序化画笔照常
+    expect(textureOverrideFor("mophead")).toBeNull();
+  });
+
+  test("drawTextureOverride：原样铺满整张卡；tint 时乘以选色再用 destination-in 恢复 alpha", () => {
+    const calls = [];
+    const ctx = {
+      globalCompositeOperation: "source-over",
+      fillStyle: "",
+      clearRect: (...args) => calls.push(["clearRect", ...args]),
+      drawImage: (image, ...args) => calls.push(["drawImage", image.id, ...args]),
+      fillRect: (...args) => calls.push(["fillRect", ctx.globalCompositeOperation, ctx.fillStyle, ...args])
+    };
+    const image = { id: "img" };
+    drawTextureOverride(ctx, image, 256);
+    expect(calls).toEqual([["clearRect", 0, 0, 256, 256], ["drawImage", "img", 0, 0, 256, 256]]);
+    expect(ctx.globalCompositeOperation).toBe("source-over");
+
+    calls.length = 0;
+    const ops = [];
+    ctx.drawImage = (image, ...args) => {
+      ops.push(ctx.globalCompositeOperation);
+      calls.push(["drawImage", image.id, ...args]);
+    };
+    drawTextureOverride(ctx, image, 128, { tint: true, color: "#d96f85" });
+    expect(calls.map((call) => call[0])).toEqual(["clearRect", "drawImage", "fillRect", "drawImage"]);
+    expect(calls[2]).toEqual(["fillRect", "multiply", "#d96f85", 0, 0, 128, 128]);
+    expect(ops).toEqual(["source-over", "destination-in"]);
+    expect(ctx.globalCompositeOperation).toBe("source-over");
   });
 });

@@ -7,6 +7,10 @@
 // 画大卡 / 细构图的画笔标 painter.textureSize = CARD_TEXTURE_SIZE（512px）。46 种同场（物种画廊）时贴图总量
 // 才能落在 64 MiB 预算内（阶段 2C 复审 perf-2c-01）。
 // 贴图只在渲染路径里生成：没有 Canvas 2D（jsdom、受限环境）时材质退回纯色，模块加载不碰 document。
+// 贴图覆盖（阶段 3，替代"AI 生成花叶贴图需要 API key"）：src/assets/plants/textures/<painterKey>.png 存在时，
+// 该画笔的卡先用画笔画出占位，再异步把 PNG 画进同一张 CanvasTexture（needsUpdate）；<painterKey>.tint.png 表示
+// 图是中性色 / 白底花，按组选色做乘法染色（alpha 不变）。PNG 来源不限：scripts/gen-plant-textures.mjs（无 key 的
+// Pollinations / 本地 SD / 有 key 的 OpenAI、Gemini）、CC0 照片抠图、手绘。见 docs/plans/2026-09-11-stage3/03-texture-workaround.md。
 // 缓存上限 TEXTURE_LIMIT：超出时淘汰最早创建且当前没有活着的实例化部件引用的贴图（retain / release 计数）。
 // 淘汰在插入新键之前做，且跳过"已装进 InstancedMesh 但尚未 retain"的材质（InstancedCards 在渲染期创建网格时
 // issueMaterial，layout effect 里 retain 后 settleIssuedMaterials 清掉待定集），否则一次挂 46 组时同一次渲染里
@@ -29,6 +33,58 @@ export function textureBytesFor(size) {
   return Math.round(size * size * 4 * (4 / 3));
 }
 export const TEXTURE_BYTES = textureBytesFor(CARD_TEXTURE_SIZE);
+
+// 贴图覆盖表：文件名 → 打包后的 URL（构建期确定；没有文件时是空对象，运行时零开销）
+const TEXTURE_OVERRIDE_URLS = import.meta.glob("../../assets/plants/textures/*.png", { eager: true, query: "?url", import: "default" });
+
+// "<painterKey>.png" → { painter, tint: false }；"<painterKey>.tint.png" → { painter, tint: true }；其它文件名忽略（null）
+export function parseTextureOverrideName(fileName) {
+  const match = /^([a-z][a-z0-9-]*)(\.tint)?\.png$/.exec(String(fileName || "").split("/").pop() || "");
+  return match ? { painter: match[1], tint: Boolean(match[2]) } : null;
+}
+
+export function textureOverrideTable(urls = TEXTURE_OVERRIDE_URLS) {
+  const table = {};
+  for (const [file, url] of Object.entries(urls)) {
+    const parsed = parseTextureOverrideName(file);
+    if (parsed) table[parsed.painter] = { url, tint: parsed.tint };
+  }
+  return table;
+}
+
+const TEXTURE_OVERRIDES = textureOverrideTable();
+
+export function textureOverrideFor(painterKey) {
+  return TEXTURE_OVERRIDES[painterKey] || null;
+}
+
+// 把覆盖图画进卡贴图的画布：等比铺满整张卡；tint 时乘以选色（multiply 只改颜色，再用 destination-in 恢复原图 alpha）
+export function drawTextureOverride(ctx, image, size, { tint = false, color = "#ffffff" } = {}) {
+  ctx.globalCompositeOperation = "source-over";
+  ctx.clearRect(0, 0, size, size);
+  ctx.drawImage(image, 0, 0, size, size);
+  if (tint) {
+    ctx.globalCompositeOperation = "multiply";
+    ctx.fillStyle = color;
+    ctx.fillRect(0, 0, size, size);
+    ctx.globalCompositeOperation = "destination-in";
+    ctx.drawImage(image, 0, 0, size, size);
+    ctx.globalCompositeOperation = "source-over";
+  }
+}
+
+// 异步装载覆盖图（渲染路径专用；jsdom 没有可用的 Image 解码，直接跳过）
+function applyTextureOverride(target, texture, painterKey, color, size) {
+  const override = textureOverrideFor(painterKey);
+  if (!override || typeof Image === "undefined" || import.meta.env?.MODE === "test") return;
+  const image = new Image();
+  image.decoding = "async";
+  image.onload = () => {
+    drawTextureOverride(target.ctx, image, size, { tint: override.tint, color: normalizeColor(color) });
+    texture.needsUpdate = true;
+  };
+  image.src = override.url;
+}
 
 const textureCache = new Map(); // textureKey → { texture, bytes }
 const materialCache = new Map(); // materialKey → material
@@ -112,6 +168,7 @@ export function getCardTexture(painterKey, color, { species } = {}) {
     texture.wrapS = THREE.ClampToEdgeWrapping;
     texture.wrapT = THREE.ClampToEdgeWrapping;
     texture.userData.key = key;
+    applyTextureOverride(target, texture, painterKey, color, size);
   }
   textureCache.set(key, { texture, bytes: texture ? textureBytesFor(size) : 0 });
   return texture;

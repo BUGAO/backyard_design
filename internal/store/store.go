@@ -20,11 +20,21 @@ type Store struct {
 	db *sql.DB
 }
 
+// Open opens (or creates) the SQLite database. Autosave (stage 3) writes the
+// design on every edit while evaluations read concurrently, so the pool is
+// pinned to a single connection and the busy timeout is raised: with the
+// default pool a PUT racing a read surfaced as "database is locked
+// (SQLITE_BUSY)" in the UI. WAL keeps readers from blocking that writer.
 func Open(path string) (*Store, error) {
-	db, err := sql.Open("sqlite", path)
+	dsn := path
+	if path != ":memory:" {
+		dsn = path + "?_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)"
+	}
+	db, err := sql.Open("sqlite", dsn)
 	if err != nil {
 		return nil, err
 	}
+	db.SetMaxOpenConns(1)
 	s := &Store{db: db}
 	if err := s.migrate(); err != nil {
 		db.Close()

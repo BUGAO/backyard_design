@@ -55,7 +55,10 @@ try {
   const savedName = await page.getByLabel("选择设计").inputValue();
   const saved = savedDesigns.find((design) => design.id === savedName) || savedDesigns[0];
   if (!saved?.state?.layout) throw new Error("自动保存后设计应自带布局（state.layout）");
-  if (saved.state.layout.structures.some((structure) => structure.kind === "platform")) throw new Error("恢复默认地形后平台应已从设计自带布局里移除");
+  // 内置布局本来就带一个平台：恢复默认地形后平台数要回到内置模板的数量
+  const builtin = await page.evaluate(async () => (await fetch("/api/garden-template")).json());
+  const platforms = (template) => template.structures.filter((structure) => structure.kind === "platform").length;
+  if (platforms(saved.state.layout) !== platforms(builtin)) throw new Error(`恢复默认地形后平台数应回到内置的 ${platforms(builtin)}，得到 ${platforms(saved.state.layout)}`);
 
   console.log("closed-loop smoke: 版本、brief、评审记录、效果图、清单、无模式植物编辑与布局自动保存链路全部通过");
 } finally {
